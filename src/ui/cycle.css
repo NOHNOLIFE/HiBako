@@ -1,0 +1,39 @@
+button.cycle-btn,
+button.cycle-btn[aria-expanded='true'] {
+  color: var(--accent);
+}
+button.cycle-btn:not(:disabled):hover {
+  color: var(--accent-hi);
+}
+.cycle-pop {
+  padding: 6px;
+}
+.cycle-pop:popover-open {
+  display: flex;
+  gap: 2px;
+}
+button.cycle-item {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+}
+.cycle-item .i {
+  width: 20px;
+  height: 20px;
+}
+button.cycle-item:hover,
+button.cycle-item:focus-visible {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+button.cycle-item[aria-pressed='true'],
+button.cycle-item[aria-pressed='true']:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}

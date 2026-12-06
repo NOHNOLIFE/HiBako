@@ -1,0 +1,11 @@
+#reader.single-file .page:has(> img, > canvas) {
+  background: transparent;
+}
+#reader.single-file .page > img,
+#reader.single-file .page > canvas {
+  position: absolute;
+  inset: 0;
+}
+#reader.single-file.natural-size .page > img {
+  object-fit: scale-down;
+}

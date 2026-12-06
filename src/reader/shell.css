@@ -1,0 +1,87 @@
+#hud {
+  position: fixed;
+  z-index: 3;
+  left: calc(var(--dockL) + (100% - var(--dock) - var(--dockL)) / 2);
+  bottom: calc(var(--cbpin, 0px) + 20px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 6px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--glass);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transform: translate(-50%, 10px);
+  pointer-events: none;
+  transition:
+    opacity 0.35s,
+    transform 0.35s var(--ease);
+}
+#hud.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.ring {
+  width: 20px;
+  height: 20px;
+  transform: rotate(-90deg);
+}
+.ring circle {
+  fill: none;
+  stroke-width: 2.6;
+}
+.ring .track {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+.ring .fill {
+  stroke: var(--accent);
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.25s;
+}
+
+#access {
+  position: fixed;
+  z-index: 6;
+  left: calc(var(--dockL) + (100% - var(--dock) - var(--dockL)) / 2);
+  top: calc(var(--top) + 72px);
+  transform: translateX(-50%);
+  backdrop-filter: blur(16px);
+  animation: drop-mid 0.25s var(--ease);
+}
+#toolbar.open ~ #access {
+  top: calc(var(--top) + var(--bar-gap) + var(--bar-h) + 12px);
+}
+
+#virtualEmpty {
+  position: fixed;
+  inset: 0;
+  left: var(--dockL);
+  right: var(--dock);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 56px 24px 32px;
+  text-align: center;
+  pointer-events: none;
+}
+#virtualEmpty[hidden] {
+  display: none;
+}
+#virtualEmpty h2 {
+  margin: 0;
+  font-size: 20px;
+}
+#virtualEmpty p {
+  max-width: 30rem;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.6;
+}

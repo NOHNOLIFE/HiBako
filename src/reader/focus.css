@@ -1,0 +1,44 @@
+body.focus-mode.shelfmarks .sm-dock,
+body.focus-mode.docked #panel {
+  border-color: transparent;
+  background: var(--side);
+  transition: border-color 0.3s ease 0.25s;
+}
+body.focus-mode.shelfmarks .sm-dock::before,
+body.focus-mode.docked #panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--solid);
+  pointer-events: none;
+}
+body.focus-mode.shelfmarks .sm-dock::before,
+body.focus-mode.docked #panel::before,
+body.focus-mode.shelfmarks .sm-dock > *,
+body.focus-mode.docked #panel > * {
+  opacity: 0;
+  transition: opacity 0.3s ease 0.25s;
+}
+body.focus-mode.shelfmarks .sm-dock:is(:hover, :focus-visible, .kb),
+body.focus-mode.docked #panel:is(:hover, :focus-visible, .kb) {
+  border-color: var(--line2);
+  transition-delay: 0.08s;
+}
+body.focus-mode.shelfmarks .sm-dock:is(:hover, :focus-visible, .kb)::before,
+body.focus-mode.docked #panel:is(:hover, :focus-visible, .kb)::before,
+body.focus-mode.shelfmarks .sm-dock:is(:hover, :focus-visible, .kb) > *,
+body.focus-mode.docked #panel:is(:hover, :focus-visible, .kb) > * {
+  opacity: 1;
+  transition: opacity 0.18s ease 0.08s;
+}
+body.focus-mode.shelfmarks .sm-dock .side-open,
+body.focus-mode.docked #panel .side-open {
+  visibility: hidden;
+  transition: visibility 0s 0.25s;
+}
+body.focus-mode.shelfmarks .sm-dock:is(:hover, :focus-visible, .kb) .side-open,
+body.focus-mode.docked #panel:is(:hover, :focus-visible, .kb) .side-open {
+  visibility: visible;
+  transition-delay: 0.15s;
+}

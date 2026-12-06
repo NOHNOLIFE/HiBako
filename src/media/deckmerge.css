@@ -1,0 +1,53 @@
+.deck-pop.deck-merge-pop:popover-open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px;
+}
+.deck-merge-head,
+.deck-merge-note {
+  color: var(--muted);
+  font-size: 11.5px;
+  user-select: none;
+}
+.deck-merge-mins {
+  display: flex;
+  gap: 2px;
+}
+.deck-merge-min,
+.deck-merge-force {
+  min-width: 34px;
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+}
+.deck-merge-force {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.deck-merge-force .i {
+  width: 16px;
+  height: 16px;
+}
+.deck-merge-min:hover,
+.deck-merge-force:hover,
+.deck-merge-min:focus-visible,
+.deck-merge-force:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+}
+.deck-merge-min[aria-pressed='true'],
+.deck-merge-force[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-hi);
+  font-weight: 600;
+}

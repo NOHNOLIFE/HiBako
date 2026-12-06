@@ -1,0 +1,242 @@
+import { extend } from '../core/lang.ts';
+import { resetPrefs } from '../core/prefs.ts';
+import { dialogHeader, backdropClose } from '../ui/dialog.ts';
+import { addToolButton } from '../reader/toolbar.ts';
+import type { Ctx } from '../types/ctx.ts';
+import type { SettingItem, SettingOption } from '../types/runtime.ts';
+import type { ToggleCtx, ToggleOptions } from './types.ts';
+extend({
+  setGeneral: ['General', '常规', '一般', '일반'],
+  setReading: ['Reading', '阅读', '閲覧', '읽기'],
+  setEdge: ['Edge pop-ups', '边缘弹出', '画面端での表示', '화면 가장자리 표시'],
+  setData: ['Data', '数据', 'データ', '데이터'],
+  resetPrefs: ['Restore default settings', '还原默认设置', '既定の設定に戻す', '기본 설정으로 복원'],
+  resetPrefsHint: [
+    'Settings and layout (side panels, widths, default sort…) go back to their defaults. Books, bookmarks, tags and reading progress are kept.',
+    '设置项和界面布局（侧栏、宽度、默认排序等）恢复默认；书、书签、标签和阅读进度不受影响。',
+    '設定とレイアウト（サイドパネル、幅、既定の並べ替えなど）を既定に戻します。本・しおり・タグ・読書位置はそのままです。',
+    '설정과 레이아웃(사이드 패널, 너비, 기본 정렬 등)을 기본값으로 되돌립니다. 책, 책갈피, 태그, 읽기 위치는 유지됩니다.',
+  ],
+  confirmResetPrefs: [
+    'Restore all settings and the layout to their defaults? The page will reload. Books, bookmarks, tags and reading progress are kept.',
+    '将所有设置和界面布局恢复为默认？页面会重新载入。书、书签、标签和阅读进度不受影响。',
+    'すべての設定とレイアウトを既定に戻しますか？ ページを再読み込みします。本・しおり・タグ・読書位置はそのままです。',
+    '모든 설정과 레이아웃을 기본값으로 되돌릴까요? 페이지를 다시 불러옵니다. 책, 책갈피, 태그, 읽기 위치는 유지됩니다.',
+  ],
+  resetDone: [
+    'Settings restored to defaults',
+    '已还原默认设置',
+    '既定の設定に戻しました',
+    '기본 설정으로 복원했습니다',
+  ],
+});
+
+export function toggle(ctx: ToggleCtx, { id, group, label, hint, panel, def = true, apply }: ToggleOptions): void {
+  ctx.prefs.sync(id, apply ? (v) => apply(!!(v ?? def)) : null, def);
+  ctx.settings.push({
+    id,
+    group,
+    panel,
+    label,
+    hint,
+    type: 'toggle',
+    get: () => !!ctx.get(id),
+    set(v) {
+      ctx.put(id, !!v);
+      apply?.(!!v);
+    },
+  });
+}
+
+export interface PanelSpec {
+  id: string;
+  title: string;
+  panel?: 'storage';
+  groups: Array<[group: string, title: string]>;
+  foot?: () => HTMLElement;
+}
+export function createPanel(
+  ctx: Ctx,
+  spec: PanelSpec,
+): { dialog: HTMLDialogElement; draw: () => void; open: () => void } {
+  const { make, icon, t } = ctx;
+  const label = (key: string) => t(key);
+  const groups = spec.groups.map(([g]) => g),
+    titles = Object.fromEntries(spec.groups);
+  const dialog = make('dialog', 'set-panel');
+  dialog.id = spec.id;
+  dialog.setAttribute('aria-labelledby', spec.id + 'Title');
+  const header = dialogHeader({ id: spec.id + 'Title', onClose: () => dialog.close() }),
+    body = make('div', 'set-body');
+  dialog.append(header.head, body);
+  document.body.append(dialog);
+  backdropClose(dialog);
+  let syncs: Array<() => void> = [];
+  const syncAll = () => syncs.forEach((f) => f());
+  function control(s: SettingItem<Ctx>): HTMLElement | null {
+    if (s.type === 'toggle') {
+      const el = make('button', 'set-switch');
+      el.setAttribute('role', 'switch');
+      el.append(make('span', 'knob'));
+      const sync = () => el.setAttribute('aria-checked', String(!!s.get()));
+      sync();
+      syncs.push(sync);
+      el.onclick = ctx.safe(async () => {
+        await s.set(!s.get());
+        syncAll();
+      });
+      return el;
+    }
+    if (s.type === 'choice') {
+      const text = (o: SettingOption) => o.text ?? label(o.label!);
+      if (s.options.length <= 3) {
+        const box = make('div', 'set-seg'),
+          buttons = s.options.map((o) => {
+            const b = make('button', '', text(o));
+            b.onclick = ctx.safe(async () => {
+              if (o.value !== s.get()) await s.set(o.value);
+              syncAll();
+            });
+            return b;
+          });
+        box.setAttribute('role', 'group');
+        box.style.setProperty('--n', String(s.options.length));
+        box.append(...buttons);
+        const sync = () => {
+          const value = s.get();
+          s.options.forEach((o, i) => buttons[i].setAttribute('aria-pressed', String(o.value === value)));
+          box.style.setProperty(
+            '--i',
+            String(
+              Math.max(
+                0,
+                s.options.findIndex((o) => o.value === value),
+              ),
+            ),
+          );
+        };
+        sync();
+        syncs.push(sync);
+        return box;
+      }
+      const sel = make('select', 'set-select');
+      for (const o of s.options) {
+        const opt = make('option', '', text(o));
+        opt.value = String(o.value);
+        sel.append(opt);
+      }
+      const sync = () => (sel.value = s.get() as string);
+      sync();
+      syncs.push(sync);
+      sel.onchange = ctx.safe(async () => {
+        await s.set(s.options[sel.selectedIndex].value);
+        syncAll();
+      });
+      return sel;
+    }
+    if (s.type === 'button') {
+      const b = make('button', s.danger ? 'danger' : '');
+      if (s.icon) b.append(icon(s.icon));
+      b.append(make('span', '', label(s.action ?? s.label)));
+      b.onclick = ctx.safe(async () => {
+        b.disabled = true;
+        try {
+          await s.run();
+        } finally {
+          b.disabled = false;
+        }
+        if (dialog.open) draw();
+      });
+      return b;
+    }
+    return null;
+  }
+  function row(s: SettingItem<Ctx>): HTMLElement {
+    if (s.type === 'custom') {
+      const el = make('div', 'set-row set-custom');
+      el.dataset.id = s.id;
+      el.append(s.render(ctx));
+      return el;
+    }
+    const el = make('div', 'set-row'),
+      text = make('div', 'set-text'),
+      name = make('span', 'set-label', label(s.label)),
+      ctl = control(s);
+    el.dataset.id = s.id;
+    name.id = 'set-' + s.id;
+    text.append(name);
+    if (s.hint) text.append(make('small', '', label(s.hint)));
+    if (ctl) ctl.setAttribute(s.type === 'button' ? 'aria-describedby' : 'aria-labelledby', name.id);
+    el.append(text);
+    if (ctl) el.append(ctl);
+    return el;
+  }
+  function draw(): void {
+    const active = document.activeElement;
+    const focus = active && dialog.contains(active) && (active.closest<HTMLElement>('[data-id]')?.dataset.id ?? false);
+    header.sync(t(spec.title));
+    syncs = [];
+    const mine = ctx.settings.filter((s) => s.panel === spec.panel),
+      order = [...groups, ...new Set(mine.map((s) => s.group).filter((g) => !groups.includes(g)))];
+    body.replaceChildren(
+      ...order.flatMap((g) => {
+        const items = mine.filter((s) => s.group === g);
+        if (!items.length) return [];
+        const sec = make('section', 'set-group'),
+          h = make('h3', '', label(titles[g] ?? g));
+        h.id = 'set-group-' + g;
+        sec.setAttribute('aria-labelledby', h.id);
+        const list = make('div', 'set-list');
+        list.append(...items.map(row));
+        sec.append(h, list);
+        return [sec];
+      }),
+      ...(spec.foot ? [spec.foot()] : []),
+    );
+    const at = focus ? body.querySelector(`[data-id="${CSS.escape(focus)}"]`) : null;
+    (at?.querySelector<HTMLElement>('[aria-pressed=true]') || at?.querySelector<HTMLElement>('button,select'))?.focus();
+  }
+  const open = () => {
+    draw();
+    if (!dialog.open) dialog.showModal();
+  };
+  ctx.on('lang', () => {
+    if (dialog.open) draw();
+  });
+  ctx.on('pref', () => {
+    if (dialog.open) draw();
+  });
+  return { dialog, draw, open };
+}
+
+export function install(ctx: Ctx): { dialog: HTMLDialogElement; draw: () => void } {
+  const { make, icon, t } = ctx;
+  function foot(): HTMLElement {
+    const el = make('div', 'set-foot'),
+      hint = make('small', '', t('resetPrefsHint')),
+      b = make('button');
+    el.dataset.id = 'resetPrefs';
+    hint.id = 'set-resetPrefs';
+    b.setAttribute('aria-describedby', hint.id);
+    b.append(icon('history'), make('span', '', t('resetPrefs')));
+    b.onclick = async () => {
+      if (await ctx.confirm(t('confirmResetPrefs'), { ok: t('resetPrefs') })) resetPrefs();
+    };
+    el.append(hint, b);
+    return el;
+  }
+  const panel = createPanel(ctx, {
+    id: 'settings',
+    title: 'settings',
+    groups: [
+      ['general', 'setGeneral'],
+      ['reading', 'setReading'],
+      ['edge', 'setEdge'],
+      ['data', 'setData'],
+    ],
+    foot,
+  });
+  addToolButton({ act: 'settings', icon: 'settings', label: 'settings', after: 'help' });
+  ctx.actions.settings = panel.open;
+  return { dialog: panel.dialog, draw: panel.draw };
+}

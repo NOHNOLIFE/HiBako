@@ -1,67 +1,44 @@
-import {fileURLToPath, URL} from 'node:url'
+import { readFileSync, readdirSync } from 'node:fs';
+import { defineConfig } from 'vite';
+import { mvPlugin } from './scripts/mv-plugin.ts';
 
-import {defineConfig} from 'vite'
-import vue from '@vitejs/plugin-vue'
-import vueJsx from '@vitejs/plugin-vue-jsx'
-import {quasar, transformAssetUrls} from '@quasar/vite-plugin'
-import {VitePWA} from "vite-plugin-pwa";
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
-let showSourceMap = process.env.NODE_ENV === 'development';
-let version='v1.0';
+const allModules = () =>
+  Object.fromEntries(
+    readdirSync('src', { recursive: true, encoding: 'utf8' })
+      .map((p) => 'src/' + p.replaceAll('\\', '/'))
+      .filter((p) => p.endsWith('.ts') && !p.endsWith('.d.ts') && p !== 'src/sw.ts')
+      .map((p) => [p.slice(0, -3), p]),
+  );
 
-export default defineConfig({
-    base:'./',
-    plugins: [vue({
-        template: {transformAssetUrls},
-    }),
-        vueJsx(),
-        quasar({}),
-        VitePWA({
-            registerType: 'autoUpdate',
-            workbox: {
-                globPatterns: ['**/*.{js,css,html,ttf,woff2,ico,png,jpg}'],
-            },
-            devOptions: {
-                enabled: true
-            },
-            manifest: {
-                "name": "MangaView "+version,
-                "short_name": "MangaView ",
-                "description": "Manga explorer reader Viewer. easy view easy fun",
-                "icons": [
-                    {
-                        "src": "./icons/icon-64.png",
-                        "sizes": "64x64",
-                        "type": "image/png"
-                    },
-                    {
-                        "src": "./icons/icon-128.png",
-                        "sizes": "128x128",
-                        "type": "image/png"
-                    },
-                    {
-                        "src": "./icons/icon-256.png",
-                        "sizes": "256x256",
-                        "type": "image/png"
-                    },
-                    {
-                        "src": "./icons/icon-512.png",
-                        "sizes": "512x512",
-                        "type": "image/png"
-                    }
-                ],
-                "start_url": "./index.html",
-                "display": "fullscreen",
-                "theme_color": "#212121",
-                "background_color": "#212121"
-            },
-        })
-    ],
-    resolve: {
-        alias: {
-            '@': fileURLToPath(new URL('./src', import.meta.url))
-        }
+export default defineConfig(({ mode }) => {
+  const test = mode === 'test';
+  return {
+    base: './',
+    publicDir: 'public',
+    plugins: [mvPlugin(version)],
+    define: { __MV_VERSION__: JSON.stringify(version) },
+    server: { host: '127.0.0.1', port: 4175, strictPort: true, open: !process.env.MV_NO_BROWSER },
+    preview: { host: '127.0.0.1', port: 4173, strictPort: true, open: !process.env.MV_NO_BROWSER },
+    worker: { format: 'es' },
+    build: {
+      outDir: 'build',
+      emptyOutDir: true,
+      minify: !test,
+      rolldownOptions: {
+        ...(test ? { preserveEntrySignatures: 'strict' } : {}),
+        input: { index: 'index.html', sw: 'src/sw.ts', ...(test ? allModules() : {}) },
+        output: {
+          entryFileNames: (chunk) =>
+            chunk.name === 'sw' || chunk.facadeModuleId?.endsWith('/src/sw.ts')
+              ? 'sw.js'
+              : test
+                ? '[name].ts'
+                : 'assets/[name]-[hash].js',
+          ...(test ? { preserveModules: true, preserveModulesRoot: '.' } : {}),
+        },
+      },
     },
-    build: {sourcemap: showSourceMap},
-    css: {devSourcemap: showSourceMap}
-})
+  };
+});

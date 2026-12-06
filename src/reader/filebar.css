@@ -1,0 +1,40 @@
+#filebar > .fb-head,
+#filebar > .fb-line {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--bar-row);
+}
+.fb-head {
+  padding: 0 4px;
+}
+#filebar .fb-name {
+  font-size: 14px;
+  color: var(--text);
+}
+.fb-head-tools .cb-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+.fb-head-tools .cb-btn .i {
+  width: 20px;
+  height: 20px;
+}
+.fb-line {
+  gap: 10px;
+  padding: 0 4px;
+}
+.fb-line .mv-bar {
+  flex: 1 1 auto;
+  min-width: 40px;
+}
+#filebar .fb-line.no-time .fb-time {
+  display: none;
+}
+#filebar .fb-line.tb-void > * {
+  visibility: hidden;
+}
+#filebar .fb-play.tb-play {
+  border: 0 !important;
+}

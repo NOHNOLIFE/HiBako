@@ -1,13 +1,157 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8"/>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-    <link rel="icon" href="/favicon.ico"/>
-    <title>MangaView</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111215"><title>MangaView v__MV_VERSION__</title>
+<link rel="icon" href="./icons/192.png"><link rel="manifest" href="./app.webmanifest">
+<link rel="stylesheet" href="./src/style.css">
+<link rel="stylesheet" href="./src/ui/tilekit.css">
+<link rel="stylesheet" href="./src/reader/view.css">
+<link rel="stylesheet" href="./src/reader/panel.css">
+<link rel="stylesheet" href="./src/reader/shell.css">
+<link rel="stylesheet" href="./src/shelf/shelf.css">
+<link rel="stylesheet" href="./src/shelf/tags.css">
+<link rel="stylesheet" href="./src/shelf/add.css">
+<link rel="stylesheet" href="./src/shelf/export.css">
+<link rel="stylesheet" href="./src/shelf/restore.css">
+<link rel="stylesheet" href="./src/shelf/cover.css">
+<link rel="stylesheet" href="./src/ui/presetmenu.css">
+<link rel="stylesheet" href="./src/reader/toolbar.css">
+<link rel="stylesheet" href="./src/reader/controlbar.css">
+<link rel="stylesheet" href="./src/media/trackbar.css">
+<link rel="stylesheet" href="./src/reader/filebar.css">
+<link rel="stylesheet" href="./src/reader/single.css">
+<link rel="stylesheet" href="./src/panels/settings.css">
+<link rel="stylesheet" href="./src/marks/bookmarks.css">
+<link rel="stylesheet" href="./src/marks/addto.css">
+<link rel="stylesheet" href="./src/reader/focus.css">
+<link rel="stylesheet" href="./src/reader/fold.css">
+<link rel="stylesheet" href="./src/reader/overview.css">
+<link rel="stylesheet" href="./src/panels/help.css">
+<link rel="stylesheet" href="./src/media/shell.css">
+<link rel="stylesheet" href="./src/media/media.css">
+<link rel="stylesheet" href="./src/media/art.css">
+<link rel="stylesheet" href="./src/media/subtitles.css">
+<link rel="stylesheet" href="./src/media/sublist.css">
+<link rel="stylesheet" href="./src/media/filecard.css">
+<link rel="stylesheet" href="./src/media/deck.css">
+<link rel="stylesheet" href="./src/media/deckfav.css">
+<link rel="stylesheet" href="./src/media/decklist.css">
+<link rel="stylesheet" href="./src/media/deckmerge.css">
+<link rel="stylesheet" href="./src/media/deckview.css">
+<link rel="stylesheet" href="./src/media/mediapanel.css">
+<link rel="stylesheet" href="./src/shelf/bookpeek.css">
+<link rel="stylesheet" href="./src/ui/sortmenu.css">
+<link rel="stylesheet" href="./src/ui/virtmark.css">
+<link rel="stylesheet" href="./src/ui/cycle.css">
+<link rel="stylesheet" href="./src/ui/spinner.css">
+<link rel="stylesheet" href="./src/reader/bookload.css">
+<script type="module" src="./src/app.ts"></script>
 </head>
 <body>
-<div id="app"></div>
-<script type="module" src="/src/main.ts"></script>
+<svg class="sprite" aria-hidden="true">
+<defs><linearGradient id="logoFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffa070"/><stop offset="1" stop-color="#ff4d7d"/></linearGradient></defs>
+<symbol id="logo" viewBox="0 0 48 48"><rect width="48" height="48" rx="13" fill="url(#logoFill)"/><rect x="13" y="9" width="22" height="30" rx="3.5" fill="#fff"/><path d="M13 20.5h22M13 29.5h22M25 20.5v9" stroke="url(#logoFill)" stroke-width="2.6" fill="none"/></symbol>
+</svg>
+<main id="reader" tabindex="0" data-aria="reading"><div class="strip"></div></main>
+
+<section id="empty" hidden>
+<div class="hero">
+<svg class="logo" aria-hidden="true"><use href="#logo"/></svg>
+<div class="eyebrow">MangaView</div>
+<h1 data-t="welcome"></h1>
+<p data-t="intro"></p>
+<div class="drop">
+<svg class="i drop-icon" aria-hidden="true"><use href="#i-upload"/></svg>
+<div class="actions">
+<button class="primary" data-act="folder"><svg class="i" aria-hidden="true"><use href="#i-folder-plus"/></svg><span data-t="add"></span></button>
+<button data-act="files"><svg class="i" aria-hidden="true"><use href="#i-image-plus"/></svg><span data-t="dropLoose"></span></button>
+</div>
+</div>
+<ul class="features">
+<li><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span data-t="featLocal"></span></li>
+<li><svg class="i" aria-hidden="true"><use href="#i-strip"/></svg><span data-t="featStrip"></span></li>
+<li id="offline" hidden><svg class="i" aria-hidden="true"><use href="#i-cloud-check"/></svg><span data-t="ready"></span></li>
+</ul>
+</div>
+</section>
+
+<div id="win-drag"></div>
+<div id="toolbar">
+<button id="tab" class="icon-btn" data-label="tools" aria-expanded="false" aria-controls="bar"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
+<nav id="bar" hidden data-aria="tools">
+<div class="bar-tools">
+<button class="tb" data-act="refresh"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span data-t="refresh"></span></button>
+<hr class="sep">
+<button class="tb" data-act="preview" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-panel"/></svg><span data-t="preview"></span></button>
+<hr class="sep">
+<button class="tb" data-act="sort" aria-haspopup="dialog" aria-controls="sortOptions"><svg class="i" aria-hidden="true"><use href="#i-sort"/></svg><span data-t="sort"></span></button>
+<button class="tb" data-act="fit" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg><span data-t="fit"></span></button>
+<hr class="sep">
+<button class="tb" data-act="folder"><svg class="i" aria-hidden="true"><use href="#i-folder-plus"/></svg><span data-t="add"></span></button>
+<button class="tb" data-act="files"><svg class="i" aria-hidden="true"><use href="#i-image-plus"/></svg><span data-t="dropLoose"></span></button>
+<hr class="sep">
+<button class="tb" data-act="clone"><svg class="i" aria-hidden="true"><use href="#i-clone"/></svg><span data-t="tbClone"></span></button>
+<button class="tb" data-act="full"><svg class="i on-window" aria-hidden="true"><use href="#i-full-enter"/></svg><svg class="i on-full" aria-hidden="true"><use href="#i-full-exit"/></svg><span data-t="full"></span></button>
+<button class="tb" data-act="help"><svg class="i" aria-hidden="true"><use href="#i-keyboard"/></svg><span data-t="help"></span></button>
+<a class="tb" data-id="github" href="https://github.com/NOHNOLIFE/mangaview" target="_blank" rel="noopener noreferrer"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg><span data-t="github"></span></a>
+</div>
+<div id="barTitle" role="button" tabindex="0" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-library"/></svg><strong id="bookTitle">MangaView</strong><small id="bookMeta"></small></div>
+<div class="bar-progress" aria-hidden="true"><i id="barProgress"></i></div>
+</nav>
+</div>
+
+<div id="hud" aria-hidden="true" hidden><svg class="ring" viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="8"/><circle id="ring" class="fill" cx="10" cy="10" r="8" pathLength="100"/></svg><span id="pageNum"></span></div>
+<aside id="panel" hidden><div id="grip" role="separator" tabindex="0" aria-orientation="vertical" data-label="width"></div><div id="preview" tabindex="0" data-aria="preview"><div class="strip"></div></div></aside>
+
+<dialog id="shelf" data-aria="shelf">
+<header>
+<div class="views" id="views" role="tablist" data-aria="views">
+<button role="tab" data-view="shelf"><svg class="i" aria-hidden="true"><use href="#i-library"/></svg><span data-t="viewShelf"></span><span class="count"></span></button>
+<button role="tab" data-view="library"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg><span data-t="viewLibrary"></span><span class="count"></span></button>
+<button role="tab" data-view="all"><svg class="i" aria-hidden="true"><use href="#i-all"/></svg><span data-t="viewAll"></span><span class="count"></span></button>
+<button role="tab" data-view="expired" class="expired-tab"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><span data-t="viewExpired"></span><span class="count"></span></button>
+</div>
+<button type="button" id="setBtn" class="icon-btn tool-btn preset-btn" popovertarget="setPop" aria-haspopup="menu"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg></button>
+<div class="tools">
+<button class="icon-btn" data-act="refresh" data-label="refresh"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+<button data-act="folder"><svg class="i" aria-hidden="true"><use href="#i-folder-plus"/></svg><span data-t="add"></span></button>
+<button class="icon-btn" data-act="files" data-label="dropLoose"><svg class="i" aria-hidden="true"><use href="#i-image-plus"/></svg></button>
+<button class="icon-btn" data-close data-label="close"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+</div>
+</header>
+<form id="filters" role="search">
+<label class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input id="query" type="search" data-placeholder="search" autocomplete="off"><kbd class="search-key" aria-hidden="true">/</kbd><span id="shelfCount" class="search-count"></span></label>
+<button type="reset" id="clearBtn" class="icon-btn tool-btn" data-label="clearFilters"><svg class="i" aria-hidden="true"><use href="#i-filter-x"/></svg></button>
+<button type="button" id="filterToggle" class="icon-btn tool-btn" aria-expanded="false" aria-controls="filterPanel"><svg class="i" aria-hidden="true"><use href="#i-filter"/></svg><svg class="i chev" aria-hidden="true"><use href="#i-chevron-down"/></svg><span id="filterBadge" class="nbadge"></span></button>
+<button type="button" id="presetBtn" class="icon-btn tool-btn preset-btn" popovertarget="presetPop" aria-haspopup="menu"><svg class="i" aria-hidden="true"><use href="#i-list-search"/></svg></button>
+<span class="spacer"></span>
+<button type="button" id="sortBtn" class="icon-btn tool-btn" popovertarget="sortPop" aria-haspopup="menu"><svg class="i" aria-hidden="true"><use href="#i-sort-books"/></svg></button>
+<button type="button" id="layoutBtn" class="icon-btn tool-btn"></button>
+<button type="button" id="bulkBtn" class="icon-btn tool-btn" popovertarget="bulkPop"><svg class="i" aria-hidden="true"><use href="#i-bulk"/></svg><span id="bulkBadge" class="nbadge"></span></button>
+<div id="filterPanel" class="filter-panel" hidden>
+<div class="fp-row"><div class="range" role="group" id="pageRange"><span class="nf-icon"><svg class="i" aria-hidden="true"><use href="#i-pages"/></svg></span><input id="min" type="number" min="0" data-label="min"><span class="dash" aria-hidden="true">–</span><input id="max" type="number" min="0" data-label="max"></div><div class="range rate-range" role="group" id="rateRange"><span class="nf-icon"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg></span><input id="rmin" type="number" min="1" max="10" step="0.5" data-label="rateMin"><span class="dash" aria-hidden="true">–</span><input id="rmax" type="number" min="1" max="10" step="0.5" data-label="rateMax"></div><button type="button" id="markedToggle" class="icon-btn tool-btn toggle" aria-pressed="false" data-label="hasBookmarks"><svg class="i" aria-hidden="true"><use href="#i-bookmark"/></svg></button><div id="kindFilter" class="kind-filter" role="group" data-aria="fileTypes"><button type="button" class="icon-btn tool-btn toggle" data-kind="image" aria-pressed="false" data-label="kindImage"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg></button><button type="button" class="icon-btn tool-btn toggle" data-kind="video" aria-pressed="false" data-label="kindVideo"><svg class="i" aria-hidden="true"><use href="#i-film"/></svg></button><button type="button" class="icon-btn tool-btn toggle" data-kind="audio" aria-pressed="false" data-label="kindAudio"><svg class="i" aria-hidden="true"><use href="#i-music"/></svg></button></div></div>
+<div id="tagSection" class="fp-tags"><label class="tag-search"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg><input id="tagQuery" type="search" data-placeholder="findTag" autocomplete="off"></label><div id="tagBar" class="tag-bar collapsed"></div><button type="button" id="tagMore" class="link-btn" hidden></button></div>
+</div>
+<div id="filterSummary" class="filter-summary" hidden></div>
+<div id="expiredHint" class="shelf-note" hidden><p class="hint" data-t="expiredHint"></p><button type="button" id="restoreAllBtn"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg><span data-t="restoreAll"></span></button></div>
+<p id="storageWarn" class="shelf-note warn" hidden></p>
+</form>
+<div id="bulkPop" class="menu-pop" popover><div id="bulkActions" class="bulk-actions"></div></div>
+<div id="presetPop" class="menu-pop preset-pop" popover></div>
+<div id="setPop" class="menu-pop preset-pop" popover></div>
+<div id="sortPop" class="menu-pop sort-pop" popover role="menu" data-aria="shelfSort"></div>
+<div id="cardMenu" class="menu-pop card-menu" popover role="menu"></div>
+<div id="books"></div>
+</dialog>
+
+<dialog id="help" aria-labelledby="helpTitle">
+<header><h2 id="helpTitle" data-t="help"></h2><button class="icon-btn" data-close data-label="close"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+<div id="helpBody"></div>
+</dialog>
+
+<div id="dropOverlay" popover="manual" hidden><div class="box"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg><span id="dropText" data-t="dropHere"></span></div><div class="zones"><div id="dropMerge" class="zone" data-zone="merge"><svg class="i" aria-hidden="true"><use href="#i-merge"/></svg><span><strong data-t="dropMerge"></strong><small data-t="dropMergeHint"></small></span></div><div id="dropLoose" class="zone" data-zone="loose"><svg class="i" aria-hidden="true"><use href="#i-image-plus"/></svg><span><strong data-t="dropLoose"></strong><small data-t="dropLooseHint"></small></span></div></div></div>
+<p id="notice" role="status" aria-live="polite"></p>
+<input id="folderInput" type="file" webkitdirectory multiple hidden><input id="fileInput" type="file" accept="image/*,video/*,audio/*,.pbf,.srt,.vtt,.ass,.ssa,.lrc" multiple hidden>
 </body>
 </html>

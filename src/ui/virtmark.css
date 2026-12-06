@@ -1,0 +1,61 @@
+.virt-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--virt);
+}
+.virt-mark[hidden] {
+  display: none;
+}
+.virt-mark > .i {
+  width: 16px;
+  height: 16px;
+}
+.virt-name {
+  color: var(--virt) !important;
+}
+.virt-wrap > .virt-inline {
+  display: inline-flex;
+  margin-right: 0.3em;
+  vertical-align: -0.14em;
+}
+.virt-wrap > .virt-inline > .i {
+  width: 1.05em;
+  height: 1.05em;
+}
+.virt-mark.t-chip {
+  pointer-events: none;
+}
+.virt-corner {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--virt);
+  color: #1c1231;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+.virt-corner > .i {
+  width: 14px;
+  height: 14px;
+}
+.sm-book > .virt-corner {
+  position: absolute;
+  z-index: 5;
+  left: 5px;
+  top: 5px;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+.sm-book > .virt-corner > .i {
+  width: 12px;
+  height: 12px;
+}
+.ov-sec-head > .virt-mark {
+  align-self: center;
+}
+.ov-sec-head > .virt-mark > .i {
+  width: 14px;
+  height: 14px;
+}

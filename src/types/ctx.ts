@@ -1,0 +1,14 @@
+import type { CoreCtx } from '../core/types.ts';
+import type { UiCtx } from '../ui/types.ts';
+import type { ReaderCtx } from '../reader/types.ts';
+import type { ShelfCtx } from '../shelf/types.ts';
+import type { MarksCtx } from '../marks/types.ts';
+import type { MediaCtx } from '../media/types.ts';
+import type { PanelsCtx } from '../panels/types.ts';
+
+export interface AppCtx {
+  started: boolean;
+}
+
+export type Ctx = AppCtx & CoreCtx & UiCtx & ReaderCtx & ShelfCtx & MarksCtx & MediaCtx & PanelsCtx;
+export type Install = (ctx: Ctx) => void | Promise<void>;
