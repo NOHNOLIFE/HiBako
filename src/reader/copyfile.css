@@ -1,0 +1,10 @@
+.copy-busy {
+  pointer-events: none;
+}
+.copy-busy > .mv-spin {
+  position: static;
+  border: 1px solid var(--surf-line);
+  background: var(--surf-pop);
+  backdrop-filter: var(--glass);
+  box-shadow: var(--drop);
+}

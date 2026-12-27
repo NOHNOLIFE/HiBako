@@ -1,62 +1,80 @@
+import type { ShelfTarget } from '../core/types.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, Bookmark, DirRef, FolderBook, FolderPage, Place, ReadingAnchor, Source } from '../types/model.ts';
-import type { HibImage } from '../core/hib.ts';
-import type { KeepKind } from '../core/thumbkeys.ts';
+import type { Book, BookId, DirRef, FileRef, FolderBook, Source } from '../types/model.ts';
 import type { PackIssue, ScanGroup, SkippedCounter } from '../types/provider.ts';
-import type { ReadingPosKey } from '../types/prefs.ts';
 import type { AddItem } from './addlist.ts';
-import { natural, clipEnd, clipMid, fileOf } from '../core/model.ts';
-import { mergeKeys, isLoose, isMerged, allPages, keyOf } from '../core/sources.ts';
-import { addLooseSubs } from '../core/loose.ts';
+import { natural, compareDirs, clipEnd, clipMid, pageList } from '../core/model.ts';
+import { isLoose, isWhole, down } from '../core/sources.ts';
+import { guardTask } from '../core/tasklock.ts';
+import { addLoose, addLooseSubs } from '../core/loose.ts';
 import {
   skipped,
-  handleGroups,
+  handleEvents,
   fileGroups,
+  inputPacks,
   looseImages,
   looseFiles,
   isPackFile,
   shellRoot,
-  hibOf,
-  unitOf,
   isScanHib,
   useHibOpen,
+  scanUnits,
+  complete,
+  failedPack,
 } from '../core/scan.ts';
+import type { ScanUnit } from '../core/scan.ts';
 import { hibDir, packHome, shallow, under } from '../core/hibpath.ts';
-import { fileSources } from '../core/bookhib.ts';
-import type { ScanHib, ScanRoot } from '../core/scan.ts';
-import { hibWins, isHib, readHib } from '../core/hib.ts';
-import { applyHib, copyKeys, copyMarks, hibPages, thumbsFor } from '../core/hibapply.ts';
-import type { BookPlan, PlanOptions } from '../core/exportplan.ts';
-import { planBook } from '../core/exportplan.ts';
-import { rulesFor } from '../core/filename.ts';
-import { storage } from '../core/store.ts';
-import type { NameRules } from '../core/filename.ts';
+import { fileSources, hibShape, rootDir } from '../core/bookhib.ts';
+import { isHib } from '../core/hib.ts';
 import { expired } from '../core/status.ts';
-import { isVirtual } from '../core/virtual.ts';
 import { t, fmt, title } from '../core/locale.ts';
 import { emit } from '../core/events.ts';
-import { books, persist } from '../core/books.ts';
-import { newBook, folderSource } from '../core/normalize.ts';
-import { $, shelf, say, sayKey } from '../ui/dom.ts';
+import { schedule } from '../core/bookqueue.ts';
+import { books, requireSaved, pull } from '../core/books.ts';
+import { newBook } from '../core/normalize.ts';
+import { bookDraft, clonePage, mergedShape, planBookShape, withSources } from '../core/shape.ts';
+import type { ShapeRoot } from '../core/shape.ts';
+import { canReturn, planImport } from '../core/importplan.ts';
+import { makeup } from '../core/stats.ts';
+import { LibraryError } from '../core/library.ts';
+import { syncTimes } from '../core/pagetimes.ts';
+import { shelf, say, icon, make } from '../ui/dom.ts';
+import { isStopped } from '../core/importqueue.ts';
+import type { ImportJob } from '../core/importqueue.ts';
+import { enqueueImport, reportImportProblems } from './importbar.ts';
 import { current, select } from '../reader/session.ts';
-import { toolsState } from '../reader/shell.ts';
-import { sourceMatches, relink, linkBatch, findMerged, rebuild, isPackGroup } from './relink.ts';
-import { samePack } from '../pack/fingerprint.ts';
+import { folder, isPackGroup, linkBatch, saveDraft, sourceMatches } from './relink.ts';
+import { pathWithin } from '../core/handles.ts';
+import { setBookHib } from './bookhib.ts';
 import { openZip } from '../pack/zip.ts';
 import { packTitle } from '../pack/volumes.ts';
 import { recoverCover } from './cover.ts';
-import { customKey, defaultKey } from './bookcover.ts';
-import { autoMatch } from './pairing.ts';
 import { split } from './addlist.ts';
-import { topRank } from './order.ts';
+import { topRank, lift } from './order.ts';
 import { extend } from '../core/lang.ts';
+import { importIndex, pairVolumes } from './importindex.ts';
+import type { Hit } from './importindex.ts';
+import { copyVolumeImages, exportedVolumes, keepsakes } from './importimages.ts';
 
 extend({
+  importTo: ['Import to', '导入到', '追加先', '가져올 위치'],
+  importArchive: [
+    'Existing books will also be archived.',
+    '重复导入会归档已有的书。',
+    '既存の本もアーカイブします。',
+    '기존 책도 보관합니다.',
+  ],
+  importUnarchive: [
+    'Existing books will also be unarchived.',
+    '重复导入会取消已有书的归档。',
+    '既存の本もアーカイブを解除します。',
+    '기존 책도 보관을 해제합니다.',
+  ],
   mergedDone: [
-    'Imported as one book: {name} ({n} file sources)',
-    '已合成一本：{name}（{n} 个文件源）',
-    '1 冊にまとめました：{name}（ファイルソース {n} 個）',
-    '한 권으로 가져왔습니다: {name} (파일 소스 {n}개)',
+    'Imported as one book: {name} ({n} sources)',
+    '已合成一本：{name}（{n} 个来源）',
+    '1 冊にまとめました：{name}（ソース {n} 個）',
+    '한 권으로 가져왔습니다: {name} (소스 {n}개)',
   ],
   oneDone: [
     'Imported as one book: {name}',
@@ -65,20 +83,30 @@ extend({
     '한 권으로 가져왔습니다: {name}',
   ],
   oneSource: [
-    'Imported as one book: {name} · File source: {path}',
-    '已导入为一本：{name} · 文件源：{path}',
-    '1 冊として読み込みました：{name} · ファイルソース：{path}',
-    '한 권으로 가져왔습니다: {name} · 파일 소스: {path}',
+    'Imported as one book: {name} · Source: {path}',
+    '已导入为一本：{name} · 来源：{path}',
+    '1 冊として読み込みました：{name} · ソース：{path}',
+    '한 권으로 가져왔습니다: {name} · 소스: {path}',
   ],
-  addedShelfN: ['{n} added to the shelf', '已添加 {n} 本到书架', '{n} 冊を本棚に追加', '{n}권을 책장에 추가'],
-  addedLibraryN: ['{n} added to the library', '已添加 {n} 本到书库', '{n} 冊をライブラリに追加', '{n}권을 서고에 추가'],
+  srcAdded: ['{n} sources added', '已添加 {n} 个来源', 'ソースを {n} 個追加しました', '소스 {n}개를 추가했습니다'],
+  srcDup: [
+    '{n} already in this book',
+    '{n} 个已在这本书里',
+    '{n} 個はすでにこの本にあります',
+    '{n}개는 이미 이 책에 있습니다',
+  ],
+  srcOnly: [
+    'Only folders or archives can be added',
+    '只能添加文件夹或压缩包',
+    '追加できるのはフォルダーか圧縮ファイルだけです',
+    '폴더나 압축 파일만 추가할 수 있습니다',
+  ],
   unsupportedN: [
-    '{n} media files in unsupported formats were not imported ({exts})',
-    '有 {n} 个媒体文件的格式不受支持，未导入（{exts}）',
-    '{n} 個のメディアファイルは対応していない形式のため読み込みませんでした（{exts}）',
-    '지원하지 않는 형식의 미디어 파일 {n}개는 가져오지 않았습니다 ({exts})',
+    '{n} files in unsupported formats were not imported ({exts})',
+    '有 {n} 个文件的格式不受支持，未导入（{exts}）',
+    '{n} 個のファイルは対応していない形式のため読み込みませんでした（{exts}）',
+    '지원하지 않는 형식의 파일 {n}개는 가져오지 않았습니다 ({exts})',
   ],
-  scanning: ['Indexing local files…', '正在索引本地文件…', 'ファイルを確認中…', '로컬 파일 목록을 읽는 중…'],
   packImportFailed: [
     "{n} archives couldn't be imported: {list}",
     '有 {n} 个压缩包未能导入：{list}',
@@ -93,6 +121,12 @@ extend({
     '缺少分卷：{names}',
     '見つからない分割ファイル：{names}',
     '빠진 분할 파일: {names}',
+  ],
+  packImportAmbiguous: [
+    'Conflicting volumes: select each set separately',
+    '分卷冲突，请按目录或分组重新选择',
+    '分割ファイルが重複しています。組ごとに選択してください',
+    '분할 파일이 겹칩니다. 묶음별로 선택하세요',
   ],
   packImportBroken: [
     'volumes may be missing, or the file is damaged',
@@ -120,6 +154,12 @@ extend({
     '本と一緒に保存されたデータで「{name}」を更新しました',
     '책과 함께 저장된 데이터로 「{name}」을(를) 업데이트했습니다',
   ],
+  hibNewer: [
+    '{n} .hib files were saved by a newer version of the app, so their bookmarks and tags were not read. Update the app, then import again.',
+    '有 {n} 个 .hib 随书存档来自更新的版本，其中的书签、标签等没有读取。请更新应用后重新导入',
+    '.hib ファイル {n} 個は新しいバージョンで保存されているため、しおりやタグを読み込みませんでした。アプリを更新してから、もう一度読み込んでください',
+    '.hib 파일 {n}개는 더 새로운 버전에서 저장되어 책갈피와 태그를 읽지 않았습니다. 앱을 업데이트한 뒤 다시 가져오세요',
+  ],
   packImportUnsupported: [
     "{names}: {n} videos or audio files use a compression method that is not supported and can't be played. Unpack them before adding.",
     '{names} 里有 {n} 个音视频用了不支持的压缩方式，无法播放，请先解压再添加',
@@ -128,127 +168,58 @@ extend({
   ],
 });
 export type ImportHow = 'many' | 'one' | 'loose';
-interface SourceHit {
-  book: Book;
-  source: Source;
-  merged: boolean;
-}
-interface LinkBatch {
-  add(book: Book, cand: ScanGroup, source: Source): void;
-  flush(): Promise<number>;
-}
-const byId = <T extends HTMLElement = HTMLElement>(id: string) => $(id) as T;
-let ctx: Ctx;
-const front = (): number => topRank(books.values());
-async function refsTo(group: ScanGroup): Promise<Array<{ book: Book; source: Source }>> {
-  const out: Array<{ book: Book; source: Source }> = [];
-  for (const b of books.values())
-    for (const s of b.sources) {
-      const same = sourceMatches(s, group);
-      if (same && (await same)) out.push({ book: b, source: s });
-    }
-  const fp = group.locator?.fingerprint,
-    exact = (r: { source: Source }): boolean => !!fp && r.source.locator?.fingerprint === fp;
-  if (isPackGroup(group) && out.some(exact))
-    return out.filter((r) => exact(r) || !samePack(r.source.locator?.fingerprint, fp));
-  return out;
-}
-async function matchGroup(group: ScanGroup, auto = true): Promise<{ hits: SourceHit[]; single: Book | undefined }> {
-  const refs = await refsTo(group),
-    autos = (isPackGroup(group) || !auto ? [] : await autoMatch(group)) as Array<{
-      book: Book;
-      source: Source;
-      merged: boolean;
-    }>,
-    hits: SourceHit[] = [
-      ...refs.map((r) => ({ book: r.book, source: r.source, merged: !!r.source.key })),
-      ...autos.map((p) => ({ book: p.book, source: p.source, merged: p.merged })),
-    ],
-    single = hits.findLast((h, i) => !h.merged && i < refs.length) ?? hits.find((h) => !h.merged);
-  return { hits, single: single?.book };
-}
-async function addGroup(
-  group: ScanGroup,
-  place: Place = 'shelf',
-  later: LinkBatch | null = null,
-): Promise<Book | null> {
-  let book: Book | undefined;
-  if (!group.title && !group.pages.length) {
-    book = [...books.values()].find(isLoose);
-    if (!book || !addLooseSubs(book, group.subs)) return null;
-    await persist(book);
-    return book;
-  }
-  if (group.dir || isPackGroup(group)) {
-    const { hits, single } = await matchGroup(group);
-    book = single;
-    for (const h of hits)
-      if (h.merged) {
-        if (later) later.add(h.book, group, h.source);
-        else await relink(h.book, group, h.source);
-      }
-  }
-  if (!group.title && !(book = [...books.values()].find(isLoose))) {
-    book = newBook({ title: null, place });
-    books.set(book.id, book);
-  }
-  if (book) {
-    book.place = place;
-    book.rank = front();
-    await relink(book, group);
-  } else {
-    book = newBook({
-      title: group.title!,
-      ...(group.path && { path: group.path }),
-      sources: [folderSource(group)],
-      pages: group.pages as FolderPage[],
-      place,
-      rank: front(),
-    });
-    books.set(book.id, book);
-    await persist(book);
-  }
-  return book;
-}
 const shelfOpen = (): boolean => !!(shelf as HTMLDialogElement | null)?.open;
-export const importPlace = (): Place => (shelfOpen() && ctx.shelfView() === 'library' ? 'library' : 'shelf');
 const LIST = 5;
-const listOf = (items: readonly string[]): string =>
-  items.slice(0, LIST).join(t('packImportSep')) +
-  (items.length > LIST ? fmt('packImportMore', { n: items.length - LIST }) : '');
+const listOf = (items: readonly string[], max = LIST): string =>
+  items.slice(0, max).join(t('packImportSep')) +
+  (items.length > max ? fmt('packImportMore', { n: items.length - max }) : '');
 const whyOf = (x: PackIssue): string =>
   x.missing?.length
     ? fmt('packImportMissing', { names: listOf(x.missing) })
     : t(
-        x.error === 'TimeoutError'
-          ? 'packImportTimeout'
-          : x.error === 'NotAllowedError' || x.error === 'SecurityError'
-            ? 'packImportDenied'
-            : 'packImportBroken',
+        x.error === 'AmbiguousVolumes'
+          ? 'packImportAmbiguous'
+          : x.error === 'TimeoutError'
+            ? 'packImportTimeout'
+            : x.error === 'NotAllowedError' || x.error === 'SecurityError'
+              ? 'packImportDenied'
+              : 'packImportBroken',
       );
-const packText = (issues: readonly PackIssue[] | null | undefined): string => {
+const packLines = (issues: readonly PackIssue[] | null | undefined): string[] => {
   const bad = issues?.filter((x) => x.missing?.length || x.error) ?? [],
     big = issues?.filter((x) => x.big) ?? [],
-    odd = issues?.filter((x) => x.unsupported) ?? [];
+    odd = issues?.filter((x) => x.unsupported) ?? [],
+    newer = issues?.filter((x) => x.newer).length;
   return [
     bad.length
       ? fmt('packImportFailed', {
           n: bad.length,
-          list: listOf(bad.map((x) => fmt('packImportItem', { name: x.name, why: whyOf(x) }))),
+          list: listOf(
+            bad.map((x) => fmt('packImportItem', { name: x.name, why: whyOf(x) })),
+            bad.length,
+          ),
         })
       : '',
     big.length
-      ? fmt('packImportBig', { names: listOf(big.map((x) => x.name)), n: big.reduce((n, x) => n + (x.big ?? 0), 0) })
+      ? fmt('packImportBig', {
+          names: listOf(
+            big.map((x) => x.name),
+            big.length,
+          ),
+          n: big.reduce((n, x) => n + (x.big ?? 0), 0),
+        })
       : '',
     odd.length
       ? fmt('packImportUnsupported', {
-          names: listOf(odd.map((x) => x.name)),
+          names: listOf(
+            odd.map((x) => x.name),
+            odd.length,
+          ),
           n: odd.reduce((n, x) => n + (x.unsupported ?? 0), 0),
         })
       : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+    newer ? fmt('hibNewer', { n: newer }) : '',
+  ].filter(Boolean);
 };
 const oddText = (odd: SkippedCounter | null | undefined): string =>
   odd?.n
@@ -260,504 +231,421 @@ const oddText = (odd: SkippedCounter | null | undefined): string =>
           .join(' '),
       })
     : '';
-function imported(
-  list: Book[],
-  place: Place,
-  odd?: SkippedCounter | null,
-  issues?: readonly PackIssue[] | null,
-  notes: readonly string[] = [],
-  head = '',
-): void {
-  const bad = [...notes, oddText(odd), packText(issues)].filter(Boolean).join(' · ');
-  if (!list.length) {
-    say([t('noImages'), bad].filter(Boolean).join(' · '), bad ? 8000 : undefined);
-    return;
+const byPlace = (a: Book, b: Book): number =>
+  Number(isLoose(a)) - Number(isLoose(b)) ||
+  compareDirs(a.path ?? title(a), b.path ?? title(b)) ||
+  natural(title(a), title(b));
+
+let ctx: Ctx;
+let active: ReturnType<typeof importIndex> | undefined;
+type ImportTarget = ShelfTarget | 'library' | 'archive';
+
+export function importTarget(): ImportTarget {
+  if (ctx.route.current() === 'library' && ctx.shelfView() === 'library')
+    return ctx.get('libScope') === 'archive' ? 'archive' : 'library';
+  return ctx.shelves.captureTarget();
+}
+
+export function showImportTarget(el: HTMLElement, target: ImportTarget) {
+  const name =
+    typeof target === 'string'
+      ? t(target === 'archive' ? 'scopeArchive' : 'scopeLibrary')
+      : target.expected
+        ? fmt('setNow', { s: target.expected.name })
+        : t('setTempNow');
+  const line = make('div', 'import-to'),
+    label = make('strong', '', name);
+  label.dataset.tip =
+    name + (typeof target === 'string' ? '\n' + t(target === 'archive' ? 'importArchive' : 'importUnarchive') : '');
+  line.append(
+    icon(target === 'archive' ? 'archive' : target === 'library' ? 'store' : 'library'),
+    make('span', '', t('importTo')),
+    label,
+  );
+  el.replaceChildren(line);
+}
+
+export function importAs(
+  how: ImportHow,
+  items: readonly AddItem[] | Promise<readonly AddItem[]>,
+  target = importTarget(),
+  odd: SkippedCounter = skipped(),
+): Promise<void> {
+  const key = typeof target === 'string' ? target : target.id ? 'named:' + target.id : 'temp:' + target.tempId;
+  return guardTask(
+    ctx.host.windows.locks,
+    enqueueImport(how + ':' + key, items, (list, job) => importNow(job, how, list, odd, target)),
+  );
+}
+
+export function addSources(id: BookId, items: readonly AddItem[] | Promise<readonly AddItem[]>, odd = skipped()) {
+  return guardTask(
+    ctx.host.windows.locks,
+    enqueueImport('into:' + id, items, (list, job) => addNow(job, id, list, odd)),
+  );
+}
+async function addNow(job: ImportJob, id: BookId, items: readonly AddItem[], odd: SkippedCounter): Promise<number> {
+  const book = folder(books.get(id));
+  if (!book) return 0;
+  const { handles, files, dirs } = split(items),
+    zips = handles.filter((h): h is FileRef => h.kind === 'file' && isPackFile(h.name)),
+    nested = files.filter((f) => f.webkitRelativePath && !isPackFile(f.name)),
+    loose = items.some((x) => x.kind === 'file' && !isPackFile(x.name)),
+    packs = { issues: [] as PackIssue[], signal: job.signal },
+    root = rootDir(book),
+    found: ScanGroup[] = [];
+  let inside = !!root;
+  async function take(list: Array<DirRef | FileRef>, dir?: DirRef) {
+    for await (const unit of scanUnits(handleEvents(list, odd, job.io, packs), job))
+      for (const g of unit.groups) {
+        const parts = root && (await job.wait(pathWithin(root.dir, dir ?? g.file![0])));
+        if (!root || !parts) inside = false;
+        const rest = (g.path ?? '').split('/');
+        found.push(
+          root && parts
+            ? {
+                ...g,
+                path: [root.path, ...(dir ? [...parts, ...rest.slice(1)] : [...parts.slice(0, -1), ...rest])].join('/'),
+              }
+            : g,
+        );
+      }
   }
-  if (byId('notice').textContent === t('scanning')) byId('notice').textContent = '';
-  if (head) say([head, bad].filter(Boolean).join(' · '), bad ? 8000 : undefined);
-  else if (shelfOpen() && current)
-    say(
-      [fmt(place === 'library' ? 'addedLibraryN' : 'addedShelfN', { n: list.length }), bad].filter(Boolean).join(' · '),
-      bad ? 8000 : undefined,
+  for (const dir of dirs) await take([dir], dir);
+  if (zips.length) await take(zips);
+  if (files.length) {
+    const plain = fileGroups(nested, odd);
+    for await (const g of inputPacks(files, odd, packs)) if (!('end' in g)) plain.push(g);
+    if (plain.length) inside = false;
+    found.push(...plain);
+  }
+  job.commit();
+  const pairs = new Map<ScanGroup, Source>(),
+    fresh: ScanGroup[] = [];
+  let dup = 0;
+  for (const g of found) {
+    let hit: Source | undefined;
+    for (const s of book.sources)
+      if ((!s.dir && !s.file && !isPackGroup(g) && s.path === g.path) || (await sourceMatches(s, g))) {
+        hit = s;
+        break;
+      }
+    if (hit && (!down(book, hit) || [...pairs.values()].includes(hit))) {
+      dup++;
+      continue;
+    }
+    if (hit) pairs.set(g, hit);
+    fresh.push(g);
+  }
+  if (fresh.length) {
+    await saveDraft(
+      book,
+      () => ({ book: withSources(book, fresh, pairs, inside ? root : undefined, dirs), thumbs: [] }),
+      job,
     );
-  else if (bad) say(bad, 8000);
-  ctx.pbf.check(list);
-  ctx.redrawShelf();
-  emit('books');
-}
-export async function add(
-  groups: Iterable<ScanGroup> | AsyncIterable<ScanGroup>,
-  place: Place = importPlace(),
-  odd: SkippedCounter | null = null,
-  issues: readonly PackIssue[] | null = null,
-  head?: (book: Book) => string,
-): Promise<Book[]> {
-  const list: Book[] = [],
-    notes: string[] = [],
-    quiet = shelfOpen() && !!current,
-    later = linkBatch() as LinkBatch,
-    covers: Book[] = [];
-  const took = (book: Book | null): void => {
-    if (!book) return;
-    if (!list.includes(book)) list.push(book);
-    if (list.length === 1 && !quiet && current !== book) select(book, { quiet: true });
-  };
-  let pend = null as { unit: ScanRoot; groups: ScanGroup[] } | null;
-  const flush = async (): Promise<void> => {
-    if (!pend) return;
-    const { unit, groups: gs } = pend;
-    pend = null;
-    took(await addBundle(gs, unit, place, later, notes, covers));
-  };
-  sayKey('scanning', undefined);
-  for await (const group of groups) {
-    const unit = unitOf(group);
-    if (unit && pend?.unit === unit) {
-      pend.groups.push(group);
-      continue;
-    }
-    await flush();
-    if (unit) pend = { unit, groups: [group] };
-    else took(await addGroup(group, place, later));
+    for (const b of books.values()) if (b.virtual) syncTimes(b);
+    ctx.pbf.check([book]);
+    ctx.redrawShelf();
+    emit('books');
   }
-  await flush();
-  await later.flush();
-  imported(list, place, odd, issues, notes, head && list[0] ? head(list[0]) : '');
-  if (covers.length) void regrab(covers);
-  return list;
+  reportImportProblems([oddText(odd), ...packLines(packs.issues)].filter(Boolean));
+  emit('tally', 'skip', odd.all);
+  const text = [
+    fresh.length && fmt('srcAdded', { n: fresh.length }),
+    dup && fmt('srcDup', { n: dup }),
+    loose && t('srcOnly'),
+  ].filter(Boolean);
+  if (text.length) say(text.join(' · '));
+  if (fresh.length && book.hibSync && !hibShape(book)) await setBookHib([book], false);
+  return Number(found.length > 0 || loose);
 }
-async function regrab(list: readonly Book[]): Promise<void> {
-  for (const b of list) await recoverCover(b).catch(() => false);
+
+function rootOf(unit: ScanUnit): ShapeRoot {
+  const u = unit.root,
+    g = unit.groups[0];
+  return u
+    ? { ...u, title: u.at === 'pack' ? packTitle(u.name) : u.name }
+    : { at: 'folder', title: g.title!, root: g.path ?? '', dir: g.dir };
 }
-function adopt(book: Book, found: ScanHib, keepCover: boolean): boolean {
-  const had = book.customCover,
-    pos = applyHib(book, found.hib, { pageOf: hibPages(book, found, found.hib), keepCover });
-  if (pos) (ctx.put as (key: ReadingPosKey, value: ReadingAnchor) => void)(`pos:${book.id}`, pos);
-  return !!book.customCover && book.customCover !== had;
+function combined(groups: ScanGroup[], dirs: DirRef[], top: { dir: DirRef; path: string } | null): ShapeRoot {
+  if (top && groups.every((g) => shallow(under(isPackGroup(g) ? packHome(g) : (g.path ?? ''), top.path))))
+    return { at: 'folder', dir: top.dir, root: top.path, title: top.dir.name };
+  const names = dirs.length ? dirs.map((r) => r.name) : [...new Set(groups.map((g) => (g.path ?? '').split('/')[0]))];
+  return { at: 'multiple', roots: dirs, title: names.sort(natural)[0], root: names.length === 1 ? names[0] : '' };
 }
-interface ThumbRec {
-  blob: Blob;
-  w: number;
-  h: number;
-}
-async function keepsakes(
-  book: Book,
-  found: ScanHib,
-  opts: { fresh: boolean; custom?: boolean; twin?: Book },
-): Promise<boolean> {
-  const store = storage().thumbs,
-    pageOf = hibPages(book, found, found.hib),
-    items: Array<{ key: string; value: ThumbRec }> = [],
-    done = new Set<string>();
-  let pic: { name: string; src?: string; r: number } | null = null;
-  const free = async (key: string, kind: KeepKind): Promise<boolean> =>
-    opts.fresh || (kind === 'custom' && !!opts.custom) || !(await store.get(key));
-  for (const t of thumbsFor(book, found.hib, pageOf)) {
-    if (!(await free(t.key, t.kind))) {
-      done.add(t.key);
-      continue;
-    }
-    const blob = await found.image(t.img.img);
-    if (!blob) continue;
-    items.push({ key: t.key, value: { blob, w: t.img.w, h: t.img.h } });
-    done.add(t.key);
-    const c = found.hib.thumbs?.cover,
-      name = t.kind === 'cover' && c?.pic != null ? pageOf(c.pic) : null;
-    if (name != null) pic = { name, ...(c?.src && { src: c.src }), r: t.img.h / t.img.w };
-  }
-  const tw = opts.fresh ? opts.twin : undefined;
-  if (tw) {
-    const plan = exportedPlan(tw, pageOf);
-    for (const c of copyKeys(tw, book, { pathOf: plan.pathOf, pageOf })) {
-      if (done.has(c.to)) continue;
-      const rec = await store.get(c.from);
-      if (!rec?.blob) continue;
-      items.push({ key: c.to, value: { blob: rec.blob, w: rec.w, h: rec.h } });
-      done.add(c.to);
-      const f = c.kind === 'cover' && tw.fp?.thumb && tw.fp.pic != null ? plan.pathOf(tw.fp.pic) : null,
-        name = f != null ? pageOf(f) : null;
-      if (name != null) pic = { name, ...(tw.fp?.src && { src: tw.fp.src }), r: rec.h / rec.w };
-    }
-  }
-  if (items.length) await store.putMany(items);
-  if (opts.fresh && pic && done.has(defaultKey(book.id))) {
-    book.fp = { cover: book.fp?.cover, thumb: true, pic: pic.name, ...(pic.src && { src: pic.src }) };
-    book.coverRatio = pic.r;
-  }
-  if (items.some((x) => x.key === defaultKey(book.id) || x.key === customKey(book.id))) ctx.coverChanged(book.id);
-  return done.has(customKey(book.id));
-}
-const keepOr = (p: Promise<boolean>): Promise<boolean> => p.catch(() => false);
-const RULES: NameRules[] = ['windows', 'mac', 'linux'];
-const EXPORT_OPTS: ReadonlyArray<Omit<PlanOptions, 'rules'>> = [
-  {},
-  { naming: 'seq' },
-  { volumes: false },
-  { volumes: false, naming: 'seq' },
-];
-function exportedPlan(book: Book, pageOf: (file: string) => string | null): BookPlan {
-  const rules = rulesFor(ctx.host.system.platform()),
-    names = allPages(book).map((p) => p.name);
-  let best: BookPlan | null = null,
-    most = -1;
-  for (const o of EXPORT_OPTS) {
-    const plan = planBook(book, { rules, ...o }),
-      n = names.filter((x) => {
-        const f = plan.pathOf(x);
-        return f != null && pageOf(f) != null;
-      }).length;
-    if (n > most) ((best = plan), (most = n));
-  }
-  return best!;
-}
-function exportedVolumes(book: Book): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  for (const rules of RULES)
-    for (const naming of ['keep', 'seq'] as const) {
-      const plan = planBook(book, { rules, naming });
-      for (const p of allPages(book)) {
-        const at = plan.pathOf(p.name),
-          i = at?.lastIndexOf('/') ?? -1;
-        if (!at || i < 0) continue;
-        const k = keyOf(p);
-        let set = out.get(k);
-        if (!set) out.set(k, (set = new Set()));
-        set.add(at.slice(0, i));
+function volumePairs(book: FolderBook, groups: ScanGroup[], hits: Hit[], root: ShapeRoot, returning: boolean) {
+  const pairs = pairVolumes(book, hits),
+    left = new Set(book.sources);
+  for (const s of pairs.values()) left.delete(s);
+  if (returning && left.size) {
+    const vols = exportedVolumes(book);
+    for (const g of groups) {
+      if (pairs.has(g)) continue;
+      const path = root.at === 'multiple' ? g.path : hibDir(g, { at: root.at, root: root.root });
+      const options = [...left].filter(
+        (s) =>
+          down(book, s) &&
+          isPackGroup(s) === isPackGroup(g) &&
+          (isPackGroup(g)
+            ? s.locator?.uri === g.locator?.uri &&
+              (!s.locator?.group ||
+                (s.locator.group === g.locator?.group && (s.locator.generation ?? 0) <= (g.locator?.generation ?? 0)))
+            : isWhole(book, s) || s.key === path || (!!path && vols.get(s.key)?.has(path))),
+      );
+      if (options.length === 1) {
+        pairs.set(g, options[0]);
+        left.delete(options[0]);
       }
     }
-  return out;
-}
-function keysFor(
-  book: Book,
-  order: ReadonlyArray<{ group: ScanGroup; key: string }>,
-): Array<{ group: ScanGroup; key: string }> {
-  const left = [...book.sources],
-    used = new Set<string>(),
-    vols = exportedVolumes(book),
-    named = (s: Source, t: string | null) => t != null && !!vols.get(s.key)?.has(t);
-  const out = order.map(({ group, key }) => {
-    const i = left.findIndex((s) => named(s, group.title));
-    if (i < 0) return { group, key, hit: false };
-    const k = left.splice(i, 1)[0].key;
-    used.add(k);
-    return { group, key: k, hit: true };
-  });
-  return out.map(({ group, key, hit }) => {
-    let k = key;
-    for (let n = 2; !hit && used.has(k); n++) k = key + ' (' + n + ')';
-    used.add(k);
-    return { group, key: k };
-  });
-}
-function bundleKeys(groups: readonly ScanGroup[], found: ScanRoot): Array<{ group: ScanGroup; key: string }> {
-  const seen = new Set<string>();
-  return mergeKeys(groups).map(({ group, key }) => {
-    const base = hibDir(group, found) || key;
-    let k = base;
-    for (let n = 2; seen.has(k); n++) k = base + ' (' + n + ')';
-    seen.add(k);
-    return { group, key: k };
-  });
-}
-async function addBundle(
-  groups: ScanGroup[],
-  unit: ScanRoot,
-  place: Place,
-  later: LinkBatch,
-  notes: string[],
-  covers: Book[],
-): Promise<Book | null> {
-  const found = isScanHib(unit) ? unit : null,
-    hib = found?.hib,
-    twin = hib?.id ? books.get(hib.id) : undefined,
-    name = (b: Book) => clipEnd(title(b)),
-    order = groups.length > 1 ? bundleKeys(groups, unit) : null;
-  let book: Book | undefined;
-  const hits: Array<[ScanGroup, SourceHit]> = [];
-  for (const g of groups) {
-    const m = await matchGroup(g, false);
-    for (const h of m.hits) hits.push([g, h]);
-    if (!order) book = m.single;
   }
-  if (order) book = (await findMerged(unit.dir ? [unit.dir] : null, groups)) ?? undefined;
-  for (const [g, h] of hits) if (h.book !== book && (h.merged || order)) later.add(h.book, g, h.source);
-  if (book) {
-    book.place = place;
-    book.rank = front();
-    if (order) {
-      if (unit.dir) (book as FolderBook).roots = [unit.dir];
-      await rebuild(book, order);
-    } else await relink(book, groups[0]);
-    if (found && hib && book.id === hib.id && hibWins(book.updatedAt, hib.updatedAt)) {
-      const same = book.updatedAt === hib.updatedAt,
-        changed = adopt(book, found, true);
-      if (!(await keepOr(keepsakes(book, found, { fresh: false, custom: changed }))) && changed) covers.push(book);
-      await persist(book);
-      if (!same) notes.push(fmt('hibUpdated', { name: name(book) }));
-    }
-    return book;
-  }
-  if (found && hib && twin && !isVirtual(twin) && !isLoose(twin) && expired(twin) && isMerged(twin) === !!order) {
-    twin.place = place;
-    twin.rank = front();
-    if (order) {
-      if (found.dir) (twin as FolderBook).roots = [found.dir];
-      await rebuild(twin, keysFor(twin, order));
-    } else await relink(twin, groups[0]);
-    if (hibWins(twin.updatedAt, hib.updatedAt)) {
-      const changed = adopt(twin, found, true);
-      if (!(await keepOr(keepsakes(twin, found, { fresh: false, custom: changed }))) && changed) covers.push(twin);
-      notes.push(fmt('hibUpdated', { name: name(twin) }));
-    }
-    await persist(twin);
-    return twin;
-  }
-  if (order) {
-    const t = unit.at === 'pack' ? packTitle(unit.name) : unit.name;
-    book = newMerged(order, t, unit.root, unit.dir ? [unit.dir] : null, place, !twin ? hib?.id : undefined);
-  } else {
-    const g = groups[0];
-    book = newBook({
-      title: g.title!,
-      ...(g.path && { path: g.path }),
-      sources: [folderSource(g)],
-      pages: g.pages as FolderPage[],
-      place,
-      rank: front(),
-    });
-    if (!twin && hib?.id) book.id = hib.id;
-  }
-  if (found && hib) {
-    const changed = adopt(book, found, false);
-    if (!(await keepOr(keepsakes(book, found, { fresh: true, twin }))) && changed) covers.push(book);
-    if (hib.updatedAt != null) book.updatedAt = hib.updatedAt;
-  }
-  books.set(book.id, book);
-  await persist(book);
-  if (twin) notes.push(fmt('hibSameBook', { name: name(twin) }));
-  return book;
+  return pairs;
 }
-function newMerged(
-  order: ReadonlyArray<{ group: ScanGroup; key: string }>,
-  name: string,
-  path: string | null,
-  roots: DirRef[] | null,
-  place: Place,
-  id?: string,
-): FolderBook {
-  const pages = order.flatMap(({ group, key }) =>
-    group.pages.map((p) => {
-      const fp = p as FolderPage;
-      fp.src = key;
-      fp.name = key + '/' + fp.name;
-      return fp;
-    }),
-  );
-  const book = newBook({
-    title: name,
-    ...(path && { path }),
-    ...(roots?.length && { roots }),
-    place,
-    rank: front(),
-    sources: order.map(({ group, key }) => folderSource(group, key)) as [Source, ...Source[]],
-    pages,
-  }) as FolderBook;
-  if (id) book.id = id;
-  return book;
-}
-type ThumbCopy = { to: string; from: string } | { to: string; img: HibImage; box: ScanHib };
-function copyVolumeMarks(
-  book: Book,
-  vols: ReadonlyArray<{ group: ScanGroup; key: string }>,
-  singles: ReadonlyMap<ScanGroup, Book | undefined>,
-  thumbs: ThumbCopy[],
-): number {
-  const has = new Set(allPages(book).map((p) => p.name)),
-    out: Bookmark[] = [];
-  for (const { group, key } of vols) {
-    const at = (file: string): string | null => {
-      const p = key ? key + '/' + file : file;
-      return has.has(p) ? p : null;
-    };
-    const lib = singles.get(group);
-    if (lib && !isMerged(lib)) {
-      const files = new Map(allPages(lib).map((p) => [p.name, fileOf(p)]));
-      out.push(
-        ...copyMarks(
-          lib.bookmarks,
-          (page) => (files.has(page) ? at(files.get(page)!) : null),
-          undefined,
-          (m, c) => thumbs.push({ from: lib.id + ':bm:' + m.id, to: book.id + ':bm:' + c.id }),
-        ),
-      );
-      continue;
-    }
-    const found = hibOf(group);
-    if (!found) continue;
-    const dir = hibDir(group, found),
-      marks =
-        readHib(found.hib, {
-          pageOf: (f) => {
-            const i = f.lastIndexOf('/');
-            return (i < 0 ? '' : f.slice(0, i)) === dir ? at(f.slice(i + 1)) : null;
-          },
-        }).patch.bookmarks ?? [];
-    out.push(
-      ...copyMarks(
-        marks,
-        (p) => p,
-        undefined,
-        (m, c) => {
-          const img = found.hib.thumbs?.bm?.[m.id];
-          if (img) thumbs.push({ to: book.id + ':bm:' + c.id, img, box: found });
-        },
-      ),
-    );
-  }
-  book.bookmarks.push(...out);
-  return out.length;
-}
-async function copyThumbs(list: readonly ThumbCopy[]): Promise<void> {
-  const store = storage().thumbs,
-    items: Array<{ key: string; value: ThumbRec }> = [];
-  for (const c of list) {
-    if ('from' in c) {
-      const rec = await store.get(c.from);
-      if (rec?.blob) items.push({ key: c.to, value: { blob: rec.blob, w: rec.w, h: rec.h } });
-    } else {
-      const blob = await c.box.image(c.img.img);
-      if (blob) items.push({ key: c.to, value: { blob, w: c.img.w, h: c.img.h } });
-    }
-  }
-  if (items.length) await store.putMany(items);
-}
-async function* joined(
-  ...parts: Array<Iterable<ScanGroup> | AsyncIterable<ScanGroup> | 0 | false | null | undefined>
-): AsyncGenerator<ScanGroup> {
-  for (const p of parts) if (p) yield* p;
-}
-export async function importAs(
+async function importNow(
+  job: ImportJob,
   how: ImportHow,
   items: readonly AddItem[],
-  place: Place = importPlace(),
-  odd: SkippedCounter = skipped(),
-): Promise<Book[] | void> {
-  const { handles, files, dirs } = split(items),
-    packs = { issues: [] as PackIssue[] };
-  if (how === 'loose') {
-    const zips = handles.filter((h) => h.kind === 'file' && (isPackFile(h.name) || isHib(h.name))),
-      rest = handles.filter((h) => !zips.includes(h));
-    sayKey('scanning', undefined);
-    const groups = [
-      ...(rest.length ? await looseImages(rest, odd) : []),
-      ...(files.length ? looseFiles(files, odd) : []),
-    ];
-    return add(joined(groups, zips.length && handleGroups(zips, odd, undefined, packs)), place, odd, packs.issues);
+  odd: SkippedCounter,
+  destination: ImportTarget,
+) {
+  const { handles, files, dirs } = split([...items].sort((a, b) => natural(a.name, b.name))),
+    packs = { issues: [] as PackIssue[], signal: job.signal },
+    notes: string[] = [],
+    covers: Book[] = [],
+    done = new Map<string, Book>(),
+    quiet = shelfOpen() && !!current,
+    links = linkBatch(),
+    index = (active = importIndex(job));
+  let rank = topRank(books.values()),
+    head = '';
+  function applyScope(book: Book) {
+    if (destination === 'archive') book.archived = true;
+    else if (destination === 'library') delete book.archived;
   }
-  const groups = joined(
-    handles.length && handleGroups(handles, odd, undefined, packs),
-    files.length && fileGroups(files, odd),
-  );
-  if (how !== 'one') return add(groups, place, odd, packs.issues);
-  const top = dirs.length === 1 && !files.length ? await shellRoot(dirs[0]).catch(() => null) : null;
-  return addMerged(dirs.length ? dirs : null, groups, place, odd, packs.issues, top);
-}
-function oneText(book: Book): string {
-  const name = title(book),
-    path = fileSources(book).join(t('packImportSep'));
-  return path && path !== name
-    ? fmt('oneSource', { name: clipEnd(name), path: clipMid(path) })
-    : fmt('oneDone', { name: clipEnd(name) });
-}
-export async function addMerged(
-  roots: DirRef[] | null,
-  groups: Iterable<ScanGroup> | AsyncIterable<ScanGroup>,
-  place: Place = importPlace(),
-  odd: SkippedCounter | null = null,
-  issues: readonly PackIssue[] | null = null,
-  top: { dir: DirRef; path: string } | null = null,
-): Promise<void> {
-  const folders: ScanGroup[] = [],
-    loose: ScanGroup[] = [];
-  sayKey('scanning', undefined);
-  for await (const g of groups) {
-    (g.path ? folders : loose).push(g);
-    if (folders.length % 50 === 0 && folders.length) say(fmt('scanningN', { n: folders.length }), 120000);
+  function took(book: Book) {
+    index.index(book.id);
+    if (done.has(book.id)) return;
+    done.set(book.id, book);
+    job.added();
   }
-  const dropped = roots?.length === 1 ? roots[0].name : folders[0]?.path?.split('/')[0],
-    rename = (book: Book): boolean => !!dropped && dropped !== book.title && !book.name && !!(book.name = dropped),
-    renamed = async (book: Book): Promise<void> => {
-      await persist(book);
-      ctx.redrawShelf();
-      toolsState();
-      emit('books');
-    };
-  const one = unitOf(folders[0] ?? loose[0]);
-  if (folders.length < 2 || (one && folders.every((g) => unitOf(g) === one))) {
-    let changed: Book | null = null;
-    const head = (b: Book): string => {
-      if (!folders.length) return '';
-      if (one?.at !== 'pack' && rename(b)) changed = b;
-      return oneText(b);
-    };
-    await add(folders.concat(loose), place, odd, issues, head);
-    if (changed) await renamed(changed);
-    return;
+  async function addAlbum(g: ScanGroup) {
+    const prior = index.loose();
+    if (!g.pages.length && !prior) return;
+    const had = new Set(prior?.pages.map((p) => p.name));
+    const { book } = await saveDraft(
+      prior,
+      async () => {
+        const book = prior ? bookDraft(prior) : newBook({ title: null });
+        if (g.pages.length) {
+          await addLoose(book, g.pages.map(clonePage), g.subs, job.io);
+          book.rank = rank;
+        } else if (!addLooseSubs(book, g.subs)) throw new NoMatch();
+        applyScope(book);
+        return { book, thumbs: [] };
+      },
+      job,
+    );
+    took(book);
+    emit('tally', 'add', makeup(pageList(book).filter((p) => !had.has(p.name))));
   }
-  const fit = !!top && folders.every((g) => shallow(under(isPackGroup(g) ? packHome(g) : (g.path ?? ''), top.path)));
-  const order = fit ? bundleKeys(folders, { at: 'folder', root: top!.path, name: top!.dir.name }) : mergeKeys(folders);
-  if (fit) roots = [top!.dir];
-  const links = linkBatch() as LinkBatch,
-    singles = new Map<ScanGroup, Book | undefined>();
-  for (const { group } of order)
-    if (group.dir || isPackGroup(group)) {
-      const { hits, single } = await matchGroup(group);
-      singles.set(group, single);
-      for (const h of hits) links.add(h.book, group, h.source);
+  async function saveUnit(unit: ScanUnit, combinedRoot?: ShapeRoot, rename?: string) {
+    const { groups } = unit;
+    if (groups[0].title === null) return addAlbum(groups[0]);
+    const root = combinedRoot ?? rootOf(unit),
+      merged = mergedShape(groups, root),
+      found = !combinedRoot && isScanHib(unit.root) ? unit.root : undefined,
+      hits: Hit[] = [],
+      singles = new Map<ScanGroup, Book | undefined>();
+    for (const g of groups) {
+      const match = await index.match(g, !unit.root || !!combinedRoot);
+      hits.push(...match);
+      singles.set(
+        g,
+        match.findLast((x) => x.physical && isWhole(x.book, x.source))?.book ??
+          match.find((x) => isWhole(x.book, x.source))?.book,
+      );
     }
-  await links.flush();
-  let book = (await findMerged(roots, folders)) as FolderBook | null;
-  if (book) {
-    const had = new Set(book.sources);
-    book.place = place;
-    book.rank = front();
-    if (roots?.length) book.roots = roots;
-    if (fit) book.path = top!.path;
-    await rebuild(book, order);
-    const vols = book.sources
-      .filter((s) => !had.has(s))
-      .flatMap((s) => {
-        const g = folders.find((x) => x.path === s.path && x.title === s.title);
-        return g ? [{ group: g, key: s.key }] : [];
-      });
-    const thumbs: ThumbCopy[] = [];
-    if (vols.length && copyVolumeMarks(book, vols, singles, thumbs)) await persist(book);
-    await copyThumbs(thumbs).catch(() => {});
-  } else {
-    const names = roots?.length
-      ? roots.map((r) => r.name)
-      : [...new Set(folders.map((g) => (g.path ?? '').split('/')[0]))];
-    const first = names.sort(natural)[0];
-    book = newMerged(order, first, fit ? top!.path : names.length === 1 ? names[0] : null, roots, place);
-    const thumbs: ThumbCopy[] = [];
-    copyVolumeMarks(book, order, singles, thumbs);
-    books.set(book.id, book);
-    await persist(book);
-    await copyThumbs(thumbs).catch(() => {});
+    const twin = found?.hib.id ? books.get(found.hib.id) : undefined;
+    let target = merged
+      ? await index.findMerged(root.roots ?? (root.dir ? [root.dir] : []), groups, hits)
+      : folder(singles.get(groups[0]));
+    if (!target && twin && expired(twin) && canReturn(twin, merged, root.at === 'pack')) {
+      const candidate = folder(twin);
+      if (
+        candidate &&
+        (root.at !== 'pack' ||
+          !candidate.sources.some((s) => s.locator?.group) ||
+          hits.some((h) => h.physical && h.book === candidate))
+      )
+        target = candidate;
+    }
+    if (hits.some((h) => !h.valid() || books.get(h.book.id) !== h.book || !h.book.sources.includes(h.source)))
+      throw new LibraryError('conflict');
+    const returning = !!target && twin === target && expired(target);
+    let recover = false;
+    const { book, plan } = await saveDraft(
+      target,
+      async () => {
+        const pairs = target ? volumePairs(target, groups, hits, root, returning) : undefined,
+          shape = planBookShape(groups, root, target, 'observe', pairs),
+          plan = planImport(shape, rank, found, twin, rename);
+        applyScope(plan.book);
+        if (plan.adopted) {
+          const kept = await keepsakes(plan, plan.adopted, {
+            fresh: !target,
+            twin,
+            custom: plan.custom,
+            platform: ctx.host.system.platform(),
+          }).catch(() => false);
+          recover = !!plan.custom && !kept;
+        }
+        if (combinedRoot)
+          await copyVolumeImages(
+            plan,
+            shape.volumes.filter((v) => !v.previous),
+            singles,
+          ).catch(() => {});
+        return plan;
+      },
+      job,
+    );
+    for (const h of hits)
+      if (h.book !== book && (merged || !isWhole(h.book, h.source))) links.add(h.book, h.group, h.source, h.valid);
+    took(book);
+    if (plan.thumbs.length) ctx.coverChanged(book.id);
+    if (recover) covers.push(book);
+    if (plan.announce) notes.push(fmt('hibUpdated', { name: clipEnd(title(book)) }));
+    else if (twin && !target) notes.push(fmt('hibSameBook', { name: clipEnd(title(twin)) }));
+    if (how === 'one' && !head) {
+      const name = clipEnd(title(book)),
+        sources = fileSources(book),
+        path = sources.join(t('packImportSep'));
+      head =
+        root.at === 'multiple'
+          ? fmt('mergedDone', { name, n: sources.length })
+          : path && path !== title(book)
+            ? fmt('oneSource', { name, path: clipMid(path) })
+            : fmt('oneDone', { name });
+    }
   }
-  if (fit && rename(book)) await renamed(book);
-  const list: Book[] = [book];
-  for (const g of loose) {
-    const b = await addGroup(g, place);
-    if (b) list.push(b);
+  async function add(unit: ScanUnit, combinedRoot?: ShapeRoot, rename?: string) {
+    if (unit.status !== 'complete') return;
+    rank++;
+    try {
+      await saveUnit(unit, combinedRoot, rename);
+    } catch (e) {
+      if (e instanceof NoMatch) return;
+      if (!(e instanceof LibraryError) || e.code !== 'conflict') throw e;
+      const id = isScanHib(unit.root) ? unit.root.hib.id : undefined;
+      if (id && !books.has(id)) {
+        await job.wait(pull([id]));
+        index.index(id);
+      } else if (unit.groups[0].title === null) {
+        const winner = [...books.values()].find(isLoose);
+        if (winner) index.index(winner.id);
+      } else throw e;
+      await saveUnit(unit, combinedRoot, rename);
+    }
   }
-  if (!(shelfOpen() && current) && current !== book) select(book, { quiet: true });
-  imported(list, place);
-  const src = fileSources(book),
-    done = fit ? oneText(book) : fmt('mergedDone', { name: clipEnd(title(book)), n: src.length });
-  say([done, oddText(odd), packText(issues)].filter(Boolean).join(' · '), odd?.n || issues?.length ? 8000 : undefined);
+  async function* scan() {
+    job.count(files.length + handles.filter((h) => h.kind === 'file').length);
+    const plain = files.filter((f) => !isPackFile(f.name) && !isHib(f.name));
+    if (how === 'loose') {
+      const rest = handles.filter((h) => h.kind === 'directory' || (!isPackFile(h.name) && !isHib(h.name)));
+      for (const g of await job.wait(looseImages(rest, odd, job.io))) yield complete([g]);
+      for (const g of looseFiles(plain, odd)) yield complete([g]);
+      const packsOnly = handles.filter((h) => h.kind === 'file' && (isPackFile(h.name) || isHib(h.name)));
+      yield* scanUnits(handleEvents(packsOnly, odd, job.io, packs), job);
+    } else {
+      yield* scanUnits(handleEvents(handles, odd, job.io, packs), job);
+      for (const g of fileGroups(plain, odd)) yield complete([g]);
+    }
+    if (files.length) yield* scanUnits(inputPacks(files, odd, packs), job);
+  }
+  async function run() {
+    if (how !== 'one') {
+      for await (const unit of scan()) await add(unit);
+      return;
+    }
+    const top =
+      dirs.length === 1 && !files.length
+        ? await shellRoot(dirs[0], job.preview).catch((e) => {
+            if (isStopped(e)) throw e;
+            return null;
+          })
+        : null;
+    const folders: ScanUnit[] = [],
+      loose: ScanUnit[] = [];
+    for await (const unit of scan()) {
+      job.check();
+      if (unit.status === 'failed') return;
+      if (unit.status === 'complete') (unit.groups[0].path ? folders : loose).push(unit);
+    }
+    if (packs.issues.some(failedPack)) return;
+    job.commit();
+    const dropped = dirs.length === 1 ? dirs[0].name : folders[0]?.groups[0].path?.split('/')[0];
+    if (folders.length === 1) await add(folders[0], undefined, folders[0].root?.at === 'pack' ? undefined : dropped);
+    else if (folders.length) {
+      const groups = folders.flatMap((u) => u.groups),
+        root = combined(groups, dirs, top);
+      await add(complete(groups), root, root.at === 'folder' ? dropped : undefined);
+    }
+    for (const u of loose) await add(u);
+  }
+  try {
+    await run();
+  } catch (e) {
+    if (!isStopped(e)) throw e;
+  } finally {
+    active = undefined;
+    try {
+      await links.flush();
+    } finally {
+      const sorted = [...done.values()].filter((b) => books.get(b.id) === b).sort(byPlace);
+      reportImportProblems([oddText(odd), ...packLines(packs.issues)].filter(Boolean));
+      emit('tally', 'skip', odd.all);
+      const text = [head, ...notes].filter(Boolean).join(' · ');
+      if (text) say(text, notes.length ? 8000 : undefined);
+      if (sorted.length) {
+        const moved = lift(sorted, books.values()).map(([b, r]) => ((b.rank = r), b));
+        try {
+          if (moved.length) requireSaved(await ctx.persistFields(moved, ['rank']));
+        } finally {
+          for (const b of books.values()) if (b.virtual) syncTimes(b);
+          if (typeof destination !== 'string') {
+            const result = await ctx.shelves.commit(destination, {
+              kind: 'front',
+              ids: sorted.filter((b) => books.get(b.id) === b).map((b) => b.id),
+            });
+            if (result !== 'saved') reportImportProblems([t('failed')]);
+          }
+          ctx.pbf.check(sorted);
+          ctx.redrawShelf();
+          emit('books');
+          if (covers.length) void regrab(covers);
+          if (!quiet && sorted.length > 1) {
+            if (ctx.route.current() === 'reader') ctx.actions.shelf();
+          } else if (!quiet && current !== sorted[0]) select(sorted[0], { quiet: true, keep: true });
+        }
+      }
+    }
+  }
+  return done.size;
 }
-export function install(c: Ctx): void {
+class NoMatch extends Error {}
+async function regrab(list: readonly Book[]) {
+  for (const b of list) if (books.get(b.id) === b) await recoverCover(b).catch(() => false);
+}
+export function install(c: Ctx) {
   ctx = c;
   useHibOpen(openZip);
+  ctx.on('synced', (b, keys) => {
+    if (keys.includes('sources')) active?.index(b.id);
+  });
+  ctx.on('remoteBooks', (ids) => {
+    const batch = active;
+    if (batch)
+      void schedule(ids, async () => {
+        if (active === batch) for (const id of ids) batch.index(id);
+      }).catch((e) => console.warn(e));
+  });
 }

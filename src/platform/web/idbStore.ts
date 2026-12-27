@@ -1,205 +1,303 @@
 import type { BookId, ThumbRecord } from '../../types/model.ts';
-import type { KeyPrefix, StoreName, StoreWriteMethod } from '../../types/events.ts';
-import type { BookRepository, StoredBook, ThumbCache, Unsubscribe } from '../../types/storage.ts';
+import type {
+  BookRepository,
+  LibraryRepository,
+  LibraryVersion,
+  StoredBook,
+  ThumbCache,
+  Unsubscribe,
+} from '../../types/storage.ts';
+import { createWriteGate, LibraryError, checkVersion, RevisionConflict, isUserKey } from '../../core/library.ts';
+import { isLoose } from '../../core/sources.ts';
+import { Changes, tables, userValues, version } from './idbChanges.ts';
+import type { Control, Write } from './idbChanges.ts';
+import { listen, publish, transaction, request } from './idbTransaction.ts';
 
-const DB_NAME = 'mangaview-reader-v2',
-  DB_VERSION = 3;
-type WriteKey = string | KeyPrefix | null | undefined;
-type WriteFn = (store: StoreName, method: StoreWriteMethod, key: WriteKey) => void;
-
+const DB_NAME = 'hibako',
+  DB_VERSION = 1;
 export interface MetaStore {
   get(key: string): Promise<unknown>;
   put(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<void>;
 }
 
-export interface IdbStore {
-  readonly books: BookRepository;
-  readonly meta: MetaStore;
-  readonly thumbs: ThumbCache;
-  freeze(): void;
-  isFrozen(): boolean;
-  onWrite(fn: WriteFn): Unsubscribe;
-  onBlocked(fn: () => void): Unsubscribe;
-  onVersionChange(fn: () => void): Unsubscribe;
+type WriteFn = (...args: Write) => void;
+type UserFn = (version: LibraryVersion, values: ReadonlyMap<string, string | null>) => void;
+export type IdbStore = ReturnType<typeof createIdbStore>;
+
+async function control(tx: IDBTransaction): Promise<Control> {
+  const state: Control | undefined = await request(tx.objectStore('control').get('library'));
+  if (!state) throw new LibraryError('unavailable');
+  return state;
 }
 
-const listen = <F>(set: Set<F>, fn: F): Unsubscribe => {
-  set.add(fn);
-  return () => void set.delete(fn);
-};
-
-export function createIdbStore(factory: IDBFactory = indexedDB): IdbStore {
-  let frozen = false,
-    blocked = false;
-  const writes = new Set<WriteFn>(),
+export function createIdbStore(factory: IDBFactory = indexedDB) {
+  const gate = createWriteGate(),
+    writes = new Set<WriteFn>(),
+    users = new Set<UserFn>(),
+    commits = new Set<Parameters<LibraryRepository['onCommit']>[0]>(),
     blockedFns = new Set<() => void>(),
     changedFns = new Set<() => void>();
-  const notify = (store: StoreName, method: StoreWriteMethod, key: WriteKey) => {
-    for (const fn of [...writes]) fn(store, method, key);
-  };
+  let blocked = false,
+    loaded: LibraryVersion | undefined;
   const db = new Promise<IDBDatabase>((resolve, reject) => {
     const req = factory.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const d = req.result;
-      if (!d.objectStoreNames.contains('books')) d.createObjectStore('books', { keyPath: 'id' });
-      if (!d.objectStoreNames.contains('thumbs')) d.createObjectStore('thumbs');
-      if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta');
+      d.createObjectStore('books', { keyPath: 'id' });
+      for (const name of ['thumbs', 'meta', 'images', 'userData']) d.createObjectStore(name);
+      d.createObjectStore('control').put(
+        {
+          instanceId: crypto.randomUUID(),
+          epoch: 0,
+          sessionEpoch: 0,
+          revision: 0,
+          backupRevision: 0,
+          userRevision: 0,
+        } satisfies Control,
+        'library',
+      );
     };
     req.onblocked = () => {
       blocked = true;
-      for (const fn of [...blockedFns]) fn();
+      publish(blockedFns);
     };
     req.onsuccess = () => {
       const conn = req.result;
       conn.onversionchange = () => {
         conn.close();
-        frozen = true;
-        for (const fn of [...changedFns]) fn();
+        gate.freeze();
+        publish(changedFns);
       };
       resolve(conn);
     };
     req.onerror = () => reject(req.error);
   });
 
-  const reads = new Set(['get', 'getAll', 'getAllKeys', 'count']);
-  async function run<T>(
-    store: StoreName,
-    method: string,
-    args: unknown[],
-    keyOf: () => WriteKey,
-    writeMethod: StoreWriteMethod = 'put',
-  ): Promise<T | undefined> {
-    const conn = await db,
-      write = !reads.has(method);
-    if (write && frozen) return undefined;
-    return new Promise<T | undefined>((resolve, reject) => {
-      const tx = conn.transaction(store, write ? 'readwrite' : 'readonly');
-      const os = tx.objectStore(store) as unknown as Record<string, (...a: unknown[]) => IDBRequest>;
-      const req = os[method](...args);
-      tx.oncomplete = () => {
-        resolve(req.result as T);
-        if (write) notify(store, writeMethod, keyOf());
-      };
-      tx.onabort = () => reject(tx.error || req.error);
-    });
+  async function read<T>(stores: string[], fn: (tx: IDBTransaction) => Promise<T>) {
+    return transaction(await db, stores, 'readonly', fn);
   }
-  async function putMany(store: StoreName, items: ReadonlyArray<[value: unknown, key: string | undefined]>) {
-    const conn = await db;
-    if (frozen || !items.length) return;
-    return new Promise<void>((resolve, reject) => {
-      const tx = conn.transaction(store, 'readwrite'),
-        os = tx.objectStore(store);
-      for (const [value, key] of items) os.put(value, key);
-      tx.oncomplete = () => {
-        resolve();
-        for (const [value, key] of items) notify(store, 'put', store === 'books' ? (value as StoredBook).id : key);
-      };
-      tx.onabort = () => reject(tx.error);
+  const inspect = () => read(['control'], control);
+  function verify(state: Control) {
+    if (loaded && (state.epoch !== loaded.epoch || state.instanceId !== loaded.instanceId)) {
+      gate.freeze();
+      throw new LibraryError('stale');
+    }
+    loaded ??= version(state);
+  }
+  async function readUsers(keys?: readonly string[]) {
+    const result = await read(['control', 'userData'], async (tx) => {
+      const [state, values] = await Promise.all([control(tx), userValues(tx, keys)]);
+      return { state, values };
+    });
+    verify(result.state);
+    return result;
+  }
+
+  async function barrier(action: 'start' | 'seal' | 'end', token: string, reason?: string) {
+    return transaction(await db, ['control'], 'readwrite', async (tx) => {
+      const state = await control(tx);
+      if (action === 'start') {
+        verify(state);
+        state.operation = { token, sealed: false };
+      } else if (state.operation?.token === token) {
+        if (action === 'seal') {
+          state.operation.sealed = true;
+          state.reason = reason;
+        } else {
+          if (reason) state.finished = { token, reason };
+          delete state.operation;
+        }
+      } else if (action === 'seal') throw new LibraryError('busy');
+      else return;
+      tx.objectStore('control').put(state, 'library');
     });
   }
 
-  const books: BookRepository = {
-    get: (id) => run<StoredBook>('books', 'get', [id], () => id),
-    getAll: async () => (await run<StoredBook[]>('books', 'getAll', [], () => null)) ?? [],
-    getAllKeys: async () => (await run<BookId[]>('books', 'getAllKeys', [], () => null)) ?? [],
-    async delete(id) {
-      await run('books', 'delete', [id], () => id, 'delete');
+  async function write<T>(
+    stores: string[],
+    run: (c: Changes, tx: IDBTransaction, state: Control) => Promise<T>,
+    expected?: LibraryVersion,
+    token?: string,
+  ) {
+    const out = await transaction(await db, ['control', ...stores], 'readwrite', async (tx) => {
+      const state = await control(tx);
+      verify(state);
+      gate.assertLive();
+      if (token !== undefined) {
+        if (!gate.owns(token) || !state.operation?.sealed || state.operation.token !== token)
+          throw new LibraryError('busy');
+      } else if (state.operation?.sealed) throw new LibraryError('busy');
+      if (expected) checkVersion(state, expected);
+      const changes = new Changes(tx, state);
+      const result = await run(changes, tx, state);
+      const changed = !!(token || changes.backup || changes.writes.some(([store]) => store === 'books'));
+      const next = {
+        ...state,
+        epoch: state.epoch + Number(token !== undefined),
+        revision: state.revision + Number(changed),
+        backupRevision: state.backupRevision + Number(changes.backup),
+        userRevision: state.userRevision + Number(!!changes.users.size),
+      };
+      if (token !== undefined) delete next.operation;
+      if (changed) tx.objectStore('control').put(next, 'library');
+      return { result, changes, changed, stamp: version(next) };
+    });
+    const { stamp, result, changes, changed } = out;
+    if (token !== undefined) gate.freeze();
+    if (token === undefined && changes.users.size) publish(users, stamp, changes.users);
+    const keys = [...changes.users.keys()];
+    if (changed) publish(commits, stamp, keys);
+    if (token === undefined) for (const event of changes.writes) publish(writes, ...event);
+    return { ...stamp, result, changed: keys };
+  }
+
+  const library: LibraryRepository = {
+    get loadedVersion() {
+      return loaded && { ...loaded };
     },
-    async clear() {
-      await run('books', 'clear', [], () => null, 'clear');
+    async readVersion() {
+      const state = await inspect();
+      loaded ??= version(state);
+      return version(state);
     },
-    async put(record) {
-      await run('books', 'put', [record], () => record.id);
-    },
-    async update(ids, fn) {
-      const conn = await db;
-      if (frozen || !ids.length) return;
-      return new Promise<void>((resolve, reject) => {
-        const tx = conn.transaction('books', 'readwrite'),
-          os = tx.objectStore('books'),
-          wrote: BookId[] = [];
-        let err: unknown;
-        for (const id of ids) {
-          const req = os.get(id);
-          req.onsuccess = () => {
-            if (err) return;
-            try {
-              const out = fn(id, req.result as StoredBook | undefined);
-              if (out !== undefined) {
-                os.put(out);
-                wrote.push(id);
-              }
-            } catch (e) {
-              err = e;
-              tx.abort();
-            }
-          };
-        }
-        tx.oncomplete = () => {
-          resolve();
-          for (const id of wrote) notify('books', 'put', id);
-        };
-        tx.onabort = () => reject(err || tx.error);
+    async readSnapshot() {
+      const snapshot = await read(['control', 'books', 'userData', 'images'], async (tx) => {
+        const [state, books, userData, images] = await Promise.all([
+          control(tx),
+          request(tx.objectStore('books').getAll()),
+          userValues(tx),
+          request(tx.objectStore('images').getAll()),
+        ]);
+        return { ...version(state), books, userData, images };
       });
+      verify(snapshot);
+      return snapshot;
     },
-    putMany: (records) =>
-      putMany(
-        'books',
-        records.map((r) => [r, undefined]),
+    readImage: ({ key, contentId }) =>
+      read(['images', 'thumbs'], async (tx) => {
+        const [identity, rec] = await Promise.all([
+          request(tx.objectStore('images').get(key)),
+          request(tx.objectStore('thumbs').get(key)),
+        ]);
+        if (!contentId || identity?.contentId !== contentId || !(rec?.blob instanceof Blob))
+          throw new LibraryError('conflict');
+        return rec as ThumbRecord;
+      }),
+    commit: (plan, expected) => gate.track(() => write(tables, (c) => c.apply(plan), expected)),
+    tryCommit: (plan, expected) =>
+      gate.track(async () => {
+        try {
+          return await write(tables, (c) => c.apply(plan), expected);
+        } catch (e) {
+          if (e instanceof RevisionConflict) return null;
+          throw e;
+        }
+      }),
+    async applyRestore(plan, expected, token) {
+      if (!token || !expected) throw new LibraryError('busy');
+      return write(
+        tables,
+        (c, _, state) => {
+          if (plan.clearUserData) state.sessionEpoch = state.epoch + 1;
+          return c.apply(plan);
+        },
+        expected,
+        token,
+      );
+    },
+    ensureLooseAlbum: (candidate) =>
+      gate.track(async () => {
+        const receipt = await write(['books'], async (c, tx, state) => {
+          if (state.loose) {
+            const winner: StoredBook = await request(tx.objectStore('books').get(state.loose));
+            if (!winner || !isLoose(winner)) throw new LibraryError('conflict');
+            return winner;
+          }
+          if (!isLoose(candidate)) throw new TypeError('loose album');
+          await c.books([candidate.id], (_, old) => {
+            if (old) throw new LibraryError('conflict');
+            return candidate;
+          });
+          return candidate;
+        });
+        return receipt.result;
+      }),
+    mutateUserData: (keys, edit) =>
+      gate.track(() =>
+        write(['userData'], async (c, tx) => {
+          const original = await userValues(tx, keys),
+            values = new Map(original);
+          const result = edit(values);
+          if (result instanceof Promise) throw new TypeError('synchronous edit required');
+          const changes = new Map<string, string | null>();
+          const allowed = new Set(keys);
+          for (const key of values.keys()) if (!allowed.has(key) || !isUserKey(key)) throw new TypeError(key);
+          for (const key of keys) changes.set(key, values.get(key) ?? null);
+          c.userData(original, changes);
+          return result;
+        }),
       ),
+    onCommit: (fn) => listen(commits, fn),
+    drain: () => gate.drain(),
+    registerDrainer: gate.registerDrainer,
   };
+
+  async function apply(plan: Parameters<Changes['apply']>[0], stores: string[]) {
+    await gate.track(() => write(stores, (c) => c.apply(plan)));
+  }
+  const books: BookRepository = {
+    get: (id) => read(['books'], (tx) => request(tx.objectStore('books').get(id))),
+    getAll: () => read(['books'], (tx) => request(tx.objectStore('books').getAll())),
+    getAllKeys: () => read(['books'], async (tx) => (await request(tx.objectStore('books').getAllKeys())) as BookId[]),
+    delete: (id) => apply({ deleteBooks: [id] }, ['books']),
+    clear: () => apply({ clearBooks: true }, ['books']),
+    put: (book) => apply({ books: [book] }, ['books']),
+    putMany: (records) => apply({ books: records }, ['books']),
+    async update(ids, fn, mode) {
+      await gate.track(() => write(['books'], (c) => c.books([...new Set(ids)], fn, mode)));
+    },
+  };
+  const cache = ['thumbs', 'images'];
   const thumbs: ThumbCache = {
-    get: (key) => run<ThumbRecord>('thumbs', 'get', [key], () => key),
+    get: (key) => read(['thumbs'], (tx) => request(tx.objectStore('thumbs').get(key))),
+    getAllKeys: () =>
+      read(['thumbs'], async (tx) => (await request(tx.objectStore('thumbs').getAllKeys())) as string[]),
+    count: () => read(['thumbs'], (tx) => request(tx.objectStore('thumbs').count())),
+    put: (key, value) => apply({ thumbs: [{ key, value }] }, cache),
+    putMany: (items) => apply({ thumbs: items }, cache),
+    delete: (key) => apply({ deleteThumbs: [key] }, cache),
+    deletePrefix: (prefix) => apply({ deletePrefixes: [prefix] }, cache),
+    clear: () => apply({ clearThumbs: true }, cache),
+  };
+  const meta: MetaStore = {
+    get: (key) => read(['meta'], (tx) => request(tx.objectStore('meta').get(key))),
     async put(key, value) {
-      await run('thumbs', 'put', [value, key], () => key);
+      await transaction(await db, ['meta'], 'readwrite', (tx) => request(tx.objectStore('meta').put(value, key)));
     },
     async delete(key) {
-      await run('thumbs', 'delete', [key], () => key, 'delete');
+      await transaction(await db, ['meta'], 'readwrite', (tx) => request(tx.objectStore('meta').delete(key)));
     },
-    async deletePrefix(prefix) {
-      const range = IDBKeyRange.bound(prefix, prefix + '\u{ffff}');
-      await run('thumbs', 'delete', [range], () => ({ prefix }), 'delete');
-    },
-    async clear() {
-      await run('thumbs', 'clear', [], () => null, 'clear');
-    },
-    getAllKeys: async () => (await run<string[]>('thumbs', 'getAllKeys', [], () => null)) ?? [],
-    count: async () => (await run<number>('thumbs', 'count', [], () => null)) ?? 0,
-    putMany: (items) =>
-      putMany(
-        'thumbs',
-        items.map((x) => [x.value, x.key]),
-      ),
-  };
-
-  async function metaRun<T>(mode: IDBTransactionMode, fn: (os: IDBObjectStore) => IDBRequest): Promise<T> {
-    const conn = await db;
-    return new Promise<T>((resolve, reject) => {
-      const tx = conn.transaction('meta', mode),
-        req = fn(tx.objectStore('meta'));
-      tx.oncomplete = () => resolve(req.result as T);
-      tx.onabort = () => reject(tx.error || req.error);
-    });
-  }
-  const meta: MetaStore = {
-    get: (key) => metaRun('readonly', (os) => os.get(key)),
-    put: (key, value) => metaRun('readwrite', (os) => os.put(value, key)),
-    delete: (key) => metaRun('readwrite', (os) => os.delete(key)),
   };
 
   return {
     books,
     thumbs,
     meta,
-    freeze: () => void (frozen = true),
-    isFrozen: () => frozen,
-    onWrite: (fn) => listen(writes, fn),
-    onBlocked(fn) {
+    library,
+    gate,
+    readUsers,
+    inspect,
+    barrier,
+    freeze: gate.freeze,
+    isFrozen: gate.isFrozen,
+    onWrite: (fn: WriteFn) => listen(writes, fn),
+    onUsers: (fn: UserFn) => listen(users, fn),
+    onBlocked(fn: () => void): Unsubscribe {
       const off = listen(blockedFns, fn);
       if (blocked) fn();
       return off;
     },
-    onVersionChange: (fn) => listen(changedFns, fn),
+    onVersionChange: (fn: () => void) => listen(changedFns, fn),
   };
 }

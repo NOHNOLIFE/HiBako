@@ -1,154 +1,168 @@
-.pp-top {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 2px;
+.preset-pop {
+  width: var(--pop-lg);
 }
-.pp-top .pp-add {
-  flex: 1;
-  width: auto;
-  min-width: 0;
-  height: 36px;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-.pp-top .pp-add:not(:disabled):hover {
-  background: var(--accent-hi);
-  color: var(--accent-ink);
-}
-.pp-top .pp-add .i {
-  width: 20px;
-  height: 20px;
-}
-.pp-top .pp-blank,
-.pp-top .pp-leave {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-}
-.pp-top .pp-blank .i,
-.pp-top .pp-leave .i {
-  width: 17px;
-  height: 17px;
-}
-.pp-row .pp-apply {
+.pp-row > button.pp-apply:not(.icon-btn),
+.pp-hist > button.pp-hist-item:not(.icon-btn) {
   justify-content: flex-start;
-  height: auto;
-  min-height: 38px;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 9px;
-  background: none;
-  text-align: start;
-  white-space: normal;
-}
-.pp-row .pp-apply:not(:disabled):hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-.pp-search {
-  position: relative;
-  display: flex;
-}
-.pp-search .i {
-  position: absolute;
-  left: 9px;
-  top: 9px;
-  width: 16px;
-  height: 16px;
-  color: var(--faint);
-  pointer-events: none;
-}
-.pp-search input {
   width: 100%;
-  height: 34px;
-  padding-left: 32px;
-  font-size: 13px;
+  min-width: 0;
+  height: auto;
+  min-height: var(--item);
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  background: none;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: start;
+  white-space: nowrap;
 }
+.pp-row > button.pp-apply:not(.icon-btn):not(:disabled):hover {
+  background: none;
+}
+.pp-hist > button.pp-hist-item:not(.icon-btn):not(:disabled):hover {
+  background: var(--hover);
+}
+.pp-apply .i,
+.pp-hist-item .i {
+  flex: none;
+  width: var(--ico-lg);
+  height: var(--ico-lg);
+  color: var(--ink-muted);
+}
+.pp-apply strong,
+.pp-hist-item strong {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+.pp-apply small,
+.pp-hist-item small {
+  flex: 0 1 auto;
+  max-width: 55%;
+  margin-left: -4px;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+}
+
 .pp-list {
   display: grid;
-  gap: 2px;
-  max-height: min(50vh, 22rem);
-  overflow: auto;
-  border-top: 1px solid var(--line);
-  padding-top: 4px;
+  gap: var(--sp-0);
 }
 .pp-empty {
-  margin: 6px 10px 8px;
+  margin: var(--sp-2) var(--sp-3);
   color: var(--faint);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
+
 .pp-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 2px;
-  border-radius: 9px;
+  border-radius: var(--r-btn);
+}
+.pp-row > .pp-apply {
+  grid-area: 1 / 1 / 2 / 3;
+}
+.pp-row:not(.on):hover {
+  background: var(--hover);
 }
 .pp-row.on {
   background: var(--accent-soft);
 }
-.pp-row .pp-apply {
-  flex: 1;
-  min-width: 0;
-  gap: 10px;
+.pp-row.on:hover {
+  background: var(--accent-soft-hi);
+}
+.pp-row.on:hover .pp-apply small {
+  color: var(--text);
 }
 .pp-row.on .pp-apply .i {
   color: var(--accent);
 }
-.pp-txt {
-  display: grid;
-  min-width: 0;
+.pp-acts {
+  display: flex;
+  grid-area: 1 / 2 / 2 / 3;
+  visibility: hidden;
 }
-.pp-txt strong {
-  overflow: hidden;
-  font-size: 13.5px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.pp-acts:last-child {
+  padding-right: var(--sp-1);
 }
-.pp-txt small {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.pp-row:is(:hover, :focus-within) .pp-acts,
+:root[data-touch] .pp-acts {
+  visibility: visible;
+}
+.pp-row:is(:hover, :focus-within):has(.pp-acts) > .pp-apply,
+:root[data-touch] .pp-row:has(.pp-acts) > .pp-apply {
+  padding-right: calc(var(--acts) * var(--ctl-xs) + var(--sp-2));
+}
+.pp-keep {
+  display: flex;
+  grid-area: 1 / 3 / 2 / 4;
+  padding-right: var(--sp-1);
 }
 .pp-row .icon-btn {
-  width: 30px;
-  height: 30px;
+  width: var(--ctl-xs);
+  height: var(--ctl-xs);
   border: 0;
   background: none;
-  color: var(--muted);
-  opacity: 0.75;
+  color: var(--ink-muted);
 }
-.pp-row .icon-btn:hover {
-  opacity: 1;
+.pp-row .icon-btn:not(:disabled):hover {
   color: var(--text);
+}
+.pp-row .icon-btn:disabled {
+  opacity: 0.4;
 }
 .pp-row .icon-btn.danger:hover {
   color: var(--danger);
 }
 .pp-row .icon-btn .i {
-  width: 16px;
-  height: 16px;
+  width: var(--ico-md);
+  height: var(--ico-md);
+}
+
+.pp-search {
+  position: relative;
+  display: flex;
+}
+.pp-search input {
+  height: var(--item);
+  font-size: var(--fs-sm);
 }
 .pp-name {
   display: flex;
-  gap: 6px;
-  padding: 4px;
+  gap: var(--sp-2);
+  padding: 1px;
 }
 .pp-name input {
   flex: 1;
   min-width: 0;
-  height: 34px;
-}
-.pp-name button {
-  height: 34px;
+  height: var(--ctl);
 }
 .pp-note {
   margin: 0;
-  padding: 6px 10px;
+  padding: var(--sp-1) var(--sp-3);
   color: var(--warn);
-  font-size: 12px;
+  font-size: var(--fs-sm);
+}
+
+.pp-row .pp-hist-btn .i {
+  transition: rotate var(--dur) var(--ease);
+}
+.pp-row .pp-hist-btn[aria-expanded='true'] .i {
+  rotate: 180deg;
+}
+.pp-hist {
+  display: grid;
+  gap: var(--sp-0);
+  margin: 0 0 0 calc(var(--sp-3) + var(--ico-lg) / 2);
+  padding-left: var(--sp-2);
+  border-left: 1px solid var(--line);
+}
+.pp-hist .pp-hist-item[aria-current='true'] .i {
+  color: var(--accent);
 }

@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- Clip path for the fox head + upright H-ears -->
+    <clipPath id="head-clip">
+      <path d="
+        M 104 306
+        L 104 90
+        C 104 60, 121 44, 144 44
+        C 167 44, 184 60, 184 90
+        L 184 146
+        Q 224 138 264 146
+        L 264 90
+        C 264 60, 281 44, 304 44
+        C 327 44, 344 60, 344 90
+        L 344 306
+        Z
+      "/>
+    </clipPath>
+
+    <!-- Clip path for the raised paw ("i" stem) -->
+    <clipPath id="paw-clip">
+      <path d="
+        M 346 306
+        C 366 272, 376 236, 378 196
+        C 380 172, 392 162, 408 162
+        C 426 162, 439 175, 439 196
+        C 439 238, 429 274, 412 306
+        Z
+      "/>
+    </clipPath>
+  </defs>
+
+  <!-- ==================== FLOATING "i" DOT ==================== -->
+  <circle cx="408" cy="114" r="24" fill="#EE4E31"/>
+
+  <!-- ==================== RAISED PAW ("i" STEM) ==================== -->
+  <g id="raised-paw">
+    <g clip-path="url(#paw-clip)">
+      <!-- Vermilion red arm -->
+      <rect x="340" y="156" width="110" height="156" fill="#EE4E31"/>
+      <!-- Warm cream paw tip -->
+      <path fill="#FCF0DE" d="M 366 156 L 448 156 L 448 228 Q 408 242 366 224 Z"/>
+    </g>
+
+    <!-- Cute red paw pads -->
+    <path fill="#EE4E31" d="
+      M 408 194
+      C 416 194, 424 202, 424 210
+      C 424 217, 417 220, 408 220
+      C 399 220, 392 217, 392 210
+      C 392 202, 400 194, 408 194 Z
+    "/>
+    <ellipse cx="391" cy="187" rx="6.2" ry="7.8" transform="rotate(-14 391 187)" fill="#EE4E31"/>
+    <ellipse cx="408" cy="180" rx="6.2" ry="8.2" fill="#EE4E31"/>
+    <ellipse cx="424" cy="188" rx="6.2" ry="7.8" transform="rotate(14 424 188)" fill="#EE4E31"/>
+  </g>
+
+  <!-- ==================== FOX HEAD ("H" EARS) ==================== -->
+  <g id="fox-head">
+    <g clip-path="url(#head-clip)">
+      <!-- Vermilion red base head & upright ears -->
+      <rect x="96" y="36" width="256" height="276" fill="#EE4E31"/>
+
+      <!-- Inner ears (warm cream) -->
+      <path fill="#FCF0DE" d="
+        M 124 162
+        L 124 90
+        C 124 73, 132 65, 144 65
+        C 156 65, 164 73, 164 90
+        L 164 152
+        Q 144 156 124 162 Z
+      "/>
+      <path fill="#FCF0DE" d="
+        M 284 152
+        L 284 90
+        C 284 73, 292 65, 304 65
+        C 316 65, 324 73, 324 90
+        L 324 162
+        Q 304 156 284 152 Z
+      "/>
+
+      <!-- Lower cheek & snout mask (warm cream) -->
+      <path fill="#FCF0DE" d="
+        M 96 240
+        C 110 200, 146 188, 178 198
+        C 198 205, 209 228, 214 252
+        L 234 252
+        C 239 228, 250 205, 270 198
+        C 302 188, 338 200, 352 240
+        L 352 312
+        L 96 312
+        Z
+      "/>
+    </g>
+
+    <!-- Eyes (warm dark brown) -->
+    <ellipse cx="169" cy="238" rx="10.5" ry="15" fill="#4A2418"/>
+    <ellipse cx="279" cy="238" rx="10.5" ry="15" fill="#4A2418"/>
+
+    <!-- Cheek blushes (soft coral-peach) -->
+    <ellipse cx="146" cy="268" rx="18.5" ry="10.5" fill="#F8A68E"/>
+    <ellipse cx="302" cy="268" rx="18.5" ry="10.5" fill="#F8A68E"/>
+
+    <!-- Nose (warm dark brown) -->
+    <path fill="#4A2418" d="
+      M 210 250
+      C 215 248, 233 248, 238 250
+      C 242 252, 241 259, 236 264
+      C 232 268, 228 271, 224 271
+      C 220 271, 216 268, 212 264
+      C 207 259, 206 252, 210 250 Z
+    "/>
+  </g>
+
+  <!-- ==================== CARDBOARD BOX ==================== -->
+  <g id="cardboard-box">
+    <!-- Side flaps (edge-on) folded down, outer edge tangent to the front flap corners -->
+    <path fill="#DE9A4B" d="M 85 300.7 L 39.2 371.2 A 10 10 0 0 0 56 382.1 L 101.7 311.6 Z M 427.8 302.7 L 446.7 384.5 A 10 10 0 0 1 427.3 389 L 408.4 307.1 Z"/>
+
+    <!-- Box body, tape strip, printed book -->
+    <path fill="#B86F2C" d="M 88 306 H 424 V 436 Q 424 464 396 464 H 116 Q 88 464 88 436 Z"/>
+    <rect x="176" y="340" width="48" height="124" fill="#DB9C4F"/>
+    <g transform="translate(362 415) scale(1.25)"><path fill="#7A4318" d="M -3 -13 Q -14 -22 -29 -18 V 13 Q -14 9 -3 18 Z M 3 -13 Q 14 -22 29 -18 V 13 Q 14 9 3 18 Z"/></g>
+
+    <!-- Front flap folded down toward the viewer, with its shadow -->
+    <rect x="88" y="340" width="336" height="22" fill="#85481A"/>
+    <path fill="#DE9A4B" d="M 90 298 H 422 A 6 6 0 0 1 428 304 V 338 Q 428 350 416 350 H 96 Q 84 350 84 338 V 304 A 6 6 0 0 1 90 298 Z"/>
+  </g>
+</svg>

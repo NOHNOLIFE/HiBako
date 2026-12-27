@@ -22,8 +22,9 @@ async function register(codec: FallbackCodec): Promise<void> {
   registered.add(codec);
 }
 
-function source(core: typeof Core, p: ProbePlayer, signal: AbortSignal): Core.Source {
-  const url = p.res!.url();
+function source(core: typeof Core, p: Pick<ProbePlayer, 'res'>, signal: AbortSignal): Core.Source {
+  const res = p.res!,
+    url = res.url();
   const get = async (range: string): Promise<Response> => {
     const r = await fetch(url, { headers: { Range: range }, signal });
     if (!r.ok) throw Error('range read failed');
@@ -31,7 +32,7 @@ function source(core: typeof Core, p: ProbePlayer, signal: AbortSignal): Core.So
   };
   return new core.CustomSource({
     getSize: async () => {
-      const size = p.res!.size;
+      const size = res.size;
       if (typeof size === 'number' && size > 0) return size;
       const r = await get('bytes=0-0'),
         total = Number(/\/(\d+)$/.exec(r.headers.get('content-range') ?? '')?.[1]);
@@ -48,12 +49,28 @@ function source(core: typeof Core, p: ProbePlayer, signal: AbortSignal): Core.So
     handleUnhandledError: () => {},
   });
 }
-function input(core: typeof Core, p: ProbePlayer, signal: AbortSignal): Core.Input {
+function input(core: typeof Core, p: Pick<ProbePlayer, 'res'>, signal: AbortSignal): Core.Input {
   const inp = new core.Input({ source: source(core, p, signal), formats: core.ALL_FORMATS });
   signal.addEventListener('abort', () => inp.dispose(), { once: true });
   return inp;
 }
 
+export async function embeddedPicture(res: NonNullable<ProbePlayer['res']>): Promise<Blob | null> {
+  const core = await loadCore(),
+    ctl = new AbortController(),
+    inp = input(core, { res }, ctl.signal);
+  try {
+    const { images = [] } = await withTimeout(inp.getMetadataTags(), 4 * limits.read),
+      front = (x: Core.AttachedImage): number => +(x.kind === 'coverFront');
+    const [pic] = images.sort((a, b) => front(b) - front(a) || b.data.length - a.data.length);
+    return pic ? new Blob([pic.data as Uint8Array<ArrayBuffer>], { type: pic.mimeType }) : null;
+  } catch (e) {
+    if (e instanceof core.UnsupportedInputFormatError) return null;
+    throw e;
+  } finally {
+    ctl.abort();
+  }
+}
 async function probe(p: ProbePlayer, signal: AbortSignal): Promise<string | null> {
   try {
     const core = await loadCore();

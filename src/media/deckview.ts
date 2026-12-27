@@ -1,133 +1,90 @@
 import { extend } from '../core/lang.ts';
-import { SCOPES, toggleType } from '../core/playlist.ts';
-import { pinResize, pinMode, pinParts, PINS, STAGE_MIN } from '../core/deck.ts';
+import { SCOPES } from '../core/playlist.ts';
+import { t, fmt } from '../core/locale.ts';
+import { ctlBar, pressed } from '../ui/ctlbar.ts';
+import { keyRow } from '../ui/keyrow.ts';
+import { edgeRefresh } from '../ui/gesture.ts';
+import { pinResize, pinParts } from '../core/deck.ts';
+import { BAR_H } from '../core/edgefit.ts';
+import type { PinParts, SideWidths } from '../core/deck.ts';
+import { edgesChanged, registerEdge, sideMin } from '../ui/edgepins.ts';
 import { cycle as makeCycle } from '../ui/cycle.ts';
-import { peeker } from '../ui/peeker.ts';
-import { setIcon, setLabel, keepFocus, pickCheck } from '../ui/dom.ts';
-import { morePop } from '../ui/hoverpop.ts';
-import { volumeDial as makeVolumeDial, dial } from '../reader/controlbar-dial.ts';
-import { RATES, RATE_STEP, rateOf, stepRate, rateText, rateLabel } from '../core/control.ts';
-import { RATE_PRESETS } from '../core/mediapanel.ts';
-import { audioArt } from './art.ts';
-import { trackBar } from './trackbar.ts';
-import { sortItem, relabel } from '../ui/sortmenu.ts';
-import { playlist, install as installList } from './decklist.ts';
-import { favorites } from './deckfav.ts';
+import { make, icon, iconButton, setIcon, setLabel, say } from '../ui/dom.ts';
+import { cueKey, rateDial, subtitleKey, volume } from './rows.ts';
+import { fileCard } from '../reader/filecard.ts';
+import { deckAudio } from './deckaudio.ts';
+import { markKit, trackBar } from './trackbar.ts';
+import { install as installList } from './decksource.ts';
 import { mergeButton } from './deckmerge.ts';
 import { deckKeys } from './deckkeys.ts';
-import type { Book, Page } from '../types/model.ts';
-import type { DeckPin, PlayScope } from '../types/prefs.ts';
+import { deckMenu } from './deckmenu.ts';
+import { pullTurn, turnCue } from '../ui/turncue.ts';
+import type { TurnCue } from '../ui/turncue.ts';
+import { markKey } from '../ui/markkey.ts';
+import { pageKind, pageList, shownName, stem } from '../core/model.ts';
+import { pageNumber } from '../core/pageindex.ts';
+import { stepMark } from '../core/docreader.ts';
+import { rawMarks } from '../core/markindex.ts';
+import { EPS, clipOf, ownLine, toAxis } from '../core/timeline.ts';
+import type { TimelineSpan } from '../core/timeline.ts';
+import type { Book } from '../types/model.ts';
+import type { PlayScope } from '../types/prefs.ts';
 import type { MediaEventKey, QueueEventKey } from '../types/events.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type {
-  DeckMountOptions,
-  DeckViewHandle,
-  MediaPlayer,
-  PlayerControlState,
-  QueueBookArrange,
-  QueueFileArrange,
-} from './types.ts';
+import type { DeckViewHandle, MediaPlayer } from './types.ts';
 
 extend({
+  deckNoPrev: ['No previous media', '没有上一个媒体', '前のメディアはありません', '이전 미디어 없음'],
+  deckNoNext: ['No next media', '没有下一个媒体', '次のメディアはありません', '다음 미디어 없음'],
   deckEmpty: [
-    'Nothing is playing. Click a video or audio in the reader to play it.',
-    '没有正在播放的媒体。在阅读区点视频或音频即可播放。',
-    '再生中のメディアはありません。リーダーで動画か音声をクリックすると再生します。',
-    '재생 중인 미디어가 없습니다. 리더에서 동영상이나 오디오를 클릭하면 재생됩니다.',
+    'No media. Switch the play list, or open a book with audio or video.',
+    '暂无媒体。可切换播放列表，或打开含媒体的书。',
+    'メディアがありません。再生リストを切り替えるか、音声・動画を含む本を開いてください。',
+    '미디어가 없습니다. 재생 목록을 바꾸거나 오디오·동영상이 있는 책을 여세요.',
   ],
+  deckNoneShown: [
+    'No media matches the filter',
+    '当前筛选下没有媒体',
+    '絞り込みに一致するメディアがありません',
+    '필터에 맞는 미디어가 없습니다',
+  ],
+  deckLoopShort: ['Loop', '循环', 'ループ', '반복'],
+  deckScopeList: ['List', '列表', 'リスト', '목록'],
   deckList: ['Play list', '播放列表', '再生リスト', '재생 목록'],
-  deckFav: ['Saved play lists', '收藏列表', '保存したリスト', '저장된 목록'],
-  deckExit: ['Exit player mode', '退出播放器模式', 'プレーヤーモードを終了', '플레이어 모드 종료'],
-  deckPinBar: ['Pinned: controls', '底部固定', '固定：コントロール', '고정: 컨트롤'],
-  deckPinAll: [
-    'Pinned: controls and play list',
-    '底部和播放列表固定',
-    '固定：コントロールと再生リスト',
-    '고정: 컨트롤과 재생 목록',
-  ],
-  deckPinNone: ['All hidden', '全部隐藏', 'すべて隠す', '모두 숨김'],
-  deckLoopList: ['Loop: play list', '循环：列表', 'ループ：リスト', '반복: 목록'],
   deckFilter: ['Filter', '筛选', '絞り込み', '필터'],
   deckAudio: ['Type: audio', '类型：音频', '種類：音声', '유형: 오디오'],
   deckVideo: ['Type: video', '类型：视频', '種類：動画', '유형: 동영상'],
   deckMarked: ['Only files with bookmarks', '只含书签', 'しおりのあるファイルだけ', '책갈피가 있는 파일만'],
-  deckSortBooks: ['Arrange the books', '整理书的顺序', '本の順序を整理', '책 순서 정리'],
-  deckSortFiles: ['Arrange the files', '整理文件顺序', 'ファイルの順序を整理', '파일 순서 정리'],
-  deckShelfOrder: ['Shelf order', '书架顺序', '本棚の順序', '책장 순서'],
-  deckPageOrder: ['Order in the book', '书内顺序', '本の中の順序', '책 안의 순서'],
 });
 
-export interface DialHandle {
-  button: HTMLButtonElement;
-  pop: HTMLDivElement;
-  sync(): void;
-  hide(): void;
-}
 interface DeckViewInternal {
   media(key: MediaEventKey): void;
   queue(key: QueueEventKey): void;
   states(): void;
   range(): void;
   marks(book: Book): void;
+  cover(book: Book): void;
   lang(): void;
 }
 
-const SORT_BOOKS: readonly (readonly [QueueBookArrange, string])[] = [
-    ['nameAsc', 'bsNameAsc'],
-    ['nameDesc', 'bsNameDesc'],
-    ['timeAsc', 'bsFolderOld'],
-    ['timeDesc', 'bsFolderNew'],
-    ['shelf', 'deckShelfOrder'],
-  ],
-  SORT_FILES: readonly (readonly [QueueFileArrange, string])[] = [
-    ['nameAsc', 'nameAsc'],
-    ['nameDesc', 'nameDesc'],
-    ['timeAsc', 'timeAsc'],
-    ['timeDesc', 'timeDesc'],
-    ['pages', 'deckPageOrder'],
-  ];
-export const SCOPE_ICON: Record<PlayScope, string> = { file: 'loop-file', list: 'loop-book', books: 'loop-books' };
-export const SCOPE_LABEL: Record<PlayScope, string> = {
-  file: 'cbLoopFile',
-  list: 'deckLoopList',
-  books: 'cbLoopBooks',
-};
-const PIN_ICON: Record<DeckPin, string> = { bar: 'pin-bar', all: 'pin-all', none: 'pin-none' },
-  PIN_LABEL: Record<DeckPin, string> = { bar: 'deckPinBar', all: 'deckPinAll', none: 'deckPinNone' };
-export function rateDial(ctx: Ctx, { id, cls }: { id: string; cls: string }): DialHandle {
-  const { t } = ctx,
-    T = () => ctx.transport;
-  const d = dial({
-    id,
-    cls,
-    label: () => t('mpRate') + ' ' + rateLabel(T().playRate),
-    face: (b: HTMLButtonElement) => {
-      b.textContent = rateText(T().playRate);
-    },
-    click: () => T().setPlayRate(1),
-    nudge: (v: number) => T().setPlayRate(stepRate(T().playRate, v, 'play')),
-    slider: {
-      min: RATES.play.min,
-      max: RATES.play.max,
-      step: RATE_STEP,
-      get: () => T().playRate,
-      set: (v: number) => T().setPlayRate(rateOf(v, 'play')),
-      text: rateLabel,
-    },
-    presets: RATE_PRESETS.map((v) => ({ value: v, text: rateLabel(v) })),
-  }) as DialHandle;
-  keepFocus(d.button);
-  d.sync();
-  return d;
-}
-const PIN = 'deckPin',
+const SCOPE_ICON: Record<PlayScope, string> = { file: 'loop-file', list: 'loop-book', books: 'loop-books' };
+const SCOPE_SHORT: Record<PlayScope, string> = { file: 'cbLoopFile', list: 'deckScopeList', books: 'cbLoopBooks' };
+const ORDER = [
+  ...['rate', 'bookmark', '|', 'scope', 'merge', 'cues', 'volume'],
+  ...['|', 'subs', 'section', 'cover', 'locate', 'origin'],
+];
+const COLLAPSE = ['volume', 'merge', 'cues', 'scope', 'bookmark', 'rate'];
+const BAR_PIN = 'deckBarPin',
+  LIST_PIN = 'deckListPin',
+  LEFT_PIN = 'deckMarksPin',
   RESIZED = 300;
 
-export function install(ctx: Ctx): (box: HTMLElement, opts?: DeckMountOptions) => DeckViewHandle {
-  const { t, make } = ctx;
+export function install(ctx: Ctx): (box: HTMLElement, resize: boolean) => DeckViewHandle {
   const Q = () => ctx.media.queue,
     M = () => ctx.media;
-  ctx.prefs.add(PIN);
+  ctx.prefs.add(BAR_PIN, true);
+  ctx.prefs.add(LIST_PIN, false);
+  ctx.prefs.add(LEFT_PIN, false);
   installList(ctx);
   const views = new Set<DeckViewInternal>();
   const each = (fn: (v: DeckViewInternal) => void): void => {
@@ -136,18 +93,23 @@ export function install(ctx: Ctx): (box: HTMLElement, opts?: DeckMountOptions) =
   ctx.on('media', (key) => each((v) => v.media(key)));
   ctx.on('queue', (key) => each((v) => v.queue(key)));
   ctx.on('marks', (book) => each((v) => v.marks(book)));
+  ctx.on('cover', (book) => each((v) => v.cover(book)));
   ctx.on('range', () => each((v) => v.range()));
   ctx.on('select', () => each((v) => v.states()));
   ctx.on('synced', (book, keys) => keys.includes('bookmarks') && each((v) => v.marks(book)));
   ctx.on('lang', () => each((v) => v.lang()));
   ctx.on('transport', () => each((v) => v.states()));
+  ctx.on('books', () => each((v) => v.states()));
+  ctx.on('reading', () => each((v) => v.states()));
+  ctx.on('playlistGone', (name) => say(fmt('deckListGone', { s: name }), 8000));
 
-  return function mount(box: HTMLElement, { keys = box, resize = false }: DeckMountOptions = {}): DeckViewHandle {
+  function build(box: HTMLElement, resize: boolean, life: AbortController): DeckViewHandle {
     const ready = Promise.resolve();
+    const { signal } = life;
     const tp = (): MediaPlayer | null => M().track() ?? null;
 
     function btn(id: string, name: string, label: string, action: () => void, cls = ''): HTMLButtonElement {
-      const b: HTMLButtonElement = keepFocus(ctx.iconButton(name, t(label), action, cls));
+      const b: HTMLButtonElement = iconButton(name, t(label), action, cls);
       b.dataset.id = id;
       b.dataset.label = label;
       return b;
@@ -156,177 +118,142 @@ export function install(ctx: Ctx): (box: HTMLElement, opts?: DeckMountOptions) =
       b.dataset.label = key;
       setLabel(b, t(key));
     };
-    const press = (b: Element, on: boolean | undefined): void => b.setAttribute('aria-pressed', String(!!on));
     const root = make('div', 'deck'),
       body = make('div', 'deck-body'),
       stage = make('div', 'deck-stage'),
       art = make('div', 'deck-art-box'),
       screen = make('div', 'deck-screen'),
-      idle = make('div', 'deck-idle'),
-      dock = make('div', 'deck-bar'),
-      tools = make('div', 'deck-tools'),
-      toolsMid = make('div', 'deck-tools-mid'),
-      listTools = make('div', 'tb-tools deck-listtools');
-    stage.append(art, screen, idle);
+      idle = make('div', 'deck-idle');
+    root.tabIndex = -1;
+    const pulse = make('span', 'mv-big deck-pulse');
+    pulse.setAttribute('aria-hidden', 'true');
+    pulse.append(icon('play'));
+    stage.append(art, screen, idle, pulse);
+    const audioStage = deckAudio(ctx, art, () => ctx.media.follow.locate());
     const hud = M().hud(stage);
-    const bar = trackBar(ctx, {
-      names: {
-        head: 'deck-head',
-        name: 'deck-name',
-        tools: 'deck-marks',
-        line: 'deck-line',
-        play: 'deck-play',
-        time: 'deck-time',
+    const bar = trackBar(ctx, hud);
+    const kit = markKit(ctx, {
+      button: btn,
+      file: () => {
+        const player = tp();
+        return player && { book: player.book, page: player.page, kind: player.kind, player };
       },
-      button: (id, name, label, action) => btn(id, name, label, action, id === 'play' ? '' : 'deck-hb'),
-      target: () => {
-        const tr = Q().track();
-        return tr ? { book: tr.book, page: tr.page, kind: tr.kind, player: tp() } : null;
-      },
-      press: () => Q().toggle(),
-      playable: (f) => !!f,
-      hud,
       after: () => later(),
     });
-    const { head, line } = bar;
-    let mode: DeckPin = pinMode(ctx.get(PIN));
-    const pinCycle = makeCycle({
-      id: 'pin',
-      states: PINS.map((m) => ({ value: m, icon: PIN_ICON[m] })),
-      get: () => mode,
-      set: (m) => pin(m),
-      label: (m) => t(PIN_LABEL[m]),
-      cls: 'icon-btn deck-hb deck-pin',
-    });
-    const pinBtn = pinCycle.button;
-    keepFocus(pinBtn);
-    const vol = makeVolumeDial(ctx, { cls: 'deck-vol', hud });
-    keepFocus(vol.button);
-    const exitBtn = btn('exit', 'exit', 'deckExit', () => ctx.deck.exit(), 'deck-hb');
-    bar.setTools([pinBtn, exitBtn], { origin: 'mark' });
+    const play = btn('play', 'play', 'mvPlay', () => (tp() ? Q().toggle() : Q().start()), 'tb-play cb-round run');
+    const rate = rateDial(ctx),
+      subs = subtitleKey(ctx.media.subs, tp),
+      cues = cueKey(ctx.media.subs, tp);
+    let pins: PinParts = pinParts(ctx.get(BAR_PIN), ctx.get(LIST_PIN), ctx.get(LEFT_PIN));
     const scopeCycle = makeCycle({
       id: 'scope',
       states: SCOPES.map((s) => ({ value: s, icon: SCOPE_ICON[s] })),
       get: () => Q().scope,
       set: (s) => Q().setScope(s),
-      label: (s) => t(SCOPE_LABEL[s]),
+      label: (s) => t(SCOPE_SHORT[s]),
+      title: () => t('deckLoopShort'),
       cls: 'icon-btn',
     });
-    keepFocus(scopeCycle.button);
-    const rate = rateDial(ctx, { id: 'rate', cls: 'cb-rate deck-rate' });
-    const subs = btn('subs', 'subtitles', 'mvSubs', () => {
-      const p = tp();
-      if (p) subsControl()?.click?.(p, ctx.player.api, subs);
-      states();
-    });
-    subs.dataset.control = 'subs';
-    delete subs.dataset.label;
-    const subsControl = () => ctx.player.controls().find((x) => x.id === 'subs');
     const B = {
       prev: btn('prev', 'skip-back', 'cbMediaPrev', () => Q().prev()),
       next: btn('next', 'skip-forward', 'cbMediaNext', () => Q().next()),
-      scope: scopeCycle.button,
-      filter: btn('filter', 'filter', 'deckFilter', () => {}),
-      books: btn('sortBooks', 'sort-books', 'deckSortBooks', () => {}),
-      files: btn('sortFiles', 'sort-files', 'deckSortFiles', () => {}),
-      fav: btn('fav', 'star', 'deckFav', () => {}),
     };
-    const mg = mergeButton(ctx, { root });
-    toolsMid.append(B.prev, B.next, B.scope, mg.button, rate.button, subs, vol.button);
-    listTools.append(B.filter, B.books, B.files, B.fav);
-    tools.append(toolsMid, bar.tools);
-    const pop = make('div', 'deck-pop'),
-      filterBtn = {
-        audio: btn('audio', 'music', 'deckAudio', () => Q().setTypes(toggleType(Q().types, 'audio')), 'keep-pop'),
-        video: btn('video', 'film', 'deckVideo', () => Q().setTypes(toggleType(Q().types, 'video')), 'keep-pop'),
-        marked: btn('marked', 'bookmark', 'deckMarked', () => Q().setMarked(!Q().marked), 'keep-pop'),
-      };
-    pop.append(...Object.values(filterBtn).map(pickCheck));
-    function sortPop<K extends string>(
-      list: readonly (readonly [K, string])[],
-      run: (kind: K) => unknown,
-    ): HTMLDivElement {
-      const p = make('div', 'deck-pop deck-sort');
-      for (const [kind, label] of list) {
-        const b: HTMLButtonElement = sortItem(kind, label);
-        b.addEventListener('click', () => run(kind));
-        p.append(keepFocus(b));
-      }
-      return p;
-    }
-    const booksPop = sortPop(SORT_BOOKS, (k) => Q().arrangeBooks(k)),
-      filesPop = sortPop(SORT_FILES, (k) => Q().arrangeFiles(k));
-    dock.append(head, line, tools);
+    const mg = mergeButton(ctx);
+    const tools = keyRow(
+      [
+        { id: 'scope', el: scopeCycle.button, pop: scopeCycle.pop },
+        { id: 'merge', el: mg.button, pop: mg.pop },
+        { id: 'rate', el: rate.button, pop: rate.pop },
+        { id: 'cues', el: cues.button, sync: cues.sync },
+        { id: 'bookmark', el: kit.buttons.bookmark },
+      ],
+      {
+        ctx,
+        page: 'player',
+        signal,
+        cls: 'deck-tools',
+        collapse: COLLAPSE,
+      },
+    );
+    const shell = ctlBar({ keys: tools });
+    const { bar: dock, line } = shell;
+    dock.classList.add('deck-bar');
+    line.classList.add('deck-line');
+    shell.mount(play, B.prev, B.next);
+    shell.seek.append(bar.seek.bar);
+    shell.info.append(bar.time.box);
+    const sound = volume(ctx.media, hud),
+      volumeRow = sound.row(),
+      file = fileCard(ctx, { file: tp, player: tp }, tools);
+    tools.add({ id: 'subs', el: subs.button, sync: subs.sync, tier: 2 });
+    tools.add({ id: 'section', el: kit.buttons.section, tier: 2 });
+    tools.add({ id: 'cover', ...file.cover, tier: 2 });
+    tools.add({ id: 'locate', ...file.locate, tier: 2 });
+    tools.add({ id: 'origin', el: kit.buttons.origin, tier: 2 });
+    volumeRow.el.dataset.id = 'volume';
+    tools.add({ id: 'volume', el: volumeRow.el, wide: true, sync: volumeRow.sync });
+    volumeRow.el.addEventListener(
+      'wheel',
+      (e) => {
+        if (!e.deltaY || e.ctrlKey) return;
+        e.preventDefault();
+        sound.nudge(e.deltaY < 0 ? 1 : -1);
+      },
+      { passive: false },
+    );
+    tools.arrange(ORDER);
+    tools.setCollapse(COLLAPSE);
+    const syncRows = (): void => {
+      if (tools.drawer.matches(':popover-open')) tools.syncRows();
+    };
     body.append(stage);
-    root.append(body, dock);
-    box.append(root);
-    root.append(pop, booksPop, filesPop, vol.pop, rate.pop);
-    const filterPop = morePop(B.filter, pop),
-      sortPops = [morePop(B.books, booksPop), morePop(B.files, filesPop)];
-
-    const dockPinned = (): boolean => pinParts(mode).dock;
-    const endInSide = (): boolean => mode === 'none';
-    const volOpen = (): boolean => vol.pop.matches(':popover-open') || rate.pop.matches(':popover-open');
-    const endBusy = (): boolean => filterPop.open() || sortPops.some((p) => p.open()) || fav.open();
-    const dockBusy = (): boolean =>
-      dock.matches(':hover') || dock.matches(':focus-within') || (!endInSide() && endBusy()) || volOpen() || mg.open();
-    const dockPeek = peeker(root, 'dock-peek', dockBusy);
-    const checkAll = (): void => {
-      dockPeek.check();
-      L.check();
-    };
-    const fav = favorites(ctx, { root, button: B.fav, size: () => L.info().n, onClose: () => checkAll() });
-    for (const p of [pop, booksPop, filesPop, vol.pop, rate.pop, mg.pop])
-      p.addEventListener('toggle', () => queueMicrotask(() => checkAll()));
-    dock.addEventListener('focusin', () => dockPinned() || dockPeek.want(true, 0));
-    dock.addEventListener('focusout', () => queueMicrotask(() => dockPeek.check()));
-    const L = playlist(ctx, { root, busy: () => endInSide() && endBusy() });
-    body.append(L.side);
-    function placeEnd(): void {
-      const host = endInSide() ? L.foot : head;
-      root.classList.toggle('end-in-side', endInSide());
-      if (listTools.parentNode === host) return;
-      filterPop.hide();
-      for (const p of sortPops) p.hide();
-      fav.close();
-      host.append(listTools);
+    root.append(body);
+    box.replaceChildren(root);
+    tools.observe();
+    const dockBar = ctx.bottomBar.add(
+      { page: 'player', el: dock, pin: (on) => pin({ dock: on }), sync: tools.layout, hide: tools.hide },
+      signal,
+    );
+    const dockHeight = (): number => ctx.bottomBar.el.offsetHeight || BAR_H;
+    const sides = (): SideWidths => ({
+      list: ctx.get('width'),
+      left: ctx.get('shelfmarksWidth'),
+      min: sideMin(),
+    });
+    function layout(): void {
+      dockBar.dock();
+      ctx.lists.dock('player');
+      edgeRefresh();
     }
-    const paintPin = (): void => pinCycle.sync();
-    function layout(m: DeckPin): void {
-      const p = pinParts(m);
-      root.classList.toggle('pinned', p.dock);
-      root.classList.toggle('list-pinned', p.list);
-      placeEnd();
-      dockPeek.want(!p.dock, 0);
-      L.pin();
-    }
-    let resizing: { mode: DeckPin; done(apply?: boolean): void } | null = null;
-    function pin(next: DeckPin): void {
-      const from = mode;
-      mode = next;
-      ctx.put(PIN, next);
-      paintPin();
+    let resizing: { done(apply?: boolean): void } | null = null,
+      sized = pins,
+      queued = false;
+    function commit(): void {
+      queued = false;
+      if (signal.aborted) return;
+      const from = sized,
+        to = pins;
+      sized = to;
       resizing?.done(false);
-      if (!resize) return layout(next);
       const r = pinResize({
         from,
-        to: next,
+        to,
         width: window.innerWidth,
-        side: L.width(),
-        dock: dock.offsetHeight,
-        stageMin: STAGE_MIN,
+        height: window.innerHeight,
+        sides: sides(),
+        dock: dockHeight(),
       });
-      if (!r.dw && !r.dh) return layout(next);
+      if (!r.dw && !r.dh) return layout();
       let timer = 0;
       const done = (apply = true): void => {
         if (resizing?.done !== done) return;
         resizing = null;
         clearTimeout(timer);
         window.removeEventListener('resize', onResize);
-        if (apply) layout(next);
+        if (apply) layout();
       };
       const onResize = (): void => done();
-      resizing = { mode: next, done };
+      resizing = { done };
       window.addEventListener('resize', onResize);
       timer = setTimeout(done, RESIZED);
       try {
@@ -335,99 +262,101 @@ export function install(ctx: Ctx): (box: HTMLElement, opts?: DeckMountOptions) =
         done();
       }
     }
-    root.classList.toggle('pinned', pinParts(mode).dock);
-    root.classList.toggle('list-pinned', pinParts(mode).list);
-    placeEnd();
-    paintPin();
-    let geo: { box: DOMRect; dockH: number } | null = null;
-    const unmeasure = (): void => {
-      geo = null;
-    };
-    root.addEventListener('pointerenter', unmeasure);
-    const rootSize = new ResizeObserver(unmeasure);
-    rootSize.observe(root);
-    root.addEventListener('pointermove', (e) => {
-      if (e.pointerType !== 'mouse') return;
-      const { box: b, dockH } = (geo ??= { box: root.getBoundingClientRect(), dockH: dock.offsetHeight }),
-        band = e.clientY >= b.bottom - dockH && e.clientY <= b.bottom;
-      if (!dockPinned()) dockPeek.want(e.clientX >= b.left && e.clientX <= b.right && band && !L.over(e));
-      L.hover(e, band, b);
-    });
-    root.addEventListener('pointerleave', () => {
-      dockPeek.want(false);
-      L.hide();
-    });
-    const dockSize = new ResizeObserver(() => {
-      unmeasure();
-      root.style.setProperty('--dock-h', dock.offsetHeight + 'px');
-    });
-    dockSize.observe(dock);
-
-    let artPage: Page | null = null,
-      idleLang = '';
+    function pin(patch: Partial<PinParts>): void {
+      const next = { ...pins, ...patch };
+      if (next.dock === pins.dock && next.list === pins.list && next.left === pins.left) return;
+      pins = next;
+      ctx.put(BAR_PIN, next.dock);
+      ctx.put(LIST_PIN, next.list);
+      ctx.put(LEFT_PIN, next.left);
+      edgesChanged();
+      if (!resize) return layout();
+      if (queued) return;
+      queued = true;
+      queueMicrotask(commit);
+    }
+    registerEdge('player', 'right', { pinned: () => pins.list, pin: (on) => pin({ list: on }) }, signal);
+    registerEdge('player', 'left', { pinned: () => pins.left, pin: (on) => pin({ left: on }) }, signal);
+    layout();
+    let idleLook = '',
+      subsActive = false;
+    function paintIdle(): void {
+      idle.hidden = !!Q().track();
+      if (idle.hidden) return;
+      const items = Q().items(),
+        kind = items.some((it) => !it.filtered) ? 'play' : items.length ? 'deckNoneShown' : 'deckEmpty',
+        look = kind + ' ' + ctx.lang;
+      play.disabled = kind !== 'play';
+      if (look === idleLook) return;
+      idleLook = look;
+      if (kind !== 'play') return idle.replaceChildren(make('p', '', t(kind)));
+      idle.replaceChildren(iconButton('play', t('mvPlay'), () => Q().start(), 'deck-bigplay'));
+    }
+    function syncAudio(): void {
+      const tr = Q().track();
+      if (tr?.kind === 'audio') {
+        audioStage.sync({
+          book: tr.book,
+          page: tr.page,
+          player: tp(),
+          playing: Q().playing(),
+          hasSubs: subsActive,
+        });
+      } else {
+        audioStage.sync(null);
+      }
+    }
     function paintStage(): void {
       const tr = Q().track();
       stage.dataset.kind = tr?.kind ?? '';
-      if (tr?.kind === 'audio') {
-        if (artPage !== tr.page) {
-          artPage = tr.page;
-          art.replaceChildren(audioArt(ctx, make('span', 'deck-art'), tr.book, tr.page));
-        }
-      } else if (artPage) {
-        artPage = null;
-        art.replaceChildren();
-      }
-      idle.hidden = !!tr;
-      if (!tr && idleLang !== ctx.lang) {
-        idleLang = ctx.lang;
-        idle.replaceChildren(make('p', '', t('deckEmpty')));
-      }
+      syncAudio();
+      paintIdle();
     }
     function states(): void {
       const on = Q().playing(),
         q = Q();
-      bar.states();
-      setIcon(bar.play, on ? 'pause' : 'play');
-      setKey(bar.play, on ? 'mvPause' : 'mvPlay');
-      line.classList.toggle('playing', on);
+      const p = tp();
+      syncMarks();
+      bar.time.sync(p);
+      play.disabled = p?.state === 'failed';
+      setIcon(play, on ? 'pause' : 'play');
+      setKey(play, on ? 'mvPause' : 'mvPlay');
+      pressed(play, on);
       stage.classList.toggle('playing', on);
       B.prev.disabled = !q.canStep(-1);
       B.next.disabled = !q.canStep(1);
       scopeCycle.sync();
       rate.sync();
-      subsState();
-      press(B.filter, q.filtering());
-      press(filterBtn.audio, q.types.includes('audio'));
-      press(filterBtn.video, q.types.includes('video'));
-      press(filterBtn.marked, q.marked);
-      const n = L.info();
-      B.books.disabled = n.books < 2;
-      B.files.disabled = n.n < 2;
+      subsActive = subs.sync();
+      cues.sync();
+      paintStage();
     }
-    function subsState(): void {
-      const p = tp(),
-        ctl = subsControl(),
-        st: PlayerControlState = p && ctl?.state ? (ctl.state(p, ctx.player.api, subs) ?? {}) : { disabled: true };
-      if (!p) subs.removeAttribute('aria-haspopup');
-      subs.disabled = !!st.disabled || p?.state === 'failed';
-      press(subs, !st.disabled && st.pressed);
-      setLabel(subs, t(st.label ?? 'mvSubs'));
+    function syncMarks(): void {
+      kit.states();
+      syncRows();
     }
     function progress(): void {
       if (bar.progress()) paintStage();
     }
-    function refresh(list = true): void {
-      paintStage();
-      bar.refresh();
+    function refresh(): void {
+      bar.progress();
       states();
-      if (list) L.paint();
     }
 
     const unsurface = M().surface(stage, {
       player: () => tp(),
       seek: (e) => !(e.target instanceof Element && e.target.closest('button')),
-      play: (t) => !t.closest('button'),
-      press: () => Q().toggle(),
+      play(t, p, at) {
+        if (p.kind === 'audio') return !!t.closest('.deck-art');
+        const r = at && !t.closest('button') && ctx.deck.spot(p);
+        return !!r && at.clientX >= r.left && at.clientX <= r.right && at.clientY >= r.top && at.clientY <= r.bottom;
+      },
+      press(p) {
+        Q().toggle();
+        setIcon(pulse, Q().playing() ? 'play' : 'pause');
+        const el = p.kind === 'audio' ? stage.querySelector('.mv-mask') : pulse;
+        el?.animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { offset: 1 }], 600);
+      },
       hud: () => hud,
       tap: true,
     });
@@ -436,7 +365,7 @@ export function install(ctx: Ctx): (box: HTMLElement, opts?: DeckMountOptions) =
       (e) => {
         if (!e.deltaY || e.ctrlKey || (e.target instanceof Element && e.target.closest('[popover],dialog'))) return;
         e.preventDefault();
-        vol.nudge(e.deltaY < 0 ? 1 : -1);
+        sound.nudge(e.deltaY < 0 ? 1 : -1);
       },
       { passive: false },
     );
@@ -445,102 +374,179 @@ export function install(ctx: Ctx): (box: HTMLElement, opts?: DeckMountOptions) =
         e.preventDefault();
     });
 
-    const deckkeys = deckKeys(ctx, { keys, player: tp, hud, list: L });
+    deckMenu(ctx, stage, tp, signal);
+    const trackCue = (d: 1 | -1): TurnCue => {
+      const cur = tp(),
+        to = Q().peek(d),
+        page = to ? pageList(to.book)[pageNumber(to.book, to.name)] : undefined;
+      return turnCue(
+        d,
+        to && page
+          ? {
+              cover: (el) => {
+                ctx.pic.show(el, to.book, page);
+                if (pageKind(page) === 'video') void ctx.frames.want(to.book, page).catch(() => {});
+              },
+              name: (el) => (el.textContent = stem(shownName(page).split('/').pop()!)),
+            }
+          : null,
+        t(d > 0 ? 'deckNoNext' : 'deckNoPrev'),
+        () => Q().step(d),
+        () => tp() === cur && Q().peek(d)?.book === to?.book && Q().peek(d)?.name === to?.name,
+      );
+    };
+    let rest = 0;
+    stage.addEventListener(
+      'pointermove',
+      (e) => {
+        if (!e.movementX && !e.movementY) return;
+        stage.classList.remove('still');
+        clearTimeout(rest);
+        rest = setTimeout(() => stage.classList.add('still'), 2000);
+      },
+      { signal },
+    );
+    const live = (): boolean => ctx.transport.boost === 1;
+    pullTurn(stage, { start: () => (Q().track() ? { top: 0, max: 0, live } : null), cue: trackCue }, signal);
+    const mark = markKey(ctx, () => {
+      const p = tp();
+      if (!p || p.state === 'failed') return null;
+      return {
+        add: () => ctx.marks.add(p),
+        range: () => ctx.marks.markRange(p),
+        spot: () => ctx.marks.spotHere(p),
+        step(d) {
+          const tl = bar.seek.axis?.spans.length ? bar.seek.axis : ownLine(p.book, p.page, ctx.player.api.duration(p)),
+            pts: { u: number; t: number; span?: TimelineSpan }[] = [];
+          if (tl.spans.length) {
+            let off = 0;
+            for (const s of tl.spans) {
+              for (const b of rawMarks(s.book ?? p.book).mediaMarks(s.page.name))
+                if (b.t >= s.a && b.t <= s.b) pts.push({ u: off + b.t - s.a, t: b.t, span: s });
+              off += Math.max(0, s.b - s.a);
+            }
+          } else {
+            const clip = clipOf(p.page);
+            for (const b of rawMarks(p.book).mediaMarks(p.page.name))
+              if (!clip || (b.t >= clip.a && b.t <= clip.b)) pts.push({ u: b.t, t: b.t });
+          }
+          const now =
+              (tl.spans.length ? toAxis(tl, p.book, p.page, ctx.player.api.time(p)) : null) ?? ctx.player.api.time(p),
+            hit = stepMark(
+              pts.map((x) => x.u),
+              now,
+              d,
+              d > 0 || !Q().playing() ? EPS : 1,
+            );
+          if (!hit) return say(t('bmNone'));
+          const pt = pts[hit.k];
+          if (!pt.span || (pt.span.page === p.page && (pt.span.book ?? p.book) === p.book))
+            ctx.player.api.seek(p, pt.t);
+          else M().merge.seek(pt.span, pt.t);
+          say(hit.wrap ? t(d > 0 ? 'bmWrap' : 'bmWrapBack') : fmt('bmN', { n: hit.k + 1, m: pts.length }));
+        },
+      };
+    });
+    const deckkeys = deckKeys(ctx, {
+      player: tp,
+      hud,
+      turn: trackCue,
+      mark,
+    });
 
-    let frame = 0,
-      listDirty = false;
-    function later(list = true): void {
-      listDirty ||= list;
-      if (!frame)
-        frame = window.requestAnimationFrame(() => {
-          frame = 0;
-          refresh(listDirty);
-          listDirty = false;
-        });
+    let frame = 0;
+    function later(): void {
+      frame ||= window.requestAnimationFrame(() => {
+        frame = 0;
+        refresh();
+      });
     }
     function labels(): void {
-      for (const b of root.querySelectorAll<HTMLButtonElement>('button[data-label]'))
-        if (b.dataset.label) setKey(b, b.dataset.label);
-      relabel(root);
-      pinCycle.sync();
+      for (const el of [root, dock])
+        for (const b of el.querySelectorAll<HTMLButtonElement>('button[data-label]'))
+          if (b.dataset.label) setKey(b, b.dataset.label);
       scopeCycle.sync();
       rate.sync();
+      volumeRow.sync();
+      mg.refresh();
       root.setAttribute('aria-label', t('deckPanel'));
+      dock.setAttribute('aria-label', t('controlBar'));
       bar.lang();
-      L.lang();
     }
     const view: DeckViewInternal = {
       media(key) {
         if (key === 'time') return progress();
         if (key === 'state') {
           states();
-          progress();
-          return L.paint();
+          return progress();
         }
-        if (key === 'volume') return vol.sync();
-        if (key === 'track') {
-          L.track();
-          return later(false);
+        if (key === 'volume') {
+          volumeRow.sync();
+          return syncRows();
         }
         if (key === 'merge') {
-          L.relist();
           mg.refresh();
-          return later(false);
+          syncRows();
+          return later();
         }
-        if (key === 'display' || key === 'deck' || key === 'controls') later();
+        if (key === 'track' || key === 'display' || key === 'deck' || key === 'controls') later();
       },
-      queue(key) {
-        if (key === 'list') {
-          L.relist();
-          fav.refresh();
-        }
-        if (key === 'favorites') fav.refresh();
-        states();
-      },
+      queue: states,
       states,
       range() {
         bar.marks();
-        bar.states();
+        syncMarks();
       },
       marks(book) {
         bar.marks(book);
-        bar.states();
+        syncMarks();
+      },
+      cover(book) {
+        audioStage.cover(book);
       },
       lang() {
         labels();
-        vol.sync();
-        mg.refresh(true);
-        fav.refresh();
+        tools.layout();
+        syncRows();
         later();
       },
     };
     views.add(view);
     labels();
-    L.relist();
     refresh();
-    ready.then(() => window.requestAnimationFrame(() => L.reveal(true)));
+    ctx.lists.changed('right');
+    ctx.lists.changed('right', 'show');
     return {
       root,
       screen,
       ready,
       destroy() {
         if (!views.delete(view)) return;
+        life.abort();
+        cancelAnimationFrame(frame);
+        resizing?.done(false);
+        tools.hide();
         deckkeys.destroy();
-        L.destroy();
-        filterPop.hide();
-        for (const p of sortPops) p.hide();
-        vol.hide();
-        fav.close();
-        pinCycle.hide();
+        subs.destroy();
+        rate.hide();
         scopeCycle.hide();
         mg.destroy();
         unsurface();
+        audioStage.destroy();
         hud.hide();
-        dockSize.disconnect();
-        rootSize.disconnect();
         if (M().stage.container === screen) M().stage.drop();
         root.remove();
       },
     };
+  }
+  return (box, resize) => {
+    const life = new AbortController();
+    try {
+      return build(box, resize, life);
+    } catch (e) {
+      life.abort();
+      box.replaceChildren();
+      throw e;
+    }
   };
 }

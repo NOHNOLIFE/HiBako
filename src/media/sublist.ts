@@ -36,12 +36,11 @@ interface OpenSublist {
   off(): void;
 }
 export interface SublistApi {
-  open(p: MediaPlayer, cues: readonly Cue[] | null | undefined, from?: Element | null): boolean;
+  open(p: MediaPlayer, cues: readonly Cue[] | null | undefined): boolean;
   drop(p: MediaPlayer): void;
 }
 
 extend({
-  slTitle: ['Subtitle list', '字幕列表', '字幕リスト', '자막 목록'],
   slSearch: ['Search subtitles', '搜索字幕', '字幕を検索', '자막 검색'],
   slNone: ['No matching subtitles', '没有符合条件的字幕', '該当する字幕はありません', '일치하는 자막이 없습니다'],
 });
@@ -127,7 +126,7 @@ export function sublist(ctx: Ctx): SublistApi {
           textEl = row.lastChild as HTMLElement;
         if (timeEl.textContent !== at) timeEl.textContent = at;
         if (textEl.textContent !== c.text) textEl.textContent = c.text;
-        row.title = c.text;
+        row.dataset.tip = c.text;
         row.classList.toggle('on', i === v.on);
         row.classList.toggle('sel', k === v.sel);
         row.setAttribute('aria-selected', String(k === v.sel));
@@ -245,12 +244,12 @@ export function sublist(ctx: Ctx): SublistApi {
       finish();
       const v = viewOf(),
         el = p.el;
-      v.shut.title = t('close');
+      v.shut.dataset.tip = t('close');
       v.shut.setAttribute('aria-label', t('close'));
       v.q.placeholder = t('slSearch');
       v.q.setAttribute('aria-label', t('slSearch'));
-      v.dialog.setAttribute('aria-label', t('slTitle'));
-      v.list.setAttribute('aria-label', t('slTitle'));
+      v.dialog.setAttribute('aria-label', t('slSearch'));
+      v.list.setAttribute('aria-label', t('mvSubs'));
       v.none.textContent = t('slNone');
       v.q.value = '';
       v.on = cueIndex(cues, ctx.player.api.time(p));

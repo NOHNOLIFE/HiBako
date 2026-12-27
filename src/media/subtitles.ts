@@ -5,12 +5,14 @@ import { withTimeout } from '../core/async.ts';
 import { extend } from '../core/lang.ts';
 import { fileOf, defaultSub } from '../core/model.ts';
 import { subsOf } from '../core/sidecars.ts';
-import { decodeSubs, parseSubs, cuesAt } from '../core/subtitles.ts';
+import { decodeSubs, parseSubs, cuesAt, cueLine } from '../core/subtitles.ts';
 import type { Cue } from '../core/subtitles.ts';
-import { upsertByPage } from './position.ts';
+import { background } from '../core/books.ts';
+import { upsertByPage, positionNames } from './position.ts';
 import { sublist } from './sublist.ts';
-import { menuKeys } from '../ui/hoverpop.ts';
-import { say } from '../ui/dom.ts';
+import { placePop } from '../ui/placepop.ts';
+import { t } from '../core/locale.ts';
+import { make, icon, say } from '../ui/dom.ts';
 
 interface VideoFrameElement extends HTMLMediaElement {
   requestVideoFrameCallback?(cb: () => void): number;
@@ -32,6 +34,8 @@ interface SubState {
   token: number;
   frame: number;
   sig: string;
+  run: Animation | null;
+  from: number;
 }
 
 extend({
@@ -46,10 +50,11 @@ extend({
   ],
 });
 const CACHE = 32,
-  READ = 20000;
+  READ = 20000,
+  PACE = 60;
 
 export function install(ctx: Ctx): void {
-  const { t, make, icon, get, put } = ctx;
+  const { get, put } = ctx;
   let on = get('subs') !== false;
   const cache = new Map<string, SubCacheEntry>(),
     state = new WeakMap<MediaPlayer, SubState>(),
@@ -63,10 +68,10 @@ export function install(ctx: Ctx): void {
   }
   function choose(p: MediaPlayer, file: string): void {
     const book = p.book,
-      next = upsertByPage(book.subPick, new Set(book.pages.map((x) => x.name)), p.page.name, { f: file });
+      next = upsertByPage(book.subPick, positionNames(book), p.page.name, { f: file });
     if (next) {
       book.subPick = next;
-      ctx.persist(book);
+      void background([book], ['subPick']);
     }
     for (const q of ctx.player.list()) if (q.book === book && q.page === p.page) show(q);
   }
@@ -78,7 +83,18 @@ export function install(ctx: Ctx): void {
     const cue = make('div', 'mv-cue');
     cue.hidden = true;
     box.append(cue);
-    s = { box, cue, file: null, cues: null, loading: false, token: 0, frame: 0, sig: subsOf(p.page).join('\n') };
+    s = {
+      box,
+      cue,
+      file: null,
+      cues: null,
+      loading: false,
+      token: 0,
+      frame: 0,
+      sig: subsOf(p.page).join('\n'),
+      run: null,
+      from: 0,
+    };
     state.set(p, s);
     const el = p.el,
       tick = () => draw(p);
@@ -102,12 +118,12 @@ export function install(ctx: Ctx): void {
   function frames(p: MediaPlayer): void {
     const s = state.get(p),
       el = p.el as VideoFrameElement;
-    if (!s || !s.cues?.length || !el.requestVideoFrameCallback || s.frame) return;
+    if (!on || !s?.cues?.length || !el.requestVideoFrameCallback || s.frame) return;
     const req = el.requestVideoFrameCallback.bind(el);
     const step = () => {
       s.frame = 0;
       draw(p);
-      if (!el.paused && !el.ended && s.cues?.length) s.frame = req(step);
+      if (on && !el.paused && !el.ended && s.cues?.length) s.frame = req(step);
     };
     s.frame = req(step);
   }
@@ -119,6 +135,7 @@ export function install(ctx: Ctx): void {
   function draw(p: MediaPlayer): void {
     const s = state.get(p);
     if (!s) return;
+    if (p.kind === 'audio') return drawLine(p, s);
     const text =
       on && s.cues && p.state === 'ready'
         ? cuesAt(s.cues, p.el.currentTime)
@@ -128,11 +145,40 @@ export function install(ctx: Ctx): void {
     if (s.cue.textContent !== text) s.cue.textContent = text;
     s.cue.hidden = !text;
   }
+  function drawLine(p: MediaPlayer, s: SubState): void {
+    const { cue, box } = s,
+      { currentTime: t, playbackRate } = p.el,
+      cues = using(p),
+      line = cues && cueLine(cues, t),
+      text = line?.text ?? '';
+    p.node.classList.toggle('mv-cued', !!line);
+    box.classList.toggle('mv-hold', !!line?.hold);
+    if (cue.textContent !== text || (line && s.from !== line.start)) {
+      cue.textContent = text;
+      cue.hidden = !text;
+      s.run?.cancel();
+      s.run = null;
+      box.classList.remove('mv-long');
+      s.from = line?.start ?? 0;
+      if (line && box.clientWidth && cue.scrollWidth > box.clientWidth) {
+        box.classList.add('mv-long');
+        const over = cue.scrollWidth - box.clientWidth,
+          len = Math.min(60, line.end - line.start);
+        s.run = cue.animate(
+          { transform: ['none', `translateX(${-over}px)`] },
+          { delay: Math.min(1, len * 0.15) * 1000, duration: Math.min(over / PACE, len * 0.7) * 1000, fill: 'both' },
+        );
+      }
+    }
+    if (!s.run) return;
+    const at = (t - s.from) * 1000;
+    if (Math.abs(Number(s.run.currentTime) - at) > 300) s.run.currentTime = at;
+    if (s.run.playbackRate !== playbackRate) s.run.playbackRate = playbackRate;
+  }
   async function show(p: MediaPlayer): Promise<void> {
     const s = setup(p);
     if (!s) return;
-    p.node.classList.toggle('mv-nosubs', !(on && chosen(p)));
-    const file = on && p.state === 'ready' ? chosen(p) : null;
+    const file = p.state === 'ready' ? chosen(p) : null;
     if (!file) {
       list.drop(p);
       s.cues = null;
@@ -140,7 +186,11 @@ export function install(ctx: Ctx): void {
       draw(p);
       return;
     }
-    if (s.file === file && (s.cues || s.loading)) return draw(p);
+    if (s.file === file && (s.cues || s.loading)) {
+      draw(p);
+      if (!p.el.paused) frames(p);
+      return;
+    }
     list.drop(p);
     s.file = file;
     s.cues = null;
@@ -170,7 +220,7 @@ export function install(ctx: Ctx): void {
       if (token !== s.token) return;
       const old = cache.get(key);
       s.cues = old?.cues ?? [];
-      if (!old && !failed.has(key)) {
+      if (on && !old && !failed.has(key)) {
         failed.add(key);
         say(t('mvSubsUnreadable'));
       }
@@ -182,6 +232,7 @@ export function install(ctx: Ctx): void {
     }
     draw(p);
     if (!p.el.paused) frames(p);
+    ctx.emit('media', 'controls');
   }
   ctx.player.decorate((p) => {
     setup(p);
@@ -192,11 +243,12 @@ export function install(ctx: Ctx): void {
     return on && p.state === 'ready' && s?.cues?.length ? s.cues : null;
   };
   ctx.media.subs = {
+    state: status,
+    anchor,
+    press,
+    release,
     cues: using,
-    open: (p, cue) => {
-      const cues = using(p);
-      return !!cues && list.open(p, cues, cue);
-    },
+    open: (p) => p.state === 'ready' && list.open(p, state.get(p)?.cues),
   };
 
   const menu = make('div', 'menu-pop mv-subs-pop');
@@ -204,15 +256,14 @@ export function install(ctx: Ctx): void {
   menu.setAttribute('role', 'menu');
   menu.dataset.nodrag = '';
   document.body.append(menu);
-  let owner: { p: MediaPlayer; b: HTMLButtonElement } | null = null,
-    downOpen: HTMLButtonElement | null = null;
-  menu.addEventListener('toggle', (e) => {
-    const isOpen = (e as Event & { newState?: string }).newState === 'open';
-    owner?.b.setAttribute('aria-expanded', String(isOpen));
-    if (isOpen) menu.querySelector<HTMLElement>('[aria-checked=true]')?.focus({ preventScroll: true });
-    else owner = null;
+  let owner: { p: MediaPlayer; b: HTMLElement } | null = null,
+    downOpen: HTMLElement | null = null;
+  menu.addEventListener('beforetoggle', (e) => {
+    if (e.newState === 'closed') {
+      owner?.b.setAttribute('aria-expanded', 'false');
+      owner = null;
+    }
   });
-  menuKeys(menu, 'button');
   document.addEventListener(
     'pointerdown',
     (e) => {
@@ -228,16 +279,16 @@ export function install(ctx: Ctx): void {
     b.setAttribute('aria-checked', String(checked));
     b.append(icon('check'), make('span', '', label));
     b.onclick = () => {
-      const btn = owner?.b;
       menu.hidePopover();
-      btn?.focus({ preventScroll: true });
       act();
     };
     return b;
   }
-  function openMenu(p: MediaPlayer, btn: HTMLButtonElement): void {
+  function openMenu(p: MediaPlayer, btn: HTMLElement): void {
     const cur = chosen(p);
+    if (menu.matches(':popover-open')) menu.hidePopover();
     owner = { p, b: btn };
+    btn.setAttribute('aria-expanded', 'true');
     menu.replaceChildren(
       item(t('mvSubsOff'), !on, () => setOn(false)),
       ...subsOf(p.page).map((f) =>
@@ -247,18 +298,12 @@ export function install(ctx: Ctx): void {
         }),
       ),
     );
-    const r = btn.getBoundingClientRect();
-    Object.assign(menu.style, {
-      left: Math.max(4, Math.min(r.left, innerWidth - 4 - Math.min(416, innerWidth - 8))) + 'px',
-      top: 'auto',
-      right: 'auto',
-      bottom: Math.max(4, innerHeight - r.top + 6) + 'px',
-    });
     try {
       (menu as PopoverWithSource).showPopover({ source: btn });
     } catch {
       menu.showPopover();
     }
+    placePop(btn, menu);
   }
   function setOn(v: boolean): void {
     v = !!v;
@@ -272,25 +317,48 @@ export function install(ctx: Ctx): void {
     ctx.player.refresh();
   }
   ctx.prefs.runtime('subs', true);
+  function status(p: MediaPlayer) {
+    const n = subsOf(p.page).length;
+    return { disabled: !n, pressed: !!n && on, label: n ? 'mvSubs' : 'mvSubsNone', menu: n > 1 };
+  }
+  function release(el: HTMLElement) {
+    if (owner?.b === el) {
+      if (menu.matches(':popover-open')) menu.hidePopover();
+      owner = null;
+    }
+    if (downOpen === el) downOpen = null;
+  }
+  function anchor(p: MediaPlayer | null, el: HTMLElement) {
+    el.dataset.control = 'subs';
+    const multi = p && status(p).menu;
+    if (owner?.b === el && (owner.p !== p || !multi)) release(el);
+    if (multi) {
+      el.setAttribute('aria-haspopup', 'menu');
+      el.setAttribute('aria-expanded', String(owner?.b === el));
+    } else {
+      el.removeAttribute('aria-haspopup');
+      el.removeAttribute('aria-expanded');
+    }
+  }
+  function press(p: MediaPlayer, b: HTMLElement) {
+    const wasOpen = downOpen === b;
+    downOpen = null;
+    const s = status(p);
+    if (s.disabled || p.state === 'failed') return;
+    if (!s.menu) return setOn(!on);
+    if (owner?.b === b && menu.matches(':popover-open')) return menu.hidePopover();
+    if (!wasOpen) openMenu(p, b);
+  }
   const control: PlayerControl = {
     id: 'subs',
     icon: 'subtitles',
     label: 'mvSubs',
-    order: 20,
-    card: false,
-    click(p: MediaPlayer, _api, b) {
-      const list = subsOf(p.page);
-      if (!list.length || !b) return;
-      if (list.length === 1) return setOn(!on);
-      if (owner?.b === b && menu.matches(':popover-open')) return menu.hidePopover();
-      if (downOpen === b) return;
-      openMenu(p, b);
+    click(p, _api, b) {
+      if (p) press(p, b);
     },
     state(p, _api, b) {
-      const n = subsOf(p.page).length;
-      if (b && n > 1) b.setAttribute('aria-haspopup', 'menu');
-      else b?.removeAttribute('aria-haspopup');
-      return { disabled: !n, pressed: !!n && on, label: n ? 'mvSubs' : 'mvSubsNone' };
+      if (b) anchor(p, b);
+      return status(p);
     },
   };
   ctx.player.add(control);

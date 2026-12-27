@@ -26,6 +26,7 @@ export function packHome(s: Placed): string {
     n = uri ? uri.split('/').length : 0;
   return parts.slice(0, Math.max(0, parts.length - n - 1)).join('/');
 }
+export const homeOf = (s: Placed): string => (isPackPlaced(s) ? packHome(s) : (s.path ?? ''));
 export function packPath(s: Placed, root: string): string | null {
   const home = under(packHome(s), root);
   return home == null ? null : joinDir(home, packFile(s));

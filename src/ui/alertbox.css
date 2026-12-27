@@ -1,0 +1,38 @@
+.alert-box {
+  width: var(--dlg-md);
+}
+.alert-box > header {
+  justify-content: flex-start;
+  padding-bottom: var(--sp-2);
+}
+.alert-box > header > h2 {
+  flex: 1;
+  min-width: 0;
+}
+.alert-box > header > .i {
+  flex: none;
+  width: var(--ico);
+  height: var(--ico);
+  color: var(--accent);
+}
+.alert-box > .al-body {
+  min-height: 0;
+  max-height: var(--list-lg);
+  padding: var(--sp-1) var(--pad-dlg) var(--sp-2);
+  overflow: auto;
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.alert-box > .al-body > p {
+  margin: 0;
+}
+.alert-box > .cf-actions {
+  padding: var(--sp-2) var(--pad-dlg) var(--pad-dlg);
+}
+.busy-box > .mv-spin {
+  position: static;
+  max-width: 100%;
+  background: transparent;
+}

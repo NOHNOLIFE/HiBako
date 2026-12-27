@@ -1,57 +1,50 @@
-import type { Book, ImageBookmark, MediaBookmark, Page, PageName, Seconds } from '../types/model.ts';
+import type { Book, Bookmark, ImageBookmark, MediaBookmark, Page, Seconds } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
+import type { CropRect } from '../types/imagejob.ts';
 import type { HerePos, MarkItem } from './types.ts';
-import type { MarksShared, MediaPlayer, ThumbView } from './bookmarks.ts';
+import type { CropAt, MarksShared, MediaPlayer, Settled, ThumbView } from './bookmarks.ts';
+import { acceptsShot, resolveMark, shotTarget } from '../core/markcommands.ts';
+import { pageNumber } from '../core/pageindex.ts';
 import { pageKind } from '../core/model.ts';
+import { ratioCrop } from '../core/imagecrop.ts';
 import { forget } from '../reader/thumbs.ts';
-import { grabFrames, frameOf } from '../reader/grab.ts';
-import { withTimeout, idle } from '../core/async.ts';
+import { frameOf } from '../reader/grab.ts';
+import { hasMediaPage, mediaVersion } from '../core/mediasource.ts';
+import type { MadeThumb } from '../reader/types.ts';
 import { isMedia, key } from './list.ts';
-import { audioArt } from '../media/art.ts';
+import { blank, loadPic } from '../ui/pic.ts';
 import { storage } from '../core/store.ts';
 
-interface CropRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
 interface ShotJob {
-  book: Book;
-  bm: MediaBookmark;
+  target: ReturnType<typeof shotTarget>;
   k: string;
-  page: PageName;
   t: Seconds;
+  holder: ShotEl;
   show: (th: ThumbView | null) => void;
 }
 interface QueuedShot extends ShotJob {
-  shows: Array<(th: ThumbView | null) => void>;
+  consumers: ShotJob[];
 }
 type ShotEl = HTMLElement & { _shot?: ShotJob | null };
-type FoldTileEl = HTMLElement & { release?: () => void };
 
-const THUMB_W = 240,
-  READ = 20000;
+const THUMB_W = 240;
 export function install(ctx: Ctx, S: MarksShared): void {
-  const { make, icon } = ctx;
   const getThumb = (k: string): Promise<ThumbView | null> => ctx.getThumb(k);
   const makeThumb = ctx.makeThumb;
-  async function snap(book: Book, bm: ImageBookmark, page: Page, p: HerePos, vw: number, vh: number): Promise<void> {
-    let crop: CropRect | null = null;
-    if (page.w && page.h) {
-      const s = page.h / p.h,
-        k = Math.min(1, page.w / (vw * s), page.h / (vh * s)),
-        w = vw * s * k,
-        h = vh * s * k;
-      crop = {
-        x: Math.round((page.w - w) / 2),
-        y: Math.round(Math.min(page.h - h, Math.max(0, p.f * page.h - h / 2))),
-        w: Math.round(w),
-        h: Math.round(h),
-      };
-    }
-    const thumb = await makeThumb(await ctx.resolver.openImage(book, page), { width: THUMB_W, crop });
-    if (!book.bookmarks.includes(bm)) return;
+  function cropAt(page: Page, p: CropAt): CropRect | null {
+    const l = ctx.view.local(p.i),
+      size = l ? l.max + l.span : p.h,
+      half = (l ? l.span : ctx.main.clientHeight) / 2 / size,
+      center = (f: number) => (Math.max(0, f - half) + Math.min(1, f + half)) / 2;
+    const x = l?.axis === 'x' ? ((p.x ?? 0.5) * l.max) / size + half : 0.5;
+    return ratioCrop(page.w ?? 0, page.h ?? 0, x, l?.axis === 'x' ? 0.5 : center(p.f));
+  }
+  async function snap(book: Book, bm: ImageBookmark, page: Page, p: HerePos): Promise<void> {
+    const target = shotTarget(book, bm);
+    if (!acceptsShot(ctx.books, target) || target.page !== page.name || target.f !== p.f) return;
+    const crop = cropAt(page, p);
+    const thumb = await makeThumb(await ctx.resolver.openImage(book, page), { size: THUMB_W, crop });
+    if (!hasMediaPage(ctx.books, book, page) || !acceptsShot(ctx.books, target)) return;
     const k = key(book, bm);
     await ctx.saveThumb(k, thumb);
     S.thumbed([k]);
@@ -61,158 +54,127 @@ export function install(ctx: Ctx, S: MarksShared): void {
     await storage().thumbs.delete(k);
   }
   async function shoot(book: Book, bm: MediaBookmark, player: MediaPlayer): Promise<void> {
+    const page = player.page;
     const k = key(book, bm),
       v = player.el as HTMLVideoElement;
-    if (player.kind !== 'video') return;
+    const target = shotTarget(book, bm);
+    if (
+      player.kind !== 'video' ||
+      player.book !== book ||
+      player.page.name !== target.page ||
+      !acceptsShot(ctx.books, target)
+    )
+      return;
     const th =
       player.state === 'ready' && !v.seeking && Math.abs(v.currentTime - bm.t) < 0.3
-        ? await frameOf(v, { width: THUMB_W }).catch(() => null)
+        ? await frameOf(v, { size: THUMB_W }).catch(() => null)
         : null;
-    if (!book.bookmarks.includes(bm)) return;
+    if (!hasMediaPage(ctx.books, book, page) || !acceptsShot(ctx.books, target)) return;
     if (th) await ctx.saveThumb(k, th);
     else await dropThumb(k);
     S.thumbed([k]);
   }
-  function paint(
-    holder: ShotEl,
-    img: HTMLImageElement,
-    book: Book,
-    x: MarkItem,
-    settled?: (th: ThumbView | null) => void,
-  ): void {
+  function paint(holder: ShotEl, book: Book, x: MarkItem, settled?: Settled): void {
     const m = x.bm,
       k = key(book, m),
-      page = x.i >= 0 ? book.pages[x.i] : null;
-    if (!isMedia(m)) {
-      const none = (): void => {
-        img.remove();
-        holder.classList.add('empty');
-      };
-      getThumb(k).then(
-        (th) => {
-          if (th) img.src = th.url;
-          else none();
-          settled?.(th);
-        },
-        () => {
-          none();
-          settled?.(null);
-        },
-      );
-      return;
-    }
-    const kind = page ? pageKind(page) : 'video',
-      ph = make('span', 'bm-ph ' + kind);
-    holder.classList.add('bm-media');
-    img.hidden = true;
-    img.after(ph);
-    if (page && kind === 'audio') {
-      audioArt(ctx, ph, book, page);
-      return;
-    }
-    ph.append(icon('film'));
-    if (!page) return;
-    const show = (th: ThumbView | null): void => {
-      if (!th || !holder.isConnected) return;
-      img.src = th.url;
-      img.hidden = false;
-      ph.remove();
+      page = x.i >= 0 ? book.pages[x.i] : null,
+      kind = page ? pageKind(page) : isMedia(m) ? 'video' : 'image';
+    if (page && (kind === 'doc' || kind === 'audio'))
+      return ctx.pic.show(holder, book, page, { ready: () => settled?.() });
+    const put = async (th: ThumbView | null): Promise<void> => {
+      await loadPic(holder, th?.url, { mid: true });
+      settled?.(th);
     };
+    if (!isMedia(m)) {
+      blank(holder, 'mark');
+      return void getThumb(k)
+        .catch(() => null)
+        .then(put);
+    }
+    holder.classList.add('bm-media');
+    blank(holder, 'video');
+    if (!page) return;
+    const job: ShotJob = { target: shotTarget(book, m), k, t: m.t, holder, show };
+    holder._shot = job;
+    function show(th: ThumbView | null): void {
+      if (th && holder.isConnected && holder._shot === job && sameMark(job)) void put(th);
+    }
     getThumb(k).then(
       (th) => {
+        if (holder._shot !== job) return;
         if (th) show(th);
-        else {
-          holder._shot = { book, bm: m, k, page: m.page, t: m.t, show };
-          seen.observe(holder);
-        }
+        else if (holder.isConnected && sameMark(job)) seen.observe(holder);
       },
       () => {},
     );
   }
+  function sameMark(j: ShotJob): boolean {
+    return acceptsShot(ctx.books, j.target);
+  }
   const seen = new IntersectionObserver((es) => {
     for (const e of es)
       if (e.isIntersecting) {
-        const target = e.target as ShotEl;
-        seen.unobserve(target);
-        const j = target._shot;
-        target._shot = null;
-        if (j) enqueue(j);
+        const holder = e.target as ShotEl;
+        seen.unobserve(holder);
+        if (holder._shot) enqueue(holder._shot);
       }
   });
-  const shots = new Map<string, QueuedShot>(),
-    failedShots = new Set<string>();
-  let shooting = false;
+  const pending = new Map<Page, Map<string, QueuedShot>>();
+  let failedShots = new WeakMap<Bookmark, string>();
+  addEventListener('focus', () => {
+    failedShots = new WeakMap();
+  });
+  const version = (page: Page, j: ShotJob): string => mediaVersion(j.target.book, page) + '@' + j.t;
   function enqueue(j: ShotJob): void {
-    const id = j.k + '@' + j.t;
-    if (failedShots.has(id)) return;
-    const had = shots.get(j.k);
-    if (had && had.t === j.t) {
-      had.shows.push(j.show);
-      return;
+    const { book, page: name } = j.target;
+    const page = book.pages[pageNumber(book, name)];
+    const bm = resolveMark(ctx.books, j.target);
+    if (!page || !bm || !sameMark(j) || failedShots.get(bm) === version(page, j)) return;
+    let group = pending.get(page);
+    if (!group) {
+      pending.set(page, (group = new Map()));
+      void batch(book, page, group).catch((e) => console.warn(e));
     }
-    shots.set(j.k, { ...j, shows: [j.show] });
-    pump();
+    const old = group.get(j.k);
+    if (old && old.target.book === book && sameMark(old)) old.consumers.push(j);
+    else group.set(j.k, { ...j, consumers: [j] });
   }
-  async function pump(): Promise<void> {
-    if (shooting) return;
-    shooting = true;
+  async function batch(book: Book, page: Page, group: Map<string, QueuedShot>): Promise<void> {
+    const todo: QueuedShot[] = [];
+    const show = (j: QueuedShot, th: ThumbView | null): void => {
+      for (const c of j.consumers) c.show(th);
+    };
+    let out: Array<MadeThumb | null> = [];
     try {
-      while (shots.size) {
-        await idle();
-        const first = shots.values().next().value!,
-          batch = [...shots.values()].filter((j) => j.book === first.book && j.page === first.page);
-        for (const j of batch) shots.delete(j.k);
-        const book = first.book,
-          page = book.pages.find((p) => p.name === first.page),
-          todo: QueuedShot[] = [];
-        for (const j of batch) {
-          if (!book.bookmarks.includes(j.bm)) continue;
+      out = await ctx.frames.capture(book, page, 'show', THUMB_W, async () => {
+        pending.delete(page);
+        for (const j of group.values()) {
+          if (!sameMark(j) || !j.consumers.some((c) => c.holder.isConnected && c.holder._shot === c)) continue;
           const th = await getThumb(j.k).catch(() => null);
-          if (th) {
-            for (const f of j.shows) f(th);
-            continue;
-          }
-          todo.push(j);
+          if (th) show(j, th);
+          else todo.push(j);
         }
-        if (!todo.length) continue;
-        let out: Array<{ blob: Blob; w: number; h: number } | null> | null = null;
-        try {
-          if (!page || ctx.expired(book)) throw 0;
-          const res = await withTimeout(
-              Promise.resolve().then(() => ctx.resolver.openMedia(book, page)),
-              READ,
-            ),
-            stamp = res.stamp;
-          if (page.vfail !== stamp && page.bad !== stamp)
-            try {
-              out = await grabFrames(
-                res,
-                todo.map((j) => j.t),
-                { width: THUMB_W },
-              );
-            } catch (e) {
-              if ((e as { name?: string } | null)?.name !== 'TimeoutError' && ctx.books.has(book.id)) {
-                page.vfail = stamp;
-                ctx.safe(ctx.persist)(book);
-              }
-            }
-        } catch {}
-        for (const [n, j] of todo.entries()) {
-          const th = out?.[n];
-          if (!th) {
-            failedShots.add(j.k + '@' + j.t);
-            continue;
-          }
-          if (!book.bookmarks.includes(j.bm)) continue;
-          await ctx.saveThumb(j.k, th);
-          const got = await getThumb(j.k).catch(() => null);
-          for (const f of j.shows) f(got);
-        }
-      }
+        for (let i = todo.length - 1; i >= 0; i--) if (!sameMark(todo[i])) todo.splice(i, 1);
+        return todo.map((j) => j.t);
+      });
     } catch (e) {
-      console.warn(e);
+      if ((e as Error)?.name === 'AbortError') return;
+      out = todo.map(() => null);
     } finally {
-      shooting = false;
+      if (pending.get(page) === group) pending.delete(page);
+    }
+    for (const [i, th] of out.entries()) {
+      const j = todo[i];
+      if (!sameMark(j) || !hasMediaPage(ctx.books, book, page)) continue;
+      if (!th) {
+        const bm = resolveMark(ctx.books, j.target);
+        if (bm) failedShots.set(bm, version(page, j));
+        continue;
+      }
+      const existing = await getThumb(j.k).catch(() => null);
+      if (!sameMark(j) || !hasMediaPage(ctx.books, book, page)) continue;
+      if (!existing) await ctx.saveThumb(j.k, th);
+      show(j, existing ?? (await getThumb(j.k).catch(() => null)));
     }
   }
   function release(el: HTMLElement): void {
@@ -221,9 +183,9 @@ export function install(ctx: Ctx, S: MarksShared): void {
         seen.unobserve(h);
         h._shot = null;
       }
-    el.querySelector<FoldTileEl>('.fold-tile')?.release?.();
   }
   S.snap = snap;
+  S.cropAt = cropAt;
   S.dropThumb = dropThumb;
   S.release = release;
   S.shoot = shoot;

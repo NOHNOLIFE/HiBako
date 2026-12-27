@@ -4,8 +4,8 @@ import { put } from '../core/prefs.ts';
 import { $, shelf, safe } from '../ui/dom.ts';
 import { step, view } from './session.ts';
 import { toolsState } from './shell.ts';
-import { togglePinned } from './panel.ts';
-import { openSort } from './sort.ts';
+import { copyFile } from './copyfile.ts';
+import { fitWindow } from '../ui/winsize.ts';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string): T => $(id) as T;
 const shelfEl = shelf as HTMLDialogElement;
@@ -13,21 +13,28 @@ const shelfEl = shelf as HTMLDialogElement;
 let ctx: Ctx;
 export const actions: Actions = {
   shelf: () => {
-    shelfEl.showModal();
+    if (shelfEl.open) return;
+    shelfEl.show();
     ctx.drawShelf('open');
+    ctx.route.sync();
   },
   help: () => byId<HTMLDialogElement>('help').showModal(),
   prev: () => step(-1),
   next: () => step(1),
-  sort: openSort,
-  fit: () => {
-    view.fit = !view.fit;
-    put('fit', view.fit);
+  copyFile: () => copyFile(ctx),
+  fit: (value?: boolean | 'auto') => {
+    if (view.single) {
+      view.multiImage = !view.multiImage;
+      put('multiImage', view.multiImage);
+    } else {
+      view.fit = value ?? (view.fit === 'auto' ? true : view.fit ? false : 'auto');
+      put('fit', view.fit);
+    }
     view.layout();
     toolsState();
   },
+  winSize: () => fitWindow(ctx),
   full: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()),
-  preview: () => togglePinned(),
 };
 const TEXT_INPUT = /^(?:|text|search|url|email|tel|password|number)$/;
 const editable = (el: Element | null | undefined): boolean =>
@@ -41,8 +48,8 @@ export function install(c: Ctx): void {
     'contextmenu',
     (e) => {
       const target = e.target;
-      if (!editable(target instanceof Element ? target : target instanceof Node ? target.parentElement : null))
-        e.preventDefault();
+      const el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+      if (!editable(el)) e.preventDefault();
     },
     true,
   );

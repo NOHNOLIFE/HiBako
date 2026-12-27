@@ -13,13 +13,12 @@ import type {
   QuotaInfo,
   SaveTarget,
   SystemHost,
-  UpdateHost,
   WindowHost,
   WriteFolder,
   WriteSink,
 } from '../../types/platform.ts';
 import type { Unsubscribe } from '../../types/storage.ts';
-import { maximized, screenArea } from '../../core/deck.ts';
+import { CHROME_MAX, maximized, pageZoom, screenArea } from '../../core/deck.ts';
 import { createDataDir } from './datadir.ts';
 import type { MetaStore } from './idbStore.ts';
 
@@ -311,6 +310,7 @@ const frameRect = (): FrameRect => ({
   width: window.outerWidth,
   height: window.outerHeight,
 });
+const zoom = (): number => pageZoom(frameRect(), { width: innerWidth, height: innerHeight });
 const COPY_OFFSET = 32;
 
 function createWindowHost(): WindowHost {
@@ -337,15 +337,30 @@ function createWindowHost(): WindowHost {
         } catch {
         }
       },
-      resizeBy: (dw, dh) => window.resizeBy(dw, dh),
+      resizeBy(dw, dh) {
+        const z = zoom();
+        window.resizeBy(Math.round(dw * z), Math.round(dh * z));
+      },
+      zoom,
+      chrome() {
+        const z = zoom();
+        return {
+          width: Math.min(CHROME_MAX.width, Math.max(0, outerWidth - innerWidth * z)),
+          height: Math.min(CHROME_MAX.height, Math.max(0, outerHeight - innerHeight * z)),
+        };
+      },
     },
     openCopy(opts) {
-      const offset = opts?.offset ?? COPY_OFFSET;
+      const offset = opts?.offset ?? COPY_OFFSET,
+        url = new URL(location.href),
+        w = Math.round(opts?.size?.width || outerWidth),
+        h = Math.round(opts?.size?.height || outerHeight);
+      for (const [k, v] of Object.entries(opts?.query ?? {})) url.searchParams.set(k, v);
       window.open(
-        location.href,
+        url.href,
         '_blank',
         isApp()
-          ? `noopener,popup,width=${innerWidth},height=${innerHeight},left=${window.screenX + offset},top=${window.screenY + offset}`
+          ? `noopener,popup,width=${w},height=${h},left=${window.screenX + offset},top=${window.screenY + offset}`
           : 'noopener',
       );
     },
@@ -372,8 +387,33 @@ const PLATFORMS: Record<string, HostPlatform> = {
 export function platformOf(name: string | null | undefined): HostPlatform {
   return PLATFORMS[(name ?? '').trim().toLowerCase()] ?? 'unknown';
 }
+function createWake(): (on: boolean) => void {
+  let want = false,
+    lock: WakeLockSentinel | null = null,
+    asking = false;
+  async function sync(): Promise<void> {
+    if (asking) return;
+    asking = true;
+    try {
+      if (want && !document.hidden && (!lock || lock.released)) lock = await navigator.wakeLock.request('screen');
+    } catch {}
+    asking = false;
+    if (!want) void lock?.release();
+  }
+  let off: Unsubscribe | null = null;
+  return (on) => {
+    want = on;
+    off ??= listen('visibilitychange', () => void sync());
+    void sync();
+  };
+}
 function createSystemHost(): SystemHost {
   return {
+    keepAwake: createWake(),
+    onMediaStep(fn) {
+      navigator.mediaSession?.setActionHandler('previoustrack', () => fn(-1));
+      navigator.mediaSession?.setActionHandler('nexttrack', () => fn(1));
+    },
     clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
     async quota(): Promise<QuotaInfo | null> {
       if (!navigator.storage?.estimate) return null;
@@ -392,76 +432,6 @@ function createSystemHost(): SystemHost {
   };
 }
 
-function createUpdateHost(): UpdateHost {
-  const sw = navigator.serviceWorker as ServiceWorkerContainer | undefined;
-  const readyFns = new Set<(apply: () => void) => void>(),
-    offlineFns = new Set<() => void>();
-  let reg: ServiceWorkerRegistration | undefined,
-    started = false,
-    ready = false,
-    reloading = false,
-    controlled = false;
-  const reload = () => {
-    if (reloading) return;
-    reloading = true;
-    location.reload();
-  };
-  const apply = () => {
-    const w = reg?.waiting;
-    if (w) w.postMessage('skipWaiting');
-    else reload();
-  };
-  const show = () => {
-    if (!sw?.controller) return;
-    ready = true;
-    for (const fn of [...readyFns]) fn(apply);
-  };
-  const track = (w: ServiceWorker | null) =>
-    w?.addEventListener('statechange', () => {
-      if (w.state === 'installed') show();
-    });
-  const check = async () => {
-    await reg?.update().catch(() => {});
-  };
-  function start() {
-    if (started || !sw || import.meta.env.DEV) return;
-    started = true;
-    controlled = !!sw.controller;
-    sw.addEventListener('controllerchange', () => {
-      if (controlled) reload();
-    });
-    sw.register('./sw.js', { updateViaCache: 'none' })
-      .then((r) => {
-        reg = r;
-        if (r.waiting) show();
-        track(r.installing);
-        r.addEventListener('updatefound', () => track(r.installing));
-        if (r.active) void check();
-      })
-      .catch(() => {});
-    sw.ready.then(() => {
-      for (const fn of [...offlineFns]) fn();
-    });
-  }
-  return {
-    onUpdateReady(fn) {
-      start();
-      readyFns.add(fn);
-      if (ready) fn(apply);
-      return () => void readyFns.delete(fn);
-    },
-    check() {
-      start();
-      return check();
-    },
-    onOfflineReady(fn) {
-      start();
-      offlineFns.add(fn);
-      return () => void offlineFns.delete(fn);
-    },
-  };
-}
-
 export function createWebHost(meta?: MetaStore): PlatformHost {
   return {
     kind: 'web',
@@ -469,6 +439,5 @@ export function createWebHost(meta?: MetaStore): PlatformHost {
     data: createDataDir({ meta, channel: () => createChannel('mv-datadir') }),
     windows: createWindowHost(),
     system: createSystemHost(),
-    updater: createUpdateHost(),
   };
 }

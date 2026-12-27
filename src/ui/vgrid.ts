@@ -2,26 +2,23 @@ import { range, cell, groupOf } from '../core/tilegrid.ts';
 import type { TileLayout } from '../core/tilegrid.ts';
 type VGridEl = HTMLElement & {
   _vk?: string;
-  _vg?: string | null;
   _sig?: string;
   _pos?: string;
 };
 export interface VGridOptions {
   scroller: HTMLElement;
   space: HTMLElement;
-  flat?: boolean;
-  gkey?: (g: number) => string;
-  group?: (g: number) => HTMLElement;
-  gplace?: (el: HTMLElement, g: number) => void;
+  head?: { key(g: number): string; build(g: number): HTMLElement; place(el: HTMLElement, g: number): void };
   ikey(k: number): string | null | undefined;
   item(k: number): HTMLElement;
   isig?: (k: number) => string;
-  place?: (el: HTMLElement, k: number) => void;
+  place?: (el: HTMLElement, k: number, away: number) => void;
   keep?: () => Iterable<number>;
   drop?: (el: HTMLElement) => void;
   sized?: boolean;
   extra?: number;
   margin?: number;
+  all?: number;
 }
 export interface VGridHandle {
   set(layout: TileLayout | null): void;
@@ -29,6 +26,7 @@ export interface VGridHandle {
   paint(): void;
   soon(): void;
   clear(): void;
+  destroy(): void;
   refresh(test: (el: HTMLElement) => boolean): void;
   node(k: number): HTMLElement | undefined;
   each(fn: (el: HTMLElement, key: string) => void): void;
@@ -41,7 +39,7 @@ const ALL = 160;
 export function vgrid(o: VGridOptions): VGridHandle {
   const { scroller, space } = o,
     items = new Map<string, VGridEl>(),
-    groups = new Map<string, VGridEl>();
+    heads = new Map<string, VGridEl>();
   let L: TileLayout | null = null,
     off = 0,
     width = 0,
@@ -64,23 +62,25 @@ export function vgrid(o: VGridOptions): VGridHandle {
     }
   }
   const drop = (key: string, el: VGridEl): void => {
+    const act = document.activeElement;
+    if (act instanceof HTMLElement && el.contains(act)) act.blur();
     el.remove();
     items.delete(key);
     o.drop?.(el);
   };
-  function order(parent: HTMLElement, wanted: VGridEl[]): void {
+  function order(wanted: VGridEl[]): void {
     const skip = (n: ChildNode | null): ChildNode | null => {
       while (n && (n as VGridEl)._vk === undefined) n = n.nextSibling;
       return n;
     };
-    let cur = skip(parent.firstChild),
+    let cur = skip(space.firstChild),
       run: VGridEl[] = [];
     const flush = (): void => {
-      if (run.length === 1) parent.insertBefore(run[0], cur);
+      if (run.length === 1) space.insertBefore(run[0], cur);
       else if (run.length) {
         const f = document.createDocumentFragment();
         f.append(...run);
-        parent.insertBefore(f, cur);
+        space.insertBefore(f, cur);
       }
       run = [];
     };
@@ -108,58 +108,44 @@ export function vgrid(o: VGridOptions): VGridHandle {
     const H = scroller.clientHeight,
       top = scroller.scrollTop - off,
       m = (o.margin ?? 1) * H,
-      seen = L.total <= ALL ? range(L, -Infinity, Infinity) : range(L, top - m, top + H + m),
+      seen = L.total <= (o.all ?? ALL) ? range(L, -Infinity, Infinity) : range(L, top - m, top + H + m),
       want = new Set(seen.items);
     for (const k of o.keep?.() ?? []) if (k >= 0 && k < L.total) want.add(k);
-    const byGroup = new Map<number, Array<[number, string]>>(seen.groups.map((g) => [g, []])),
-      keys = new Map<string, number>();
+    const shown = new Map<number, Array<[number, string]>>(seen.groups.map((g) => [g, []])),
+      keys = new Set<string>();
     for (const k of [...want].sort((a, b) => a - b)) {
       const key = o.ikey(k);
       if (key == null) continue;
       const g = groupOf(L, k);
-      let list = byGroup.get(g);
-      if (!list) byGroup.set(g, (list = []));
+      let list = shown.get(g);
+      if (!list) shown.set(g, (list = []));
       list.push([k, key]);
-      keys.set(key, k);
+      keys.add(key);
     }
-    const held = new Set<string>();
-    for (const [key, el] of items)
-      if (!keys.has(key)) {
-        if (pinned(el)) {
-          if (el._vg != null) held.add(el._vg);
-        } else drop(key, el);
-      }
-    const gkeys = new Map<string, number>();
-    if (!o.flat && o.gkey) for (const g of byGroup.keys()) gkeys.set(o.gkey(g), g);
-    for (const [gk, el] of groups)
-      if (!gkeys.has(gk) && !held.has(gk)) {
+    for (const [key, el] of items) if (!keys.has(key) && !pinned(el)) drop(key, el);
+    const gs = [...shown.keys()].sort((a, b) => a - b),
+      hkeys = new Set(o.head && L.heads ? gs.map((g) => o.head!.key(g)) : []),
+      els: VGridEl[] = [];
+    for (const [key, el] of heads)
+      if (!hkeys.has(key)) {
         el.remove();
-        groups.delete(gk);
+        heads.delete(key);
       }
-    const gEls: VGridEl[] = [];
-    for (const g of [...byGroup.keys()].sort((a, b) => a - b)) {
-      let parent: VGridEl = space,
-        gk: string | null = null;
-      if (!o.flat && o.gkey && o.group) {
-        gk = o.gkey(g);
-        let gp = groups.get(gk);
-        if (!gp) {
-          gp = o.group(g);
-          gp._vk = gk;
-          groups.set(gk, gp);
+    for (const g of gs) {
+      const at0 = L.heads?.[g];
+      if (o.head && at0?.h) {
+        const key = o.head.key(g);
+        let el = heads.get(key);
+        if (!el) {
+          el = o.head.build(g);
+          el._vk = key;
+          heads.set(key, el);
         }
-        parent = gp;
-        const G = L.groups[g];
-        if (parent._pos !== G.y + ',' + G.h) {
-          parent._pos = G.y + ',' + G.h;
-          parent.style.top = G.y + 'px';
-          parent.style.height = G.h + 'px';
-        }
-        o.gplace?.(parent, g);
-        gEls.push(parent);
+        at(el, at0.x, at0.y, at0.w, at0.h);
+        o.head.place(el, g);
+        els.push(el);
       }
-      const els: VGridEl[] = [];
-      for (const [k, key] of byGroup.get(g)!) {
+      for (const [k, key] of shown.get(g)!) {
         let el: VGridEl | undefined = items.get(key);
         if (el && fresh && o.isig && el._sig !== o.isig(k) && !pinned(el)) {
           drop(key, el);
@@ -171,15 +157,13 @@ export function vgrid(o: VGridOptions): VGridHandle {
           el._sig = o.isig?.(k);
           items.set(key, el);
         }
-        el._vg = gk;
         const c = cell(L, k, g);
-        at(el, c.x, c.y, c.w, o.sized ? c.h : null);
-        o.place?.(el, k);
+        at(el, c.x, c.top, c.w, o.sized ? c.h : null);
+        o.place?.(el, k, Math.max(0, top - c.top - c.h, c.top - top - H) / H);
         els.push(el);
       }
-      order(parent, els);
     }
-    if (!o.flat) order(space, gEls);
+    order(els);
     fresh = false;
   }
   const soon = (): void => {
@@ -190,8 +174,8 @@ export function vgrid(o: VGridOptions): VGridHandle {
     cancelAnimationFrame(frame);
     frame = 0;
     for (const [key, el] of items) drop(key, el);
-    for (const el of groups.values()) el.remove();
-    groups.clear();
+    for (const el of heads.values()) el.remove();
+    heads.clear();
     L = null;
     space.style.height = '';
   }
@@ -201,6 +185,10 @@ export function vgrid(o: VGridOptions): VGridHandle {
     paint,
     soon,
     clear,
+    destroy() {
+      scroller.removeEventListener('scroll', soon);
+      clear();
+    },
     refresh(test) {
       for (const [key, el] of items) if (test(el) && !pinned(el)) drop(key, el);
       paint();

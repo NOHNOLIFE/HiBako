@@ -1,7 +1,19 @@
-import type { BookId, FavoritePlaylist, MediaKind, Page, PageKind, PageName, PlaylistRun } from '../types/model.ts';
+import type {
+  BookId,
+  FavoritePlaylist,
+  MediaKind,
+  Page,
+  PageKind,
+  PageName,
+  PlaylistRun,
+  TempPlaylist,
+} from '../types/model.ts';
 import type { PlayScope } from '../types/prefs.ts';
+import { planBook } from './reading.ts';
+import { dropPicked } from './selection.ts';
 import { clock } from './model.ts';
 import { clipOf } from './timeline.ts';
+import { TEMP_MAX, pruneTempList } from './tempHistory.ts';
 
 export interface PlaylistFilter {
   types?: readonly MediaKind[];
@@ -18,6 +30,47 @@ export interface FavoriteItemRef {
   page: PageName;
 }
 
+export const refKey = (x: FavoriteItemRef) => JSON.stringify([x.book, x.page]);
+export type RunCommand =
+  | { kind: 'append'; refs: FavoriteItemRef[] }
+  | { kind: 'remove'; keys: ReadonlySet<string> }
+  | { kind: 'clear' }
+  | ({ shown: ReadonlySet<string>; picked: ReadonlySet<string>; grouped: boolean } & (
+      | { kind: 'move'; edge: Edge }
+      | { kind: 'drag'; before: string | null }
+      | { kind: 'books' | 'files'; rank: ReadonlyMap<string, number> }
+    ));
+
+export function editRuns(runs: PlaylistRun[], op: RunCommand): PlaylistRun[] {
+  if (op.kind === 'clear') return runs.length ? [] : runs;
+  const all = runsItems(runs);
+  let next: FavoriteItemRef[];
+  if (op.kind === 'append') next = append(all, op.refs, refKey).list;
+  else if (op.kind === 'remove') next = all.filter((x) => !op.keys.has(refKey(x)));
+  else
+    next = reorderShown(
+      all,
+      (x) => op.shown.has(refKey(x)),
+      (vis) => {
+        const sel = new Set(vis.filter((x) => op.picked.has(refKey(x))));
+        if (op.picked.size && !sel.size) return vis;
+        if (op.kind === 'move') return moveSelected(vis, sel, op.edge, op.grouped);
+        if (op.kind === 'drag') {
+          if (!sel.size) return vis;
+          const index = op.before === null ? vis.length : vis.findIndex((x) => refKey(x) === op.before);
+          if (index < 0) return vis;
+          const at = dropIndex(vis, sel, index, op.grouped);
+          return at === null ? vis : dropPicked(vis, sel, at);
+        }
+        const compare = (a: string, b: string) => op.rank.get(a)! - op.rank.get(b)!;
+        return op.kind === 'books'
+          ? sortBooks(vis, compare, sel)
+          : sortFiles(vis, (a, b) => compare(refKey(a), refKey(b)), op.grouped, sel);
+      },
+    );
+  return sameOrder(next, all) ? runs : favoriteRuns(next);
+}
+
 export const SCOPES: readonly PlayScope[] = ['file', 'list', 'books'];
 export const scopeOf = (v: unknown): PlayScope => (SCOPES.includes(v as PlayScope) ? (v as PlayScope) : 'list');
 const KINDS: readonly MediaKind[] = ['audio', 'video'];
@@ -27,6 +80,7 @@ export const typeOk = (types: readonly MediaKind[], kind: PageKind): boolean =>
 export const toggleType = (types: unknown, kind: MediaKind): MediaKind[] =>
   typesOf(typesOf(types).includes(kind) ? typesOf(types).filter((k) => k !== kind) : [...typesOf(types), kind]);
 export const markedOf = (v: unknown): boolean => v === true;
+export const groupedOf = (v: unknown): boolean => v !== false;
 export const passes = ({ types = [], marked = false }: PlaylistFilter, kind: PageKind, n = 0): boolean =>
   typeOk(types, kind) && (!marked || n > 0);
 export const filtering = ({ types = [], marked = false }: PlaylistFilter): boolean => types.length > 0 || !!marked;
@@ -99,6 +153,28 @@ export function stepTo({
   const w = nearestOk(ok, d > 0 ? -1 : ok.length, d);
   return w == null || w === cur ? null : { type: 'item', i: w };
 }
+export function crossTrack<B, E extends { book: B }>(
+  items: readonly E[],
+  ok: readonly boolean[],
+  d: number,
+  exclude: number | null,
+  books: readonly B[],
+  order: (list: B[]) => B[],
+  outside: (book: B) => E | null,
+): E | null {
+  const edge = d > 0 ? items.at(-1) : items[0],
+    mine = new Map<B, E | null>();
+  for (let k = 0; k < items.length; k++) {
+    const e = items[k];
+    if (!mine.has(e.book)) mine.set(e.book, null);
+    if (k !== exclude && ok[k] && (d < 0 || !mine.get(e.book))) mine.set(e.book, e);
+  }
+  return planBook(books, edge?.book, d, (book) => (mine.has(book) ? mine.get(book)! : outside(book)), {
+    order,
+    includeCurrent: true,
+  });
+}
+
 export const afterRemove = (ok: readonly boolean[], at: number): number | null =>
   nearestOk(ok, at - 1, 1) ?? nearestOk(ok, -1, 1);
 export function runOf<T extends { book: unknown }>(items: readonly T[], k: number): ItemRun | null {
@@ -117,23 +193,6 @@ export function runsOf<T extends { book: unknown }>(items: readonly T[]): ItemRu
     else out.push([k, k + 1]);
   });
   return out;
-}
-export function moveItem<T extends { book: unknown }>(items: T[], k: number, edge: Edge): T[] {
-  const r = runOf(items, k);
-  if (!r) return items;
-  const to = edge === 'top' ? r[0] : r[1] - 1;
-  if (to === k) return items;
-  const out = [...items],
-    [x] = out.splice(k, 1);
-  out.splice(to, 0, x);
-  return out;
-}
-export function moveRun<T extends { book: unknown }>(items: T[], k: number, edge: Edge): T[] {
-  const r = runOf(items, k);
-  if (!r || (edge === 'top' ? r[0] === 0 : r[1] === items.length)) return items;
-  const run = items.slice(r[0], r[1]),
-    rest = [...items.slice(0, r[0]), ...items.slice(r[1])];
-  return edge === 'top' ? [...run, ...rest] : [...rest, ...run];
 }
 export const timeOrder =
   <T>(time: (x: T) => number | null | undefined, desc = false, tie: (a: T, b: T) => number = () => 0) =>
@@ -156,17 +215,84 @@ export function groupBooks<T extends { book: unknown }>(items: T[], cmp: (a: T['
   const out = [...groups.keys()].sort(cmp).flatMap((b) => groups.get(b)!);
   return sameOrder(out, items) ? items : out;
 }
-export function sortWithin<T extends { book: unknown }>(items: T[], cmp: (a: T, b: T) => number): T[] {
-  const slots = new Map<T['book'], number[]>();
-  items.forEach((x, k) => {
-    const b = x.book;
-    if (!slots.has(b)) slots.set(b, []);
-    slots.get(b)!.push(k);
-  });
-  const out = [...items];
-  for (const ks of slots.values()) {
+export function sortFiles<T extends { book: unknown }>(
+  items: T[],
+  cmp: (a: T, b: T) => number,
+  grouped: boolean,
+  sel?: ReadonlySet<T>,
+): T[] {
+  const parts: ItemRun[] = grouped ? runsOf(items) : [[0, items.length]],
+    out = [...items];
+  for (const [from, to] of parts) {
+    const ks: number[] = [];
+    for (let k = from; k < to; k++) if (!sel?.size || sel.has(items[k])) ks.push(k);
     const sorted = ks.map((k) => items[k]).sort(cmp);
     ks.forEach((k, j) => (out[k] = sorted[j]));
+  }
+  return sameOrder(out, items) ? items : out;
+}
+export function sortBooks<T extends { book: unknown }>(
+  items: T[],
+  cmp: (a: T['book'], b: T['book']) => number,
+  sel?: ReadonlySet<T>,
+): T[] {
+  if (!sel?.size) return groupBooks(items, cmp);
+  const runs = runsOf(items).map(([from, to]) => items.slice(from, to)),
+    ks = runs.flatMap((r, k) => (r.some((x) => sel.has(x)) ? [k] : [])),
+    sorted = ks.map((k) => runs[k]).sort((a, b) => cmp(a[0].book, b[0].book));
+  ks.forEach((k, j) => (runs[k] = sorted[j]));
+  const out = runs.flat();
+  return sameOrder(out, items) ? items : out;
+}
+export type DragKind = 'free' | 'within' | 'books' | 'mixed';
+export function dragKind<T extends { book: unknown }>(
+  items: readonly T[],
+  sel: ReadonlySet<T>,
+  grouped: boolean,
+): DragKind {
+  if (!grouped) return 'free';
+  const touched = runsOf(items)
+    .map(([from, to]) => items.slice(from, to))
+    .filter((r) => r.some((x) => sel.has(x)));
+  if (touched.every((r) => r.every((x) => sel.has(x)))) return 'books';
+  return touched.length === 1 ? 'within' : 'mixed';
+}
+export function dropIndex<T extends { book: unknown }>(
+  items: readonly T[],
+  sel: ReadonlySet<T>,
+  at: number,
+  grouped: boolean,
+): number | null {
+  const kind = dragKind(items, sel, grouped);
+  if (kind === 'free') return at;
+  if (kind === 'mixed') return null;
+  const runs = runsOf(items);
+  if (kind === 'within') {
+    const [from, to] = runs.find(([a, b]) => items.slice(a, b).some((x) => sel.has(x)))!;
+    return at < from || at > to ? null : at;
+  }
+  const inside = runs.find(([a, b]) => at > a && at < b);
+  if (!inside) return at;
+  return at - inside[0] < (inside[1] - inside[0]) / 2 ? inside[0] : inside[1];
+}
+export function moveSelected<T extends { book: unknown }>(
+  items: T[],
+  sel: ReadonlySet<T>,
+  edge: Edge,
+  grouped: boolean,
+): T[] {
+  const top = edge === 'top',
+    split = <X>(list: readonly X[], hit: (x: X) => boolean): X[] => {
+      const yes = list.filter(hit),
+        no = list.filter((x) => !hit(x));
+      return top ? [...yes, ...no] : [...no, ...yes];
+    };
+  const picked = (x: T): boolean => sel.has(x);
+  let out: T[];
+  if (!grouped) out = split(items, picked);
+  else {
+    const runs = runsOf(items).map(([from, to]) => items.slice(from, to));
+    out = split(runs, (r) => r.every(picked)).flatMap((r) => (r.every(picked) ? r : split(r, picked)));
   }
   return sameOrder(out, items) ? items : out;
 }
@@ -187,32 +313,65 @@ export function reorderShown<T>(items: T[], shown: (x: T) => boolean, f: (vis: T
 }
 export const sameOrder = <T>(a: readonly T[], b: readonly T[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
-export function favoritesOf(v: unknown): FavoritePlaylist[] {
+const okStr = (s: unknown): s is string => typeof s === 'string' && !!s;
+export function cleanRuns(v: unknown): PlaylistRun[] {
   if (!Array.isArray(v)) return [];
-  const ok = (s: unknown): s is string => typeof s === 'string' && !!s;
   return v
     .filter(
-      (f): f is { id: string; name: string; runs: unknown[] } =>
-        !!f && typeof f === 'object' && ok(f.id) && typeof f.name === 'string' && Array.isArray(f.runs),
+      (r): r is { book: string; pages: unknown[] } =>
+        !!r &&
+        typeof r === 'object' &&
+        okStr((r as { book?: unknown }).book) &&
+        Array.isArray((r as { pages?: unknown }).pages),
+    )
+    .map((r) => ({ book: r.book, pages: r.pages.filter(okStr) }))
+    .filter((r) => r.pages.length);
+}
+export const runsCount = (runs: readonly PlaylistRun[]): number => runs.reduce((n, r) => n + r.pages.length, 0);
+export const runsItems = (runs: readonly PlaylistRun[]): FavoriteItemRef[] =>
+  runs.flatMap((r) => r.pages.map((page) => ({ book: r.book, page })));
+export function sameRuns(a: readonly PlaylistRun[], b: readonly PlaylistRun[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].book !== b[i].book || a[i].pages.length !== b[i].pages.length) return false;
+    for (let j = 0; j < a[i].pages.length; j++) if (a[i].pages[j] !== b[i].pages[j]) return false;
+  }
+  return true;
+}
+export function favoritesOf(v: unknown): FavoritePlaylist[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter(
+      (f): f is { id: string; name: string; runs: unknown[]; updatedAt?: unknown } =>
+        !!f && typeof f === 'object' && okStr(f.id) && typeof f.name === 'string' && Array.isArray(f.runs),
     )
     .map((f) => ({
       id: f.id,
       name: f.name,
-      runs: f.runs
-        .filter(
-          (r): r is { book: string; pages: unknown[] } =>
-            !!r &&
-            typeof r === 'object' &&
-            ok((r as { book?: unknown }).book) &&
-            Array.isArray((r as { pages?: unknown }).pages),
-        )
-        .map((r) => ({ book: r.book, pages: r.pages.filter(ok) }))
-        .filter((r) => r.pages.length),
+      runs: cleanRuns(f.runs),
+      ...(typeof f.updatedAt === 'number' && Number.isFinite(f.updatedAt) && { updatedAt: f.updatedAt }),
     }));
 }
-export const favoriteCount = (f: FavoritePlaylist): number => f.runs.reduce((n, r) => n + r.pages.length, 0);
-export const favoriteItems = (f: FavoritePlaylist): FavoriteItemRef[] =>
-  f.runs.flatMap((r) => r.pages.map((page) => ({ book: r.book, page })));
+export function cleanTempPlaylists(v: unknown): TempPlaylist[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter(
+      (p): p is { id: string; runs: unknown[]; updatedAt?: unknown } =>
+        !!p && typeof p === 'object' && okStr(p.id) && Array.isArray(p.runs),
+    )
+    .map((p) => ({
+      id: p.id,
+      runs: cleanRuns(p.runs),
+      updatedAt: typeof p.updatedAt === 'number' && Number.isFinite(p.updatedAt) ? p.updatedAt : 0,
+    }));
+}
+export const pruneTempPlaylists = (
+  list: readonly TempPlaylist[],
+  busy?: ReadonlySet<string>,
+  max = TEMP_MAX,
+): TempPlaylist[] => pruneTempList(list, (p) => !runsCount(p.runs), busy, max);
+export const favoriteCount = (f: FavoritePlaylist): number => runsCount(f.runs);
+export const favoriteItems = (f: FavoritePlaylist): FavoriteItemRef[] => runsItems(f.runs);
 export function favoriteRuns(items: readonly FavoriteItemRef[]): PlaylistRun[] {
   const runs: PlaylistRun[] = [];
   for (const { book, page } of items) {
@@ -221,6 +380,24 @@ export function favoriteRuns(items: readonly FavoriteItemRef[]): PlaylistRun[] {
   }
   return runs;
 }
+export function remapRuns(
+  runs: readonly PlaylistRun[],
+  to: (book: BookId) => ReadonlyMap<PageName, PageName | null> | null | undefined,
+): PlaylistRun[] | null {
+  const before = runsItems(runs),
+    mapped: FavoriteItemRef[] = [];
+  for (const x of before) {
+    const m = to(x.book);
+    if (m === undefined) mapped.push(x);
+    else if (m) {
+      const page = m.has(x.page) ? m.get(x.page) : x.page;
+      if (page != null) mapped.push(page === x.page ? x : { book: x.book, page });
+    }
+  }
+  const items = append([], mapped, refKey).list;
+  if (items.length === before.length && items.every((x, i) => x === before[i])) return null;
+  return favoriteRuns(items);
+}
 export function remapFavorites(
   list: readonly FavoritePlaylist[],
   to: (book: BookId) => ReadonlyMap<PageName, PageName | null> | null | undefined,
@@ -228,23 +405,13 @@ export function remapFavorites(
   let changed = false;
   const out: FavoritePlaylist[] = [];
   for (const f of list) {
-    const before = favoriteItems(f),
-      mapped: FavoriteItemRef[] = [];
-    for (const x of before) {
-      const m = to(x.book);
-      if (m === undefined) mapped.push(x);
-      else if (m) {
-        const page = m.has(x.page) ? m.get(x.page) : x.page;
-        if (page != null) mapped.push(page === x.page ? x : { book: x.book, page });
-      }
-    }
-    const items = append([], mapped, (x) => x.book + '\n' + x.page).list;
-    if (items.length === before.length && items.every((x, i) => x === before[i])) {
+    const next = remapRuns(f.runs, to);
+    if (!next) {
       out.push(f);
       continue;
     }
     changed = true;
-    out.push({ ...f, runs: favoriteRuns(items) });
+    out.push({ ...f, runs: next });
   }
   return changed ? out : null;
 }

@@ -5,6 +5,7 @@ import type {
   LooseBook,
   Page,
   PageName,
+  SearchHandoff,
   Seconds,
   Source,
   VirtualBook,
@@ -13,6 +14,7 @@ import type {
 import type { ShelfView } from '../types/prefs.ts';
 
 export type ShelfViewTab = ShelfView | 'expired';
+export type OpenPlace = 'player' | 'text';
 export type ShelfDrawReason = 'open' | 'view' | 'filter' | 'sort' | 'layout' | 'update';
 
 export interface BookPeekInfo {
@@ -23,15 +25,8 @@ export interface BookPeekInfo {
 export interface BookPeekTarget extends BookPeekInfo {
   el: Element;
 }
-export interface BookPeekAttachOptions {
-  ready?: (() => boolean) | null;
-}
 export interface BookPeekApi {
-  attach(
-    box: Element,
-    resolve: (target: Element) => BookPeekTarget | null | undefined,
-    opts?: BookPeekAttachOptions,
-  ): void;
+  attach(box: Element, resolve: (target: Element) => BookPeekTarget | null | undefined): void;
   show(el: Element, info: BookPeekInfo | null | undefined): void;
   hide(): void;
 }
@@ -59,6 +54,9 @@ export interface VirtualApi {
   lost(book: Book | null | undefined): number;
   create(opts?: VirtualCreateOptions): VirtualBook;
   append(book: Book, items: readonly VirtualItemInput[], where?: 'start' | 'end'): VirtualPage[];
+  insert(book: Book, items: readonly VirtualItemInput[], at: number | 'start' | 'end'): VirtualPage[];
+  patch(book: Book, name: PageName, range: { a?: Seconds; b?: Seconds }): Promise<boolean>;
+  saved(book: Book): Promise<boolean>;
   move(book: Book, names: readonly PageName[], at: number | 'start' | 'end'): void;
   remove(book: Book, names: Iterable<PageName>): number;
   settle(): VirtualBook[];
@@ -69,16 +67,19 @@ export interface ShelfCtx {
   matchFilter(book: Book): boolean;
   drawShelf(reason?: ShelfDrawReason): void;
   redrawShelf(): void;
-  listView(): ShelfView;
-  shelfGo(view: ShelfViewTab): void;
+  shelfGo(view: ShelfViewTab, reveal?: BookId): void;
+  shelfAnchor(): BookId | null;
   shelfView(): ShelfViewTab;
   clearFilters(): void;
+  searchHandoff(): SearchHandoff;
+  tempSearchBusy(): Promise<Set<string>>;
   filtering(): boolean;
-  readFolderTimes(list: readonly Book[], active: () => boolean): Promise<void>;
+  readFolderTimes(list: readonly Book[], active: () => boolean): Promise<boolean>;
   refreshCard(book: Book): void;
-  bookCover(book: Book | null | undefined): Promise<string | null>;
-  coverBg(el: HTMLElement, book: Book | null | undefined): void;
-  coverChanged(id: BookId): void;
+  openBook(book: Book): void;
+  openIn(book: Book, place: OpenPlace): void;
+  pageIn(book: Book, place: OpenPlace): Page | null;
+  regain(book: Book): Promise<boolean>;
   pickCover(book: Book | null | undefined): void;
   canSetCover(player?: unknown): boolean;
   canSetVideoArt?(player?: unknown): boolean;

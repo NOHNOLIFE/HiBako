@@ -5,19 +5,17 @@
   line-clamp: 3;
   max-width: 100%;
   overflow: hidden;
-  padding: 2px 10px;
-  color: #fff;
+  padding: var(--sp-0) var(--sp-3);
+  color: var(--white);
   font-size: 21px;
   font-weight: 600;
   line-height: 1.4;
   text-align: center;
   white-space: pre-line;
   overflow-wrap: anywhere;
-  -webkit-text-stroke: 0.16em #000;
+  -webkit-text-stroke: 0.14em var(--black);
   paint-order: stroke fill;
-  text-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.75),
-    0 0 1px #000;
+  text-shadow: 0 1px 0 var(--black);
   pointer-events: auto;
   cursor: pointer;
   -webkit-user-select: none;
@@ -29,13 +27,30 @@
 .media.video .mv-cue {
   font-size: clamp(19px, 3.36vw, 40px);
 }
-.page.media.mv-full .mv-cue {
-  font-size: clamp(25px, 4.2vw, 61px);
-}
 .mv-card .mv-cue {
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
-  padding: 0 8px;
-  font-size: inherit;
-  line-height: inherit;
+  display: block;
+  flex: none;
+  max-width: none;
+  padding: 0;
+  color: inherit;
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+  font: inherit;
+  white-space: nowrap;
+  transition: opacity var(--dur);
+}
+.mv-long > .mv-cue {
+  padding: 0 var(--sp-5);
+}
+.mv-card > .mv-hold > .mv-cue {
+  opacity: 0.38;
+}
+.sp-item .i {
+  width: var(--ico-md);
+  height: var(--ico-md);
+  color: var(--accent);
+  opacity: 0;
+}
+.sp-item[aria-checked='true'] .i {
+  opacity: 1;
 }

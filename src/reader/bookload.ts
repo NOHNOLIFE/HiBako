@@ -5,6 +5,7 @@ import { extend } from '../core/lang.ts';
 import { sourceOf } from '../core/sources.ts';
 import { make } from '../ui/dom.ts';
 import { spinner, setSpinText } from '../ui/spinner.ts';
+import { followTop, unfollowTop } from '../ui/noticelayer.ts';
 
 extend({
   loadBookLoading: ['Loading', '正在加载', '読み込み中', '불러오는 중'],
@@ -74,8 +75,7 @@ function tick(w: Watch): void {
 function show(w: Watch, page: Page): void {
   if (!box) {
     box = make('div', 'load-book');
-    box.popover = 'manual';
-    const card = make('div', 'lb-card'),
+    const card = make('div', 'lb-card surf'),
       cancelBtn = make('button', 'lb-cancel');
     cancelBtn.onclick = cancel;
     card.append(make('div', 'lb-title'), spinner({ delay: 0 }), cancelBtn);
@@ -87,12 +87,7 @@ function show(w: Watch, page: Page): void {
     box.querySelector<HTMLElement>('.mv-spin')!,
     t(isPack(w.book, page) && !anyShown() ? 'loadBookPack' : 'loadBookPages'),
   );
-  const host = [...document.querySelectorAll('dialog')].filter((d) => d.matches(':modal')).at(-1) ?? document.body;
-  if (box.parentElement !== host) {
-    if (isOpen()) box.hidePopover();
-    host.append(box);
-  }
-  if (!isOpen()) box.showPopover();
+  followTop(box);
 }
 
 function stop(): void {
@@ -102,9 +97,9 @@ function stop(): void {
     clearTimeout(w.timer);
     clearInterval(w.poll);
   }
-  if (!box || !isOpen()) return;
+  if (!box) return;
   const focused = box.contains(document.activeElement);
-  box.hidePopover();
+  unfollowTop(box);
   if (focused) view.main.focus({ preventScroll: true });
 }
 

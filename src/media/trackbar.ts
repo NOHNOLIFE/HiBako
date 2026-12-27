@@ -1,22 +1,12 @@
-import { isAv } from '../core/model.ts';
-import { setIcon, setLabel, say } from '../ui/dom.ts';
-import { fileName, locateName } from '../ui/names.ts';
+import { isAv, pageKind } from '../core/model.ts';
+import { icon, make, setIcon, setLabel, say } from '../ui/dom.ts';
+import { onNewWindow } from '../ui/newwin.ts';
 import { length, sig, has } from '../core/timeline.ts';
 import type { Timeline } from '../core/timeline.ts';
-import { extend } from '../core/lang.ts';
-import { lit, rangePop } from '../marks/rangepop.ts';
+import { collectPop, lit } from '../marks/collect.ts';
 import type { Book, Page, PageKind } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type { MediaHud, MediaPlayer, PlayerControl, PlayerControlState, SeekBarParts, TimeBox } from './types.ts';
-
-extend({
-  tbOtherBook: [
-    'This file is not in the open book: bookmarks are added to the open book. Open its book first.',
-    '这个文件不在当前打开的书里：书签只能添加到当前书，请先打开它所在的书',
-    'このファイルは開いている本にありません：しおりは開いている本にだけ追加できます。先にその本を開いてください',
-    '이 파일은 열려 있는 책에 없습니다. 책갈피는 열린 책에만 추가됩니다. 먼저 그 책을 여세요',
-  ],
-});
+import type { MediaHud, MediaPlayer, PlayerControl, PlayerControlState } from './types.ts';
 
 export interface TrackFile {
   book: Book;
@@ -24,9 +14,8 @@ export interface TrackFile {
   kind: PageKind;
   player: MediaPlayer | null;
 }
-export type TrackButtonFactory = (id: string, icon: string, label: string, action: () => void) => HTMLButtonElement;
 export interface MarkKitOptions {
-  button: TrackButtonFactory;
+  button(id: string, icon: string, label: string, action: () => void): HTMLButtonElement;
   file(): TrackFile | null;
   after?: (() => void) | null;
 }
@@ -38,50 +27,26 @@ export interface MarkKitButtons {
 export interface MarkKitHandle {
   buttons: MarkKitButtons;
   states(): void;
-  originStates(tg: TrackFile | null): void;
 }
-export interface TrackBarNames {
-  head: string;
-  name: string;
-  tools: string;
-  line: string;
-  play: string;
-  time: string;
-}
-export interface TrackBarOptions {
-  names: TrackBarNames;
-  button: TrackButtonFactory;
-  target(): TrackFile | null | undefined;
-  live?(): boolean;
-  press(file: TrackFile): void;
-  playable?(file: TrackFile | null): boolean;
-  hud?: MediaHud;
-  after?: (() => void) | null;
-}
-export interface TrackBarHandle {
-  head: HTMLDivElement;
-  name: HTMLDivElement;
-  tools: HTMLDivElement;
-  line: HTMLDivElement;
-  play: HTMLButtonElement;
-  seek: SeekBarParts;
-  time: TimeBox;
-  buttons: MarkKitButtons;
-  setTools(nodes: Element[], opts?: { origin?: 'end' | 'mark' }): void;
-  refresh(): boolean;
-  states(): void;
-  progress(): boolean;
-  marks(book?: Book | null): void;
-  lang(): void;
-  file(): TrackFile | null;
-}
-
 const LOOK = {
-  bookmark: { icon: 'bookmark', label: 'bmAdd' },
+  bookmark: { icon: 'bookmark-add', label: 'bmAdd' },
   section: { icon: 'bm-section', label: 'rangeMark' },
   origin: { icon: 'book-origin', label: 'originShowAny' },
 } as const;
 const MARKS = ['bookmark', 'section'] as const;
+
+const originOpen = new WeakMap<Element, () => void>();
+let originHooked = false;
+function wireOriginNewWindow(): void {
+  if (originHooked) return;
+  originHooked = true;
+  onNewWindow((target) => {
+    const b = target.closest<HTMLElement>('.tb-origin');
+    if (!b || b.dataset.why) return null;
+    const run = originOpen.get(b);
+    return run ? { el: b, kind: 'window', run } : null;
+  });
+}
 
 export function markKit(ctx: Ctx, { button, file, after = null }: MarkKitOptions): MarkKitHandle {
   const { t } = ctx;
@@ -94,13 +59,19 @@ export function markKit(ctx: Ctx, { button, file, after = null }: MarkKitOptions
     P()
       ?.controls()
       .find((c) => c.id === id);
+  const cell = (id: string, name: string, action: () => void): HTMLButtonElement => {
+    const b = make('button', 'cb-btn more-act');
+    b.dataset.id = id;
+    b.append(icon(name));
+    b.addEventListener('click', action);
+    return b;
+  };
   const makeMark = (id: (typeof MARKS)[number]): HTMLButtonElement => {
-    const b = button(id, LOOK[id].icon, LOOK[id].label, () => {
-      if (b.dataset.why) return say(b.dataset.why);
+    const run = (): void => {
       control(id)?.click?.(file()?.player ?? undefined, P().api, b);
       after?.();
-    });
-    b.classList.add('tb-mark');
+    };
+    const b = id === 'bookmark' ? button(id, LOOK[id].icon, LOOK[id].label, run) : cell(id, LOOK[id].icon, run);
     b.dataset.slot = id;
     return b;
   };
@@ -110,41 +81,49 @@ export function markKit(ctx: Ctx, { button, file, after = null }: MarkKitOptions
     const tg = file(),
       p = tg?.player ?? null,
       failed = p?.state === 'failed';
-    lit(ctx, buttons.section);
+    lit(ctx, buttons.section, tg?.book ?? null);
     originStates(tg);
     for (const id of MARKS) {
       const b = buttons[id],
         c = control(id),
         s: PlayerControlState = (p && c?.state?.(p, P().api, b)) || {};
-      const off = !tg || failed || !c;
-      const why = !off && tg.book && ctx.current && tg.book !== ctx.current ? t('tbOtherBook') : '';
-      b.disabled = off || !!s.disabled;
-      if (why) {
-        b.dataset.why = why;
-        b.setAttribute('aria-disabled', 'true');
-      } else {
-        delete b.dataset.why;
-        b.removeAttribute('aria-disabled');
-      }
+      b.disabled = !tg || failed || !c || !!s.disabled;
       setIcon(b, s.icon ?? c?.icon ?? LOOK[id].icon);
       setKey(b, s.label ?? LOOK[id].label);
-      if (why) {
-        if (b.title !== why) b.title = why;
-        if (b.getAttribute('aria-label') !== why) b.setAttribute('aria-label', why);
-      }
     }
   }
-  rangePop(ctx, section);
-  const origin = button('origin', LOOK.origin.icon, LOOK.origin.label, () => {
+  collectPop(ctx, section, {
+    file,
+    range: () => ctx.marks.markRange(file()?.player ?? undefined),
+    after: () => after?.(),
+  });
+  const origin = cell('origin', LOOK.origin.icon, () => {
     if (origin.dataset.why) return say(origin.dataset.why);
     const f = file();
     if (f) ctx.marks.showOrigin(f.book, f.page, f.player ?? undefined);
     after?.();
   });
-  delete origin.dataset.label;
   origin.classList.add('tb-origin');
   origin.dataset.slot = 'origin';
   origin.hidden = true;
+  wireOriginNewWindow();
+  originOpen.set(origin, () => {
+    if (origin.dataset.why) return;
+    const f = file();
+    if (!f) return;
+    const o = ctx.virtual.is(f.book) ? ctx.virtual.originOf(f.book, f.page) : null;
+    if (!o) return;
+    const t = isAv(pageKind(f.page))
+      ? f.player
+        ? ctx.player.api.time(f.player) || 0
+        : (ctx.player.position(f.book, f.page)?.t ?? 0)
+      : undefined;
+    ctx.openWindow({
+      book: o.book.id,
+      page: t != null ? { name: o.page.name, t } : { name: o.page.name, f: 0.5 },
+      shelve: true,
+    });
+  });
   const buttons: MarkKitButtons = { bookmark, section, origin };
   function originStates(tg: TrackFile | null): void {
     const look: { shown: boolean; why: string; label: string } = tg
@@ -160,110 +139,29 @@ export function markKit(ctx: Ctx, { button, file, after = null }: MarkKitOptions
     }
     setLabel(origin, look.label);
   }
-  return { buttons, states, originStates };
+  return { buttons, states };
 }
 
-export function trackBar(
-  ctx: Ctx,
-  {
-    names,
-    button,
-    target,
-    live = () => true,
-    press,
-    playable = (f) => !!f?.player,
-    hud,
-    after = null,
-  }: TrackBarOptions,
-): TrackBarHandle {
-  const { t, make } = ctx;
-  const P = () => ctx.player,
-    M = () => ctx.media;
-  const setKey = (b: HTMLElement, key: string): void => {
-    if (b.dataset.label != null) b.dataset.label = key;
-    setLabel(b, t(key));
-  };
-  let tg: TrackFile | null = null;
-  const player = (): MediaPlayer | null => tg?.player ?? null;
-
-  const head = make('div', 'tb-head ' + names.head),
-    name = make('div', 'tb-name ' + names.name),
-    tools = make('div', 'tb-tools ' + names.tools),
-    line = make('div', 'tb-line ' + names.line);
-  head.append(name, tools);
-  const play = button('play', 'play', 'mvPlay', () => {
-    if (live() && tg && playable(tg)) press(tg);
-  });
-  play.classList.add('tb-play', names.play);
-  const seek = P().seekBar(() => (live() ? player() : null));
-  seek.line = (p) => merged(p);
-  seek.jump = (span, s) => M()?.merge?.seek?.(span, s);
-  const time = P().timeBox(() => (live() ? player() : null), 'tb-time ' + names.time, hud);
-  line.append(play, seek.bar, time.box);
-  const kit = markKit(ctx, { button, file: () => tg, after });
-  const buttons = kit.buttons;
-  let extra: Element[] = [],
-    originAt: 'end' | 'mark' = 'end';
-  function layoutTools(): void {
-    const o = buttons.origin,
-      nodes: Element[] = [buttons.bookmark, buttons.section];
-    if (o.hidden) nodes.push(...extra);
-    else nodes.push(...(originAt === 'mark' ? [o, ...extra] : [...extra, o]));
-    if (nodes.length !== tools.children.length || nodes.some((n, i) => n !== tools.children[i]))
-      tools.replaceChildren(...nodes);
-  }
-  function setTools(nodes: Element[], { origin = 'end' }: { origin?: 'end' | 'mark' } = {}): void {
-    extra = nodes;
-    originAt = origin;
-    layoutTools();
-  }
-  setTools([]);
+export function trackBar(ctx: Ctx, hud: MediaHud) {
+  const { t, player: P, media: M } = ctx;
+  const player = () => M.track();
+  const seek = P.seekBar(player);
+  seek.line = merged;
+  seek.jump = (span, s) => M.merge.seek(span, s);
+  const time = P.timeBox(player, 'deck-time', hud);
+  time.size(null);
 
   function merged(p: MediaPlayer | null): Timeline | null {
-    if (!p || M()?.track?.() !== p) return null;
-    const tl = M()?.merge?.timelineOf?.(p);
+    if (!p || player() !== p) return null;
+    const tl = M.merge.timelineOf(p);
     return tl?.spans?.length && has(tl, p.book, p.page) ? tl : null;
   }
 
-  let shownPage: Page | null = null,
-    shownKind: PageKind | undefined = undefined,
-    drawn: { p: MediaPlayer | null; tl: Timeline | null; key: string } = { p: null, tl: null, key: '' };
-  function refresh(): boolean {
-    tg = target() ?? null;
-    let changed = false;
-    if (tg?.page !== shownPage) {
-      changed = true;
-      shownPage = tg?.page ?? null;
-      if (tg && shownPage) {
-        const f = tg;
-        name.replaceChildren(isAv(f.kind) ? locateName(f, M()?.follow) : fileName(f.page));
-      } else name.replaceChildren();
-    }
-    if (tg?.kind !== shownKind) {
-      changed = true;
-      shownKind = tg?.kind;
-    }
-    states();
-    progress();
-    return changed;
-  }
-  function states(): void {
-    const p = player(),
-      failed = p?.state === 'failed',
-      on = !!p && p.state === 'ready' && !p.el.paused;
-    setIcon(play, on ? 'pause' : 'play');
-    setKey(play, on ? 'mvPause' : 'mvPlay');
-    play.disabled = !playable(tg) || failed;
-    time.sync(p);
-    line.classList.toggle('playing', on);
-    line.classList.toggle('tb-void', !p || !isAv(tg?.kind));
-    kit.states();
-    layoutTools();
-  }
+  let drawn: { p: MediaPlayer | null; tl: Timeline | null; key: string } = { p: null, tl: null, key: '' };
   function progress(): boolean {
     const p = player(),
-      text = P().paintBar(seek, p);
-    time.text.textContent = p ? text : '';
+      text = P.paintBar(seek, p);
+    time.text.textContent = text;
     const tl = p ? (seek.axis ?? null) : null;
     if (drawn.p === p && drawn.tl === tl) return false;
     const key = tl ? sig(tl) : '';
@@ -278,34 +176,17 @@ export function trackBar(
   }
   function marks(book: Book | null = null): void {
     const p = player();
-    if (book && tg?.book !== book && !seek.axis?.spans?.some((s) => s.book === book)) return;
-    P().drawMarks!(seek.bar, p, merged(p), (s, f) => {
+    if (book && p?.book !== book && !seek.axis?.spans?.some((s) => s.book === book)) return;
+    P.drawMarks!(seek.bar, p, merged(p), (s, f) => {
       if (!p) return;
-      if (!f || (f.page === p.page && f.book === p.book)) return P().api.seek(p, s);
+      if (!f || (f.page === p.page && f.book === p.book)) return P.api.seek(p, s);
       const span = seek.axis?.spans?.find((x) => x.page === f.page && x.book === f.book && s >= x.a && s <= x.b);
-      if (span) M()?.merge?.seek?.(span, s);
+      if (span) M.merge.seek(span, s);
     });
   }
   function lang(): void {
     seek.bar.setAttribute('aria-label', t('mvSeek'));
     time.labels();
-    states();
   }
-  return {
-    head,
-    name,
-    tools,
-    line,
-    play,
-    seek,
-    time,
-    buttons,
-    setTools,
-    refresh,
-    states,
-    progress,
-    marks,
-    lang,
-    file: () => tg,
-  };
+  return { seek, time, progress, marks, lang };
 }

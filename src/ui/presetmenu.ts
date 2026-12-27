@@ -1,6 +1,8 @@
 import { norm } from '../core/match.ts';
 import { extend } from '../core/lang.ts';
-import { say } from './dom.ts';
+import { t } from '../core/locale.ts';
+import { say, setLabel } from './dom.ts';
+import { anchorPop } from './placepop.ts';
 import type { CoreCtx } from '../core/types.ts';
 import type { UiCtx } from './types.ts';
 
@@ -13,8 +15,6 @@ export interface PresetMenuOptions<P extends PresetItem> {
   current(): string | null | undefined;
   modified(p: P): boolean;
   sub(p: P): string;
-  addLabel(): string;
-  addDisabled(): boolean;
   defaultName(): string;
   create(name: string): void;
   apply?(p: P): void | Promise<void>;
@@ -22,34 +22,39 @@ export interface PresetMenuOptions<P extends PresetItem> {
   gone?: string;
   update(p: P): void;
   rename(p: P, name: string): void;
-  remove(p: P): void;
-  leave(): unknown;
-  leaveHint?: string;
-  leaveLabel?: string;
-  blank(): unknown;
-  blankDisabled(): boolean;
-  blankHint?: string;
-  blankLabel?: string;
+  remove(p: P): unknown;
   renameLabel?: string;
   deleteLabel?: string;
   icon: string;
   changed(): void;
   empty: string;
   updateLabel: string;
+  title?: string;
   idle: string;
   now: string;
   saved?: string | null;
   nameHint?: string;
-  place?: (pop: HTMLElement, btn: HTMLElement) => void;
-  keys?: boolean;
+  pinned(): HTMLElement[];
+  extra?(p: P): HTMLElement[];
+  mark?(p: P | undefined, modified: boolean): void;
+}
+export interface PresetRowOptions {
+  on: boolean;
+  icon: string;
+  name: string;
+  sub: string;
+  acts?: HTMLElement[];
+  keep?: HTMLElement[];
+  tip?: string;
 }
 export interface PresetMenuHandle {
   draw(): void;
+  create(): void;
   sync(): void;
   editing(): string | null;
   note(text: string): void;
 }
-type PresetMenuCtx = Pick<CoreCtx, 't' | 'fmt'> & Pick<UiCtx, 'make' | 'icon' | 'iconButton'>;
+type PresetMenuCtx = Pick<CoreCtx, 't' | 'fmt' | 'lang'> & Pick<UiCtx, 'make' | 'icon' | 'iconButton' | 'safe'>;
 
 extend({
   presetName: ['Preset name', '预设名称', 'プリセット名', '프리셋 이름'],
@@ -59,21 +64,153 @@ extend({
   presetRename: ['Rename', '重命名', '名前を変更', '이름 바꾸기'],
   presetDelete: ['Delete preset', '删除预设', 'プリセットを削除', '프리셋 삭제'],
   presetSaved: ['Preset saved', '已保存预设', 'プリセットを保存しました', '프리셋을 저장했습니다'],
-  presetLeave: ['Exit preset', '退出预设', 'プリセットを終了', '프리셋 종료'],
-  presetBlank: ['Blank preset', '空白预设', '空のプリセット', '빈 프리셋'],
+  histRecent: ['Recent', '最近', '最近', '최근'],
+  histEmpty: ['None yet', '暂无', 'なし', '없음'],
 });
-export function anchor(popEl: HTMLElement, btn: HTMLElement, right = false): void {
-  popEl.addEventListener('toggle', (e) => {
-    if (e.newState !== 'open') return;
-    const r = btn.getBoundingClientRect(),
-      w = popEl.offsetWidth;
-    popEl.style.top = Math.max(8, Math.min(r.bottom + 6, innerHeight - popEl.offsetHeight - 8)) + 'px';
-    popEl.style.left =
-      Math.max(8, Math.min(right ? r.right - w : r.left, document.documentElement.clientWidth - w - 8)) + 'px';
-  });
+export function presetRow(
+  ctx: Pick<UiCtx, 'make' | 'icon'>,
+  { on, icon: glyph, name, sub, acts = [], keep = [], tip }: PresetRowOptions,
+): { row: HTMLElement; apply: HTMLButtonElement } {
+  const { make, icon } = ctx,
+    row = make('div', 'pp-row' + (on ? ' on' : '')),
+    apply = make('button', 'pp-apply');
+  apply.type = 'button';
+  apply.setAttribute('aria-pressed', String(on));
+  apply.dataset.tip = tip ?? (sub ? name + ' · ' + sub : name);
+  apply.append(icon(on ? 'check' : glyph), make('strong', '', name), make('small', '', sub));
+  row.append(apply);
+  if (acts.length) {
+    const box = make('span', 'pp-acts');
+    box.append(...acts);
+    row.style.setProperty('--acts', String(acts.length));
+    row.append(box);
+  }
+  if (keep.length) {
+    const box = make('span', 'pp-keep');
+    box.append(...keep);
+    row.append(box);
+  }
+  return { row, apply };
 }
+
+export interface TempHistEntry {
+  id: string;
+  updatedAt: number;
+  mine: boolean;
+  busy: boolean;
+}
+export interface TempHistOptions<E extends TempHistEntry> {
+  pop: HTMLElement;
+  menu(): PresetMenuHandle;
+  icon: string;
+  name(): string;
+  sub(): string;
+  tip?(): string;
+  on(): boolean;
+  saveLabel(): string;
+  saveDisabled?(): boolean;
+  acts?(): HTMLElement[];
+  hereLabel(): string;
+  busyLabel(): string;
+  load(): Promise<E[]>;
+  itemName(e: E): string;
+  itemExtra?(e: E): string;
+  itemTip?(e: E): string;
+  apply(): void;
+  open(e: E): void | Promise<void>;
+}
+export interface TempHistHandle<E extends TempHistEntry> {
+  rows(): HTMLElement[];
+  reload(): void;
+  cached(): readonly E[] | null;
+}
+export function tempHistory<E extends TempHistEntry>(ctx: PresetMenuCtx, o: TempHistOptions<E>): TempHistHandle<E> {
+  const { make, icon, iconButton } = ctx;
+  let open = false,
+    hist: E[] | null = null,
+    asking = 0;
+  const DAY = { month: 'numeric', day: 'numeric' } as const,
+    TIME = { hour: '2-digit', minute: '2-digit' } as const;
+  const short = (at: Date): string =>
+    at.toLocaleString(ctx.lang, at.toDateString() === new Date().toDateString() ? TIME : DAY);
+  async function loadHistory(): Promise<void> {
+    const n = ++asking,
+      list = await o.load();
+    if (n !== asking || !open) return;
+    hist = list;
+    if (!o.menu().editing()) o.menu().draw();
+  }
+  o.pop.addEventListener('beforetoggle', (e) => {
+    if ((e as ToggleEvent).newState !== 'open') return;
+    open = false;
+    hist = null;
+  });
+  function rows(): HTMLElement[] {
+    const on = o.on(),
+      saveBtn = iconButton('plus', o.saveLabel(), () => o.menu().create(), 'pp-save'),
+      more = iconButton(
+        'chevron-down',
+        t('histRecent'),
+        () => {
+          open = !open;
+          hist = null;
+          o.menu().draw();
+          if (open) void loadHistory();
+        },
+        'pp-hist-btn',
+      );
+    saveBtn.disabled = !!o.saveDisabled?.();
+    const { row, apply } = presetRow(ctx, {
+      on,
+      icon: o.icon,
+      name: o.name(),
+      sub: o.sub(),
+      acts: [...(o.acts?.() ?? []), saveBtn],
+      keep: [more],
+      tip: o.tip?.(),
+    });
+    row.classList.add('pp-temp');
+    apply.onclick = () => o.apply();
+    more.setAttribute('aria-expanded', String(open));
+    if (!open) return [row];
+    const box = make('div', 'pp-hist');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', t('histRecent'));
+    if (hist && !hist.length) box.append(make('p', 'pp-empty', t('histEmpty')));
+    for (const s of hist ?? []) {
+      const b = make('button', 'pp-hist-item' + (s.mine ? ' mine' : '')),
+        tag = s.mine ? o.hereLabel() : s.busy ? o.busyLabel() : '',
+        title = o.itemName(s),
+        nameEl = make('strong', '', title);
+      b.type = 'button';
+      b.dataset.tempId = s.id;
+      if (s.mine) b.dataset.mine = '1';
+      b.setAttribute('aria-current', String(s.mine && on));
+      const at = new Date(s.updatedAt),
+        extra = o.itemExtra?.(s),
+        sub = [short(at), extra, tag].filter(Boolean).join(' · ');
+      b.dataset.tip = [title, at.toLocaleString(ctx.lang, { ...DAY, ...TIME }), extra ?? o.itemTip?.(s), tag]
+        .filter(Boolean)
+        .join(' · ');
+      b.append(icon(s.mine && on ? 'check' : 'history'), nameEl, make('small', '', sub));
+      b.onclick = ctx.safe(async () => {
+        await o.open(s);
+      });
+      box.append(b);
+    }
+    return [row, box];
+  }
+  return {
+    rows,
+    reload() {
+      if (open && o.pop.matches(':popover-open')) void loadHistory();
+    },
+    cached: () => hist,
+  };
+}
+
 export function presetMenu<P extends PresetItem>(
-  ctx: PresetMenuCtx,
+  ctx: Pick<CoreCtx, 't' | 'fmt'> & Pick<UiCtx, 'make' | 'icon' | 'iconButton'>,
   btn: HTMLElement,
   pop: HTMLElement,
   o: PresetMenuOptions<P>,
@@ -84,71 +221,11 @@ export function presetMenu<P extends PresetItem>(
     editing: string | null = null;
   const isOpen = (): boolean => pop.matches(':popover-open');
   const pick = <T extends HTMLElement = HTMLElement>(sel: string): T | null => pop.querySelector<T>(sel);
-  const first = (): HTMLButtonElement | null => pick<HTMLButtonElement>('button:not(:disabled)');
-  const refocus = (sel?: string): void => {
-    if (o.keys) ((sel ? pick(sel) : null) || first())?.focus();
-  };
   function draw(): void {
     const q: string = norm(query),
       all = o.items(),
       list = all.filter((p) => !q || norm(p.name).includes(q) || norm(o.sub(p)).includes(q)),
       rows: HTMLElement[] = [];
-    if (editing === 'new')
-      rows.push(
-        nameRow(o.defaultName(), (name) => {
-          o.create(name);
-          if (o.saved !== null) say(t(o.saved || 'presetSaved'));
-        }),
-      );
-    else {
-      const add = iconButton(
-        'plus',
-        o.addLabel(),
-        () => {
-          editing = 'new';
-          note = '';
-          draw();
-        },
-        'pp-add primary',
-      );
-      add.disabled = o.addDisabled();
-      const after = (): void => {
-        o.changed();
-        note = '';
-        sync();
-        draw();
-        (pick('.pp-top button:not(:disabled)') || pick('button:not(:disabled),input'))?.focus();
-      };
-      const side = (
-        name: string,
-        cls: string,
-        label: string,
-        hint: string | undefined,
-        run: () => unknown,
-      ): HTMLButtonElement => {
-        const b = iconButton(
-          name,
-          label,
-          async () => {
-            await run();
-            after();
-          },
-          cls,
-        );
-        if (hint) {
-          b.title = t(hint);
-          b.setAttribute('aria-label', label + ' · ' + b.title);
-        }
-        return b;
-      };
-      const blank = side('blank', 'pp-blank', t(o.blankLabel || 'presetBlank'), o.blankHint, () => o.blank()),
-        leave = side('exit', 'pp-leave', t(o.leaveLabel || 'presetLeave'), o.leaveHint, () => o.leave());
-      blank.disabled = o.blankDisabled();
-      leave.disabled = !o.items().some((p) => p.id === o.current());
-      const top = make('div', 'pp-top');
-      top.append(add, blank, leave);
-      rows.push(top);
-    }
     if (note) rows.push(make('p', 'pp-note', note));
     if (all.length > 6) {
       const s = make('label', 'pp-search'),
@@ -168,6 +245,14 @@ export function presetMenu<P extends PresetItem>(
       rows.push(s);
     }
     const box = make('div', 'pp-list');
+    box.append(...o.pinned());
+    if (editing === 'new')
+      box.append(
+        nameRow(o.defaultName(), (name) => {
+          o.create(name);
+          if (o.saved !== null) say(t(o.saved || 'presetSaved'));
+        }),
+      );
     if (!all.length) box.append(make('p', 'pp-empty', t(o.empty)));
     else if (!list.length) box.append(make('p', 'pp-empty', t('presetNoMatch')));
     for (const p of list) {
@@ -177,15 +262,49 @@ export function presetMenu<P extends PresetItem>(
       }
       const on = p.id === o.current(),
         mod = on && o.modified(p),
-        row = make('div', 'pp-row' + (on ? ' on' : ''));
-      const apply = make('button', 'pp-apply');
-      apply.type = 'button';
-      apply.setAttribute('aria-pressed', String(on));
-      const txt = make('span', 'pp-txt');
-      const name = make('strong', '', p.name);
-      name.title = p.name;
-      txt.append(name, make('small', '', (mod ? t('presetModified') + ' · ' : '') + o.sub(p)));
-      apply.append(icon(on ? 'check' : o.icon), txt);
+        acts = [
+          ...(mod
+            ? [
+                iconButton(
+                  'refresh',
+                  t(o.updateLabel),
+                  () => {
+                    o.update(p);
+                    o.changed();
+                    sync();
+                    draw();
+                  },
+                  'pp-update',
+                ),
+              ]
+            : []),
+          ...(o.extra?.(p) ?? []),
+          iconButton('pencil', t(o.renameLabel || 'presetRename'), () => {
+            editing = p.id;
+            note = '';
+            draw();
+          }),
+          iconButton(
+            'trash',
+            t(o.deleteLabel || 'presetDelete'),
+            async () => {
+              await o.remove(p);
+              o.changed();
+              sync();
+              draw();
+            },
+            'danger',
+          ),
+        ];
+      const subText = o.sub(p);
+      const { row, apply } = presetRow(ctx, {
+        on,
+        icon: o.icon,
+        name: p.name,
+        sub: mod ? t('presetModified') + (subText ? ' · ' + subText : '') : subText,
+        acts,
+      });
+      row.dataset.presetId = p.id;
       apply.onclick = async () => {
         if (o.tryApply) {
           if (!(await o.tryApply(p))) {
@@ -199,46 +318,10 @@ export function presetMenu<P extends PresetItem>(
         }
         sync();
       };
-      row.append(apply);
-      if (mod)
-        row.append(
-          iconButton(
-            'refresh',
-            t(o.updateLabel),
-            () => {
-              o.update(p);
-              o.changed();
-              sync();
-              draw();
-              refocus('.pp-row.on .pp-apply');
-            },
-            'pp-update',
-          ),
-        );
-      row.append(
-        iconButton('pencil', t(o.renameLabel || 'presetRename'), () => {
-          editing = p.id;
-          note = '';
-          draw();
-        }),
-        iconButton(
-          'trash',
-          t(o.deleteLabel || 'presetDelete'),
-          () => {
-            o.remove(p);
-            o.changed();
-            sync();
-            draw();
-            refocus();
-          },
-          'danger',
-        ),
-      );
       box.append(row);
     }
     rows.push(box);
     pop.replaceChildren(...rows);
-    if (o.place && isOpen()) o.place(pop, btn);
   }
   function nameRow(value: string, done: (name: string) => void): HTMLFormElement {
     const f = make('form', 'pp-name'),
@@ -258,7 +341,6 @@ export function presetMenu<P extends PresetItem>(
       o.changed();
       sync();
       draw();
-      (pick('.pp-row.on .pp-apply') || first())?.focus();
     };
     input.onkeydown = (e) => {
       if (e.key === 'Escape') {
@@ -266,7 +348,6 @@ export function presetMenu<P extends PresetItem>(
         e.stopPropagation();
         editing = null;
         draw();
-        refocus();
       }
     };
     f.append(input, ok);
@@ -279,11 +360,14 @@ export function presetMenu<P extends PresetItem>(
   function sync(): void {
     const p = o.items().find((x) => x.id === o.current()),
       mod = !!p && o.modified(p);
+    if (o.mark) o.mark(p, mod);
+    else markButton(p, mod);
+    if (isOpen() && !editing) draw();
+  }
+  function markButton(p: P | undefined, mod: boolean): void {
     btn.classList.toggle('on', !!p);
     btn.classList.toggle('modified', mod);
-    btn.title = p ? fmt(o.now, { s: p.name + (mod ? ' (' + t('presetModified') + ')' : '') }) : t(o.idle);
-    btn.setAttribute('aria-label', btn.title);
-    if (isOpen() && !editing) draw();
+    setLabel(btn, p ? fmt(o.now, { s: p.name + (mod ? ' (' + t('presetModified') + ')' : '') }) : t(o.idle));
   }
   pop.addEventListener('beforetoggle', (e) => {
     if (e.newState === 'open') {
@@ -293,22 +377,14 @@ export function presetMenu<P extends PresetItem>(
       draw();
     }
   });
-  const place = o.place;
-  if (place) pop.addEventListener('toggle', (e) => e.newState === 'open' && place(pop, btn));
-  else anchor(pop, btn);
-  if (o.keys)
-    pop.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        const list = [...pop.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')],
-          i = list.indexOf(document.activeElement as HTMLButtonElement),
-          n = list.length;
-        if (n) list[i < 0 ? 0 : (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
-        e.preventDefault();
-      }
-      e.stopPropagation();
-    });
+  anchorPop(btn, pop, o.title ? () => t(o.title!) : undefined);
   return {
     draw,
+    create() {
+      editing = 'new';
+      note = '';
+      draw();
+    },
     sync,
     editing: () => editing,
     note(text) {

@@ -1,0 +1,13 @@
+.doc-card .mv-mk.mark {
+  width: var(--sp-4);
+  height: 100%;
+  margin: 0 0 0 calc(var(--sp-4) / -2);
+  top: 0;
+  pointer-events: auto;
+}
+.doc-card .mv-mk.mark::before {
+  transition: transform var(--dur-fast) var(--ease);
+}
+.doc-card .mv-mk.mark:hover::before {
+  transform: scale(1.5);
+}

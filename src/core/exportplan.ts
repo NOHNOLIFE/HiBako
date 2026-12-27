@@ -61,8 +61,6 @@ export function renameSub(sub: string, oldPage: string, newPage: string): string
 }
 
 export const seqWidth = (count: number): number => Math.max(2, String(count).length);
-export const seqName = (i: number, count: number, file: string): string =>
-  String(i + 1).padStart(seqWidth(count), '0') + ' ' + file;
 
 function dirsOf(book: Book): (p: Page) => string[] {
   if (isVirtual(book)) return () => [];

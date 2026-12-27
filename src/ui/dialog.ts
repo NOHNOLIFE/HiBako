@@ -1,5 +1,5 @@
 import { t } from '../core/locale.ts';
-import { make, icon, iconButton, setLabel, localizeTree } from './dom.ts';
+import { make, icon, iconButton, setLabel, localizeTree, afterMotion } from './dom.ts';
 
 export interface DialogHeaderOptions {
   id?: string;
@@ -22,6 +22,14 @@ export interface ModalOptions {
 export function onClosed(dialog: HTMLDialogElement, fn: () => void): void {
   dialog.addEventListener('close', () => {
     if (!dialog.open) fn();
+  });
+}
+
+export function dropDialog(dialog: HTMLDialogElement): void {
+  if (dialog.open) dialog.close();
+  for (const el of [dialog, ...dialog.querySelectorAll('[id]')]) if (!el.closest('[popover]')) el.removeAttribute('id');
+  void afterMotion(dialog).then(() => {
+    if (!dialog.open) dialog.remove();
   });
 }
 
@@ -56,6 +64,33 @@ export function dialogHeader({ id, onClose }: DialogHeaderOptions): DialogHeader
       setLabel(close, t('close'));
     },
   };
+}
+
+export function detailDialog(titleId: string, className: string, art: HTMLElement) {
+  const dialog = make('dialog', 'detail ' + className),
+    { head, title, sync } = dialogHeader({ id: titleId, onClose: () => dialog.close() }),
+    body = make('div', 'dt-body scroll-grid'),
+    list = make('dl');
+  dialog.setAttribute('aria-labelledby', titleId);
+  body.append(art, list);
+  dialog.append(head, body);
+  document.body.append(dialog);
+  backdropClose(dialog);
+  return { dialog, title, list, sync };
+}
+export function detailLine(
+  name: string,
+  value: HTMLElement | string,
+  keys: readonly HTMLElement[] = [],
+): HTMLElement[] {
+  const dd = make('dd');
+  if (keys.length) {
+    const box = make('span', 'dt-keys');
+    box.append(...keys);
+    dd.append(box);
+  }
+  dd.prepend(value);
+  return [make('dt', '', name), dd];
 }
 
 export function modal({ id, titleId, titleKey = null, className = '', html = '' }: ModalOptions): HTMLDialogElement {

@@ -1,17 +1,17 @@
 .sub-list {
-  width: min(560px, calc(100vw - 16px));
-  height: min(640px, calc(100vh - 16px));
+  width: var(--dlg-md);
+  height: var(--dlg-h);
   max-width: none;
   max-height: none;
-  border-radius: 14px;
+  border-radius: var(--r-grp);
   overflow: hidden;
 }
 .sl-head {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
-  padding: 10px 8px 8px 10px;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
   border-bottom: 1px solid var(--line);
 }
 .sl-find {
@@ -20,19 +20,8 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.sl-find .i {
-  position: absolute;
-  left: 10px;
-  top: 8px;
-  width: 17px;
-  height: 17px;
-  color: var(--faint);
-  pointer-events: none;
-}
 .sl-find input {
-  width: 100%;
-  height: 33px;
-  padding-left: 33px;
+  height: var(--ctl-sm);
 }
 .sl-close {
   flex: none;
@@ -55,9 +44,9 @@
   right: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
   height: 44px;
-  padding: 0 14px 0 12px;
+  padding: 0 var(--sp-3);
   border-left: 3px solid transparent;
   cursor: pointer;
   -webkit-user-select: none;
@@ -65,7 +54,7 @@
 }
 .sl-row:hover,
 .sl-row.sel {
-  background: var(--s3);
+  background: var(--surf-active);
 }
 .sl-row.on {
   border-left-color: var(--accent);
@@ -74,7 +63,7 @@
   flex: none;
   min-width: 4ch;
   color: var(--faint);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -90,16 +79,16 @@
   min-width: 0;
   overflow: hidden;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-md);
   line-height: 18px;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
 .sl-none {
   margin: 0;
-  padding: 24px 16px;
-  color: var(--muted);
-  font-size: 13.5px;
+  padding: var(--sp-5) var(--sp-4);
+  color: var(--ink-muted);
+  font-size: var(--fs-md);
   text-align: center;
 }
 .sl-none[hidden] {

@@ -3,6 +3,8 @@ import type { FsDriver, ScanSub } from '../types/provider.ts';
 import { fileOf, kindOf, pairSubs } from './model.ts';
 import { timed, sameEntry, fsOf } from './handles.ts';
 import { live, pbfLive, subLive } from './live.ts';
+import { looseNames, sameLooseMeta } from './looseplan.ts';
+import type { AlbumPage } from './looseplan.ts';
 import { allPages } from './sources.ts';
 import { bindPbf, addSubs, subEntries, liveSubs } from './sidecars.ts';
 
@@ -33,51 +35,62 @@ async function meta(p: Page, io?: FsDriver): Promise<Meta> {
   return f ? { size: f.size, lastModified: f.lastModified } : p;
 }
 const asLoose = (p: FolderPage | LoosePage): LoosePage => p as LoosePage;
+async function looseEvidence(local: readonly Page[], pages: readonly (FolderPage | LoosePage)[], io?: FsDriver) {
+  const byFile = new Map<string, Page[]>(),
+    matches = new Map<Page, Page>(),
+    cache = new Map<Page, Meta>();
+  const read = async (p: Page) => {
+    if (!cache.has(p)) cache.set(p, await meta(p, io));
+    return cache.get(p)!;
+  };
+  function index(p: Page) {
+    const key = fileOf(p),
+      list = byFile.get(key);
+    if (list) list.push(p);
+    else byFile.set(key, [p]);
+  }
+  for (const p of local) index(p);
+  for (const p of pages) {
+    let found: Page | undefined;
+    const sameName = byFile.get(fileOf(p)) ?? [];
+    if (p.handle)
+      for (const q of sameName) {
+        if (q.handle && related(pathOf(q), pathOf(p)) && (await sameEntry(q.handle, p.handle, io))) {
+          found = q;
+          break;
+        }
+      }
+    if (!found)
+      for (const q of sameName) {
+        if (q.handle && p.handle) continue;
+        if ((pathOf(q) ?? '') !== (pathOf(p) ?? '') || !sameLooseMeta(await read(p), await read(q))) continue;
+        if (found) {
+          found = undefined;
+          break;
+        }
+        found = q;
+      }
+    if (found) matches.set(p, found);
+    else index(p);
+  }
+  return matches;
+}
 export async function addLoose(
   book: BookBase,
   pages: ReadonlyArray<FolderPage | LoosePage>,
   subs: readonly ScanSub[] = [],
   io?: FsDriver,
 ): Promise<Map<string, string>> {
-  const byFile = new Map<string, Page[]>(),
-    names = new Set<string>(),
+  const allocate = looseNames(new Set(allPages(book).map((p) => p.name))),
     out = new Map<string, string>();
-  const index = (p: Page): void => {
-    const k = fileOf(p);
-    let list = byFile.get(k);
-    if (!list) byFile.set(k, (list = []));
-    list.push(p);
-    names.add(p.name);
-  };
-  for (const p of allPages(book)) index(p);
+  const matches = await looseEvidence(allPages(book), pages, io);
   for (const page of pages) {
-    const p = asLoose(page),
+    const p: AlbumPage = asLoose(page),
       old = p.name,
-      file = fileOf(p);
-    let same: Page | null = null,
-      mine: Meta | null = null;
-    for (const q of byFile.get(file) ?? []) {
-      if (!related(pathOf(q), p.path)) continue;
-      if (q.handle && p.handle) {
-        if (await sameEntry(q.handle, p.handle, io)) {
-          same = q;
-          break;
-        }
-        continue;
-      }
-      if ((pathOf(q) ?? '') !== (p.path ?? '')) continue;
-      mine ??= await meta(p, io);
-      const theirs = await meta(q, io);
-      if (
-        Number.isFinite(mine.lastModified) &&
-        mine.lastModified === theirs.lastModified &&
-        (mine.size == null || theirs.size == null || mine.size === theirs.size)
-      ) {
-        same = q;
-        break;
-      }
-    }
+      file = fileOf(p),
+      same = matches.get(p);
     if (same) {
+      (same as AlbumPage).looseId ??= crypto.randomUUID();
       if (p.handle) (same as LoosePage).handle = p.handle;
       const f = live.get(p);
       if (f) live.set(same, f);
@@ -90,12 +103,10 @@ export async function addLoose(
       out.set(old, same.name);
       continue;
     }
-    const base = (p.path ? p.path + '/' : '') + file;
-    let name = base;
-    for (let n = 2; names.has(name); n++) name = base + ' (' + n + ')';
+    const name = allocate(p);
     if (name !== file) p.file = file;
     p.name = name;
-    index(p);
+    p.looseId ??= crypto.randomUUID();
     book.pages.push(p);
     out.set(old, name);
   }

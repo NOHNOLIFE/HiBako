@@ -1,8 +1,9 @@
 import type { Book, Page, Seconds } from '../types/model.ts';
+import { background, onBookFlush } from '../core/books.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { MediaFileRef } from './types.ts';
-import type { MediaResource } from '../types/provider.ts';
-import { withTimeout } from '../core/async.ts';
+import { withMedia } from '../core/medialease.ts';
+import { hasMediaPage, mediaVersion, observeStamp } from '../core/mediasource.ts';
 import { openMedia } from '../ui/openmedia.ts';
 import { pageKind } from '../core/model.ts';
 import { limits } from '../reader/limits.ts';
@@ -13,6 +14,7 @@ export interface DurationsOptions {
 }
 export interface DurationsApi {
   known(page: Page | null | undefined): Seconds | null;
+  wants(e: MediaFileRef): boolean;
   need(list: readonly MediaFileRef[], center?: number): void;
   stop(): void;
   busy(): boolean;
@@ -22,33 +24,32 @@ const META = 15000,
   GAP = 40,
   SAVE_AFTER = 1500;
 
+const ms = (d: Seconds): Seconds => Math.round(d * 1000) / 1000;
 const knownLength = (page: Page | null | undefined): Seconds | null =>
   typeof page?.d === 'number' && Number.isFinite(page.d) && page.d > 0 ? page.d : null;
 
-async function probe(res: MediaResource, kind: string): Promise<Seconds | null> {
-  const h = await openMedia(res, kind, { ms: META });
-  h.close();
-  return h.duration;
-}
-
 const dirty = new Set<Book>();
-let saveTimer = 0;
-function save(ctx: Ctx, book: Book): void {
-  dirty.add(book);
+let saveTimer = 0,
+  unregister: (() => void) | undefined;
+function flushMeasurements(): void {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    for (const b of dirty)
-      if (ctx.books?.get?.(b.id) === b) {
-        if (b === ctx.current) ctx.view.hooks.measured?.();
-        else ctx.safe(ctx.persist)(b);
-      }
-    dirty.clear();
-  }, SAVE_AFTER);
+  unregister?.();
+  unregister = undefined;
+  if (dirty.size) void background([...dirty], ['pages']);
+  dirty.clear();
+}
+export function saveMeasurements(ctx: Ctx, book: Book): void {
+  if (book === ctx.current) return ctx.view.hooks.measured();
+  if (ctx.books.get(book.id) !== book) return;
+  dirty.add(book);
+  unregister ??= onBookFlush(flushMeasurements);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushMeasurements, SAVE_AFTER);
 }
 export function noteDuration(ctx: Ctx, book: Book, page: Page, d: Seconds): boolean {
   if (knownLength(page) != null || !(Number.isFinite(d) && d > 0)) return false;
-  page.d = d;
-  save(ctx, book);
+  page.d = ms(d);
+  saveMeasurements(ctx, book);
   return true;
 }
 
@@ -56,32 +57,47 @@ export function durations(
   ctx: Ctx,
   { changed = () => {}, playable = (page: Page) => !page.bad }: DurationsOptions = {},
 ): DurationsApi {
-  const failed = new WeakSet<Page>();
+  const failed = new WeakMap<Page, string>();
   let queue: MediaFileRef[] = [],
     running = false;
-  async function read(book: Book, page: Page): Promise<Seconds | null> {
-    const have = knownLength(page);
-    if (have != null || failed.has(page) || !playable(page)) return have;
-    let d: Seconds | null = null;
+  let active: (MediaFileRef & { ctl: AbortController; version: string }) | null = null;
+  const wanted = ({ book, page }: MediaFileRef): boolean =>
+    knownLength(page) == null && playable(page) && (!failed.has(page) || failed.get(page) !== mediaVersion(book, page));
+
+  async function read({ book, page }: MediaFileRef): Promise<void> {
+    const ctl = new AbortController(),
+      { signal } = ctl;
+    const job = (active = { book, page, ctl, version: mediaVersion(book, page) });
+    const valid = (): boolean =>
+      !signal.aborted &&
+      hasMediaPage(ctx.books, book, page) &&
+      playable(page) &&
+      job.version === mediaVersion(book, page) &&
+      knownLength(page) == null;
     try {
-      const res = await withTimeout(
-        Promise.resolve().then(() => ctx.resolver.openMedia(book, page)),
-        limits.read,
+      if (!valid()) return;
+      const d = await withMedia(
+        ctx.resolver,
+        job,
+        { purpose: 'duration', timeout: limits.read, signal },
+        async (res) => {
+          if (!valid()) return null;
+          observeStamp(page, res.stamp, ctx);
+          job.version = mediaVersion(book, page);
+          const h = await openMedia(res.url(), pageKind(page), { ms: META, signal });
+          h.close();
+          return h.duration;
+        },
       );
-      d = await probe(res, pageKind(page));
-    } catch {
-      d = null;
+      if (!valid()) return;
+      if (d == null) failed.set(page, job.version);
+      else noteDuration(ctx, book, page, d);
+    } catch (e) {
+      if (valid() && (e as Error)?.name !== 'AbortError') failed.set(page, job.version);
+    } finally {
+      active = null;
     }
-    const after = knownLength(page);
-    if (after != null) return after;
-    if (d == null) failed.add(page);
-    else {
-      page.d = d;
-      save(ctx, book);
-    }
-    return d;
   }
-  const wanted = (e: MediaFileRef): boolean => knownLength(e.page) == null && !failed.has(e.page) && playable(e.page);
   async function pump(): Promise<void> {
     if (running) return;
     running = true;
@@ -89,7 +105,7 @@ export function durations(
       while (queue.length) {
         const e = queue.shift();
         if (!e || !wanted(e)) continue;
-        await read(e.book, e.page);
+        await read(e);
         changed();
         if (queue.length) await new Promise((r) => setTimeout(r, GAP));
       }
@@ -100,16 +116,24 @@ export function durations(
   }
   return {
     known: knownLength,
+    wants: wanted,
     need(list, center = 0) {
       const order = list
         .map((e, k) => ({ e, k }))
         .filter((x) => wanted(x.e))
         .sort((x, y) => Math.abs(x.k - center) - Math.abs(y.k - center) || y.k - x.k);
       queue = order.map((x) => x.e);
+      const job = active;
+      if (job) {
+        const i = queue.findIndex((e) => e.page === job.page && e.book === job.book);
+        if (i < 0 || job.version !== mediaVersion(job.book, job.page)) job.ctl.abort();
+        else if (!job.ctl.signal.aborted) queue.splice(i, 1);
+      }
       if (queue.length) pump();
     },
     stop() {
       queue = [];
+      active?.ctl.abort();
     },
     busy: () => running || queue.length > 0,
   };

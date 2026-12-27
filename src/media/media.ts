@@ -1,4 +1,5 @@
 import type { Book, MediaKind, Page, Seconds } from '../types/model.ts';
+import { background } from '../core/books.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type {
   MediaApi,
@@ -9,19 +10,16 @@ import type {
   PlayerControl,
   PlayerDecorator,
 } from './types.ts';
-import { isAvPage, pageKind, shownName, stem } from '../core/model.ts';
-import { midName } from '../ui/names.ts';
-import { mediaTile } from './art.ts';
 import { noteDuration } from './durations.ts';
 import { createFix } from './audiofix.ts';
 import { audioIo } from './audioprobe.ts';
+import { install as artwork } from './artwork.ts';
 import { install as volume } from './volume.ts';
 import { install as sections } from './sections.ts';
 import { install as position } from './position.ts';
 import { install as hud } from './hud.ts';
 import { install as seekbar } from './seekbar.ts';
 import { install as shell } from './shell.ts';
-import { install as fullscreen } from './fullscreen.ts';
 import { install as player } from './player.ts';
 import { install as stage } from './stage.ts';
 import { install as track } from './track.ts';
@@ -31,19 +29,20 @@ import { install as keys } from './keys.ts';
 import { install as surface } from './surface.ts';
 import { install as driver } from './driver.ts';
 import { install as queue } from './queue.ts';
+import type { PlaylistHandoff } from './queuefav.ts';
 import { install as subtitles } from './subtitles.ts';
 import { install as follow } from './follow.ts';
+import { install as pageaudio } from './pageaudio.ts';
+import { install as boost } from './boost.ts';
 
-export function install(ctx: Ctx): void {
+export function install(ctx: Ctx, handoff?: PlaylistHandoff | null): MediaApi {
   const S = {
     players: new Map<Element, MediaPlayer>(),
     times: new WeakMap<Page, Seconds>(),
     controls: [] as PlayerControl[],
     decorators: [] as PlayerDecorator[],
-    failedPages: new WeakSet<Page>(),
     track: null as MediaPlayer | null,
   } as MediaState;
-  S.playable = (page) => !!page && isAvPage(page) && !page.bad && !S.failedPages.has(page);
   S.all = () => {
     const out = [...players.values()],
       tr = S.track;
@@ -56,10 +55,7 @@ export function install(ctx: Ctx): void {
   const { players, controls, decorators } = S;
   const api: PlayerApiCore = {
     play: (p) => S.start(p),
-    pause: (p) => {
-      p.userPaused = true;
-      p.el.pause();
-    },
+    pause: (p) => S.pause(p),
     seek: (p, s) => S.seek(p, s),
     duration: (p) => (Number.isFinite(p.el.duration) ? p.el.duration : (p.page.d ?? null)),
     time: (p) => (p.state === 'ready' ? p.el.currentTime : S.resume(p.book, p.page)),
@@ -69,8 +65,9 @@ export function install(ctx: Ctx): void {
     ...audioIo,
     save(p) {
       if (p.book === ctx.current) ctx.view.hooks.measured?.();
-      else ctx.safe(ctx.persist)(p.book);
+      else void background([p.book], ['pages']);
     },
+    silent: (p) => S.lack(p, 'sound'),
     gain: () => (S.muted ? 0 : S.volume),
     muted: () => S.muted,
   });
@@ -83,26 +80,26 @@ export function install(ctx: Ctx): void {
   hud(ctx, S);
   seekbar(ctx, S);
   shell(ctx, S);
-  fullscreen(ctx, S);
   player(ctx, S);
   stage(ctx, S);
   track(ctx, S);
   readfocus(ctx, S);
 
-  ctx.view.hooks.media = (node: PageNode, book: Book, page: Page, kind: MediaKind, k: number, visible: boolean) => {
-    if (k) {
-      if (!node.firstChild) node.append(ctx.mediaTile(page, book));
-      return;
-    }
+  ctx.view.hooks.media = (node: PageNode, book: Book, page: Page, kind: MediaKind, visible: boolean) => {
     let p = players.get(node);
     if (!p) {
       const tr = S.track;
       if (tr && players.get(tr.node) !== tr && tr.book === book && tr.page === page) S.host((p = tr), node);
-      else p = S.build(node, book, page, kind);
+      else {
+        const warm = S.takeWarm(book, page);
+        if (warm) S.host((p = warm), node);
+        else p = S.build(node, book, page, kind);
+      }
     }
     p.visible = visible;
     S.mark();
     S.focusSoon();
+    if (p.state === 'failed' && S.playable(page)) p.state = 'idle';
     if (visible) S.claim(p);
     if (visible) {
       if (p.state === 'idle') S.load(p);
@@ -110,33 +107,25 @@ export function install(ctx: Ctx): void {
   };
   autoplay(ctx, S);
 
-  ctx.mediaTile = (page, book = ctx.current) =>
-    mediaTile(ctx, page, pageKind(page), book, midName(stem(shownName(page))));
+  artwork(ctx);
   ctx.media = {
-    current: () => S.current(),
     here: () => S.here(),
     track: () => S.track,
     stage: S.stage,
     focus: () => S.focusFile(),
     land: (i, to) => S.land(i, to),
+    cue: (i) => S.cue(i),
+    settleFocus: (from) => S.settleFocus(from),
     noteDuration(book, page, d) {
       if (noteDuration(ctx, book, page, d)) S.onDuration();
     },
     hud: (host) => S.makeHud(host),
-    goto(book, page, s) {
-      if (!Number.isFinite(s)) return;
-      S.rest(page, s);
-      const p = find(book, page);
-      if (p && p.state !== 'failed') S.seek(p, s);
-    },
+    goto: S.goto,
   } as MediaApi;
   keys(ctx, S);
   surface(ctx, S);
   ctx.player = {
-    add(c) {
-      controls.push(c);
-      for (const p of S.all()) S.layoutControls(p);
-    },
+    add: (c) => void controls.push(c),
     controls: () => controls,
     seekBar: (get) => S.makeBar(get),
     timeBox: (get, cls, hud) => S.makeTime(get, cls, hud),
@@ -164,9 +153,12 @@ export function install(ctx: Ctx): void {
   };
   ctx.marks.attachPlayer(ctx.player);
   driver(ctx, S);
-  queue(ctx, S);
+  queue(ctx, S, handoff);
+  ctx.host.system.onMediaStep((d) => ctx.media.queue.canStep(d) && ctx.media.queue.step(d));
   follow(ctx, S);
   subtitles(ctx);
+  pageaudio(ctx, S);
+  boost(ctx, S);
   const refreshBook = (book: Book) => {
     for (const p of S.all()) if (p.book === book) S.decorate(p);
   };
@@ -180,4 +172,5 @@ export function install(ctx: Ctx): void {
           S.progress(p);
         }
   });
+  return ctx.media;
 }

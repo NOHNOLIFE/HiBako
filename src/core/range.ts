@@ -23,6 +23,7 @@ export interface RangeSummaryItem extends RangeCut {
 }
 export interface RangeSummary {
   images: number;
+  docs?: number;
   media: number;
   seconds: Seconds;
   unknown: number;
@@ -74,8 +75,10 @@ export function summarize(
 ): RangeSummary {
   const sum: RangeSummary = { images: 0, media: 0, seconds: 0, unknown: 0 };
   for (const { page, a, b } of items) {
-    if (!isAv(pageKind(page))) {
-      sum.images++;
+    const kind = pageKind(page);
+    if (!isAv(kind)) {
+      if (kind === 'doc') sum.docs = (sum.docs ?? 0) + 1;
+      else sum.images++;
       continue;
     }
     sum.media++;

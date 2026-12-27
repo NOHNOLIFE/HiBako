@@ -4,7 +4,8 @@ import type { PageNames } from '../core/model.ts';
 import type { MarkItem } from './types.ts';
 import type { MarksShared } from './bookmarks.ts';
 import { extend, languageList, translate } from '../core/lang.ts';
-import { clock, fileOf, stem } from '../core/model.ts';
+import { clock, fileOf, stem, isDocMark } from '../core/model.ts';
+import { pageNumber } from '../core/pageindex.ts';
 import { isMedia } from './list.ts';
 
 export interface BookmarkNameLike {
@@ -22,6 +23,7 @@ extend({
 const WORDS = languageList.map((l) => translate('bmWord', l));
 export const nameOf = (bm: { name?: unknown } | null | undefined): string =>
   typeof bm?.name === 'string' ? bm.name : '';
+export const listName = (bm: Bookmark): string => (isDocMark(bm) ? '' : nameOf(bm));
 export const pathStem = (file: string | null | undefined): string =>
   stem(
     String(file ?? '')
@@ -62,34 +64,16 @@ export function install(ctx: Ctx, S: MarksShared): void {
   const fresh = (book: Book, pageName: PageName): string => autoName(word(), nextNumber(book.bookmarks, pageName));
   function fallback(book: Book, bm: Bookmark): string {
     if (!isMedia(bm)) {
-      const i = book.pages.findIndex((p) => p.name === bm.page);
+      const i = pageNumber(book, bm.page);
       return i < 0 ? t('bmGone') : fmt('bmPage', { n: i + 1 });
     }
     if (!bm.named) return nameOf(bm);
     return defaultName(book.bookmarks, bm, word());
   }
-  async function rename(book: Book, bm: Bookmark, value: string | null | undefined): Promise<boolean> {
-    const v = String(value ?? '').trim();
-    if (v) {
-      if (v === nameOf(bm)) return false;
-      bm.name = v;
-      bm.named = true;
-    } else if (!bm.named) return false;
-    else if (isMedia(bm)) {
-      bm.name = defaultName(book.bookmarks, bm, word());
-      delete bm.named;
-    } else {
-      delete bm.name;
-      delete bm.named;
-    }
-    await ctx.persist(book);
-    S.changed(book);
-    return true;
-  }
   function where(book: Book, x: MarkItem): string {
     const m = x.bm,
       i = x.i,
-      n = nameOf(m),
+      n = listName(m),
       media = isMedia(m) ? ' · ' + fileStem(book.pages[i], m.page) : '';
     if (i < 0) return t('bmGone') + media + (n ? ' · ' + n : '');
     return fmt('bmPage', { n: i + 1 }) + (isMedia(m) ? media + ' · ' + clock(m.t) : '') + (n ? ' · ' + n : '');
@@ -99,6 +83,5 @@ export function install(ctx: Ctx, S: MarksShared): void {
     name: (_book, bm) => nameOf(bm),
     fresh,
     fallback,
-    rename,
   } satisfies Partial<MarksShared>);
 }

@@ -4,81 +4,73 @@ import type { Lang } from '../types/prefs.ts';
 import { extend, detect, languageList } from '../core/lang.ts';
 import { t, fmt, title, lang, langPref, setLangValue } from '../core/locale.ts';
 import { emit } from '../core/events.ts';
-import { get, put, prefs } from '../core/prefs.ts';
-import { books } from '../core/books.ts';
-import { isDead } from '../core/handles.ts';
-import { isLoose } from '../core/sources.ts';
+import { put, prefs } from '../core/prefs.ts';
 import { isVirtual } from '../core/virtual.ts';
-import { handlesOf } from '../core/status.ts';
-import { $, make, localizeTree } from '../ui/dom.ts';
-import { banner } from '../ui/banner.ts';
+import { $, icon, make, localizeTree } from '../ui/dom.ts';
+import { pageHud } from '../ui/pagehud.ts';
 import { current, view } from './session.ts';
-import { pinned, preview } from './panel.ts';
-import { sortOptions, showSortChoices } from './sort.ts';
-import { atEnd } from './nav.ts';
+import { waiting } from './access.ts';
 
 const byId = <T extends Element = HTMLElement>(id: string) => $(id) as T;
-const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const cur = () => current as Book | null;
 
 extend({
-  staleWhy: [
-    ' (browser updated: {a} → {b})',
-    '（浏览器已更新：{a} → {b}）',
-    '（ブラウザー更新：{a} → {b}）',
-    ' (브라우저 업데이트: {a} → {b})',
-  ],
-  stale: [
-    '{n} saved folders need access again{why}. Records, bookmarks and tags are kept — choose the folder that holds your comics to restore them.',
-    '{n} 个文件夹需要重新授权{why}。记录、书签和标签都在，重新选择漫画所在的文件夹即可恢复。',
-    '{n} 個のフォルダーの再許可が必要です{why}。記録・しおり・タグは残っています。漫画のあるフォルダーを選び直すと復元できます。',
-    '폴더 {n}개를 다시 허용해야 합니다{why}. 기록, 책갈피, 태그는 그대로입니다. 만화가 있는 폴더를 다시 선택하면 복원됩니다.',
-  ],
   langLabel: ['Language', '语言', '言語', '언어'],
   langAuto: ['Follow browser', '跟随浏览器', 'ブラウザーに合わせる', '브라우저 설정 따르기'],
+  accessTitle: [
+    'Allow access again to open “{s}”',
+    '重新授权后才能打开「{s}」',
+    '「{s}」を開くにはアクセスの許可が必要です',
+    '「{s}」을(를) 열려면 접근을 다시 허용해야 합니다',
+  ],
+  accessHint: [
+    'Browsers may drop folder access after a restart. Install HiBako as an app, or choose to allow it on every visit, and it won’t ask again.',
+    '浏览器重开后可能收回文件夹权限。安装为应用，或在弹窗里选择每次都允许，之后就不用再授权。',
+    'ブラウザーを再起動するとフォルダーの許可が取り消されることがあります。アプリとしてインストールするか、毎回許可を選ぶと、次回から不要になります。',
+    '브라우저를 다시 열면 폴더 권한이 해제될 수 있습니다. 앱으로 설치하거나 방문할 때마다 허용을 선택하면 다시 묻지 않습니다.',
+  ],
+  accessGo: ['Restore access', '恢复访问', 'アクセスを許可', '접근 허용'],
+  pickBook: ['Choose a book', '选一本书', '本を選んでください', '책을 선택하세요'],
+  pickBookHint: [
+    'Pick one from the library, or drop a folder into the window.',
+    '从书库里打开一本，或把文件夹拖进窗口。',
+    'ライブラリから開くか、フォルダーをウィンドウにドロップしてください。',
+    '서고에서 열거나 폴더를 창에 끌어다 놓으세요.',
+  ],
+  openLibrary: ['Open library', '打开书库', 'ライブラリを開く', '서고 열기'],
   virtualEmptyTitle: [
-    'This virtual book is empty',
-    '这本虚拟书还没有内容',
-    'この仮想ブックはまだ空です',
-    '이 가상 책은 아직 비어 있습니다',
+    'This collection is empty',
+    '这个收藏夹还没有内容',
+    'このコレクションはまだ空です',
+    '이 컬렉션은 아직 비어 있습니다',
   ],
   virtualEmptyHint: [
-    'Mark a range: hold Shift+F (or Shift+Enter) at two places to add everything between them to a virtual book.',
-    '标记范围：在两处各长按一次 Shift+F（或 Shift+Enter），把两处之间的内容添加到虚拟书。',
-    '範囲をマーク：2 か所で Shift+F（または Shift+Enter）を長押しすると、その間の内容を仮想ブックに追加できます。',
-    '범위 표시: 두 곳에서 각각 Shift+F(또는 Shift+Enter)를 길게 누르면 그 사이의 내용이 가상 책에 추가됩니다.',
+    'Select several files in the right sidebar, then Add to collection.\n\nFor a run of pages or part of a recording, hold Shift+F (or Shift+\\) at its start and again at its end.',
+    '在右侧栏多选文件，点「添加到收藏夹」。\n\n连续几页或音视频的一段：在起点和终点各长按一次 Shift+F（或 Shift+\\）。',
+    '右サイドバーで複数のファイルを選び、「コレクションに追加」を押します。\n\n連続するページや音声・動画の一部は、始点と終点でそれぞれ Shift+F（または Shift+\\）を長押しします。',
+    '오른쪽 사이드바에서 파일을 여러 개 선택한 뒤 「컬렉션에 추가」를 누르세요.\n\n이어진 페이지나 음성·동영상의 일부는 시작점과 끝점에서 각각 Shift+F(또는 Shift+\\)를 길게 누르세요.',
   ],
 });
-let ctx: Ctx, hudTimer: ReturnType<typeof setTimeout> | undefined;
-const access = banner({
-  id: 'access',
-  icon: 'alert',
-  text: 'missing',
-  hidden: true,
-  role: null,
-  actions: [
-    { act: 'allow', key: 'allow', icon: 'unlock', primary: true },
-    { act: 'locate', key: 'locate', icon: 'search' },
-    { act: 'shelf', key: 'openShelf', icon: 'library' },
-  ],
-});
-let probed = false;
-export function markProbed(): void {
-  probed = true;
-}
+const hud = pageHud($('hud') as HTMLElement, { arc: 'ring', text: 'pageNum' });
+let ctx: Ctx;
 export function localize(): void {
   document.documentElement.lang = lang;
   localizeTree();
-  queueMicrotask(() => accessState());
 }
+const away = (): boolean => !!ctx?.route && ctx.route.current() !== 'reader';
 export function toolsState(): void {
   const book = cur();
-  byId('bookTitle').textContent = byId('bookTitle').title = byId('barTitle').title = book ? title(book) : 'MangaView';
-  byId('empty').hidden = !!book;
+  delete shown.meta;
+  delete shown.empty;
+  if (!away())
+    ctx.topBar.name.textContent =
+      ctx.topBar.name.dataset.tip =
+      byId('barTitle').dataset.tip =
+        book ? title(book) : 'HiBako';
   byId('hud').hidden = !book;
-  for (const key of ['fit', 'preview']) q<HTMLButtonElement>(`#bar [data-act="${key}"]`).disabled = !book;
-  q('[data-act="fit"]').setAttribute('aria-pressed', String(view.fit));
-  preview(pinned);
+  const fit = document.querySelector<HTMLButtonElement>('.tb[data-act="fit"]');
+  if (fit) fit.disabled = !book;
+
   updateProgress();
 }
 const shown: Record<string, unknown> = {};
@@ -87,56 +79,53 @@ function paint<T>(key: string, value: T, write: (v: T) => void): void {
   shown[key] = value;
   write(value);
 }
+export const reading: { text: string; ratio: number | null } = { text: '', ratio: null };
+function emptyState(book: Book | null): void {
+  const ask = book ? null : waiting(),
+    kind = book
+      ? isVirtual(book) && !book.pages.length
+        ? 'virtual'
+        : ''
+      : (ask?.book.id ?? (ctx.books.size ? 'pick' : 'welcome'));
+  paint('empty', kind, () => {
+    byId('empty').hidden = kind !== 'welcome';
+    const box = byId('emptyNote');
+    box.hidden = !kind || kind === 'welcome';
+    if (box.hidden) return;
+    const [head, hint] = ask
+      ? [fmt('accessTitle', { s: title(ask.book) }), t('accessHint')]
+      : book
+        ? [t('virtualEmptyTitle'), t('virtualEmptyHint')]
+        : [t('pickBook'), t('pickBookHint')];
+    box.replaceChildren(make('h2', '', head), make('p', '', hint));
+    if (book) return;
+    const go = make('button', 'primary');
+    go.append(icon(ask ? 'link' : 'library'), make('span', '', t(ask ? 'accessGo' : 'openLibrary')));
+    go.onclick = () => (ask ? ask.go() : ctx.actions.shelf());
+    box.append(go);
+  });
+}
 export function updateProgress(flash = false): void {
   const book = cur();
-  const pos = book ? (view.position() as { i: number; n: number; ratio: number } | null) : null,
-    ratio = pos ? pos.ratio : 0,
-    d = pos ? String(pos.n).length : 0;
+  const pos = book ? view.position() : null,
+    ratio = pos ? pos.ratio : 0;
   const meta = pos
-    ? `${atEnd() ? pos.n : pos.i + 1} / ${pos.n} · ${Math.round(ratio * 100)}%`
+    ? `${!view.single && view.atEnd ? pos.n : pos.i + 1} / ${pos.n} · ${Math.round(ratio * 100)}%`
     : book
       ? `${book.pages.length} ${t('pages')}`
       : '';
-  paint('meta', meta, (v) => (byId('bookMeta').textContent = v));
-  paint('room', pos ? `${'0'.repeat(d)} / ${'0'.repeat(d)} · 100%` : '', (v) => (byId('bookMeta').dataset.room = v));
+  if (!away()) paint('meta', meta, (v) => (ctx.topBar.meta.textContent = v));
   paint('page', pos ? `${pos.i + 1} / ${pos.n}` : '', (v) => (byId('pageNum').textContent = v));
-  paint('empty', !!book && isVirtual(book) && !book.pages.length, (v) => {
-    const el = $('virtualEmpty');
-    if (el) el.hidden = !v;
-  });
-  paint('bar', ratio, (v) => (byId('barProgress').style.transform = `scaleX(${v})`));
+  emptyState(book);
+  reading.text = meta;
+  reading.ratio = pos?.ratio ?? null;
+  paint('bar', meta + ratio, () => ctx.route.touch('reader'));
   paint('ring', ratio, (v) => (byId<SVGElement>('ring').style.strokeDashoffset = String(100 - v * 100)));
-  if (flash && pos) {
-    byId('hud').classList.add('show');
-    clearTimeout(hudTimer);
-    hudTimer = setTimeout(() => byId('hud').classList.remove('show'), 1400);
-  }
-}
-const browserVer = () => /(?:Chrome|Firefox|Version)\/(\d+)/.exec(navigator.userAgent)?.[1] ?? '';
-export const staleCount = (): number =>
-  new Set(handlesOf([...books.values()]).filter(isDead)).size +
-  [...books.values()].filter((b) => isLoose(b) && b.pages.some((p) => isDead(p.handle))).length;
-export function accessState(show?: boolean): void {
-  const n = staleCount(),
-    was = get('ua', ''),
-    now = browserVer(),
-    bar = access.el;
-  if (probed && !n && now) put('ua', now);
-  bar.classList.toggle('stale', !!n);
-  access.text.textContent = n
-    ? was && now && was !== now
-      ? fmt('stale', { n, why: fmt('staleWhy', { a: was, b: now }) })
-      : fmt('stale', { n, why: '' })
-    : t('missing');
-  if (access.buttons.allow.lastChild) access.buttons.allow.lastChild.textContent = t(n ? 'restoreAll' : 'allow');
-  if (show && n) bar.hidden = false;
-  else if (show === false && !n && bar.classList.contains('wasStale')) bar.hidden = true;
-  bar.classList.toggle('wasStale', !!n);
+  if (flash && pos) hud.flash();
 }
 function relocalize(): void {
   localize();
   toolsState();
-  if (sortOptions.open) showSortChoices();
   ctx.redrawShelf();
   emit('lang', lang);
 }
@@ -146,22 +135,14 @@ function setLang(value: unknown): void {
   setLangValue(code || detect(ctx.host.system.languages()));
   relocalize();
 }
-function virtualEmpty(): void {
-  const box = make('section'),
-    title = make('h2'),
-    hint = make('p');
-  box.id = 'virtualEmpty';
-  box.hidden = true;
-  title.dataset.t = 'virtualEmptyTitle';
-  hint.dataset.t = 'virtualEmptyHint';
-  title.textContent = t('virtualEmptyTitle');
-  hint.textContent = t('virtualEmptyHint');
-  box.append(title, hint);
-  byId('empty').after(box);
-}
 export function install(c: Ctx): void {
   ctx = c;
-  virtualEmpty();
+  const box = make('section');
+  box.id = 'emptyNote';
+  box.hidden = true;
+  byId('empty').after(box);
+  byId('needChrome').hidden = ctx.host.files.canPickHandles;
+  ctx.on('books', () => ctx.started && updateProgress());
   prefs.sync('lang', (code) => {
     setLangValue(code || detect(ctx.host.system.languages()));
     relocalize();

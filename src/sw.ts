@@ -1,20 +1,32 @@
 export {};
 declare const self: ServiceWorkerGlobalScope;
 declare const __MV_VERSION__: string;
+declare const __MV_BUILD__: string;
 declare const __MV_PRECACHE__: string[];
 declare const __MV_LAZY__: string[];
+declare const __MV_PDF__: string[];
 
-const prefix = 'mangaview-shell:' + self.registration.scope + ':',
-  cacheName = prefix + __MV_VERSION__,
-  lazyName = 'mangaview-lazy:' + self.registration.scope;
+const prefix = 'hibako-shell:' + self.registration.scope + ':',
+  cacheName = prefix + __MV_VERSION__ + ':' + __MV_BUILD__,
+  lazyName = 'hibako-lazy:' + self.registration.scope,
+  pdfName = 'hibako-pdf:' + self.registration.scope;
 const shell = __MV_PRECACHE__.map((p) => new URL(p, self.registration.scope).href),
   lazy = __MV_LAZY__.map((p) => new URL(p, self.registration.scope).href),
+  pdf = new Set(__MV_PDF__.map((p) => new URL(p, self.registration.scope).href)),
   index = new URL('index.html', self.registration.scope).href;
+async function fillPdf() {
+  const cache = await caches.open(pdfName),
+    have = new Set((await cache.keys()).map((r) => r.url)),
+    missing = [...pdf].filter((url) => !have.has(url));
+  for (let i = 0; i < missing.length; i += 16)
+    await cache.addAll(missing.slice(i, i + 16).map((url) => new Request(url, { cache: 'reload' })));
+}
 self.addEventListener('install', (e) =>
   e.waitUntil(
     (async () => {
       const cache = await caches.open(cacheName);
       await cache.addAll(shell.map((url) => new Request(url, { cache: 'reload' })));
+      await fillPdf();
     })(),
   ),
 );
@@ -24,6 +36,8 @@ self.addEventListener('activate', (e) =>
       for (const key of await caches.keys()) if (key.startsWith(prefix) && key !== cacheName) await caches.delete(key);
       const extra = await caches.open(lazyName);
       for (const req of await extra.keys()) if (!lazy.includes(req.url)) await extra.delete(req);
+      const docs = await caches.open(pdfName);
+      for (const req of await docs.keys()) if (!pdf.has(req.url)) await docs.delete(req);
       await self.clients.claim();
     })(),
   ),
@@ -49,7 +63,8 @@ function askPack(client: Client, token: string, range: string | null): Promise<R
       port.close();
       resolve(null);
     }, ASK_MS);
-    let pending: { ctl: ReadableStreamDefaultController<Uint8Array>; done: () => void } | null = null,
+    let controller: ReadableStreamDefaultController<Uint8Array>,
+      pending: (() => void) | null = null,
       first: Uint8Array | null = null,
       ended = false;
     const end = () => {
@@ -75,6 +90,9 @@ function askPack(client: Client, token: string, range: string | null): Promise<R
         return resolve(
           new Response(
             new ReadableStream<Uint8Array>({
+              start(ctl) {
+                controller = ctl;
+              },
               pull: (ctl) =>
                 new Promise<void>((done) => {
                   if (first) {
@@ -86,7 +104,7 @@ function askPack(client: Client, token: string, range: string | null): Promise<R
                     ctl.close();
                     return done();
                   }
-                  pending = { ctl, done };
+                  pending = done;
                   port.postMessage('pull');
                 }),
               cancel: () => {
@@ -98,18 +116,17 @@ function askPack(client: Client, token: string, range: string | null): Promise<R
           ),
         );
       }
-      const p = pending;
-      pending = null;
-      if (!p) return;
-      if (data.chunk) p.ctl.enqueue(data.chunk);
+      if (ended) return;
+      if (data.chunk) controller.enqueue(data.chunk);
       else if (data.done) {
         end();
-        p.ctl.close();
+        controller.close();
       } else {
         end();
-        p.ctl.error(new Error('pack stream ' + (data.error ?? 500)));
+        controller.error(new Error('pack stream ' + (data.error ?? 500)));
       }
-      p.done();
+      pending?.();
+      pending = null;
     };
     client.postMessage({ mvPack: token, range }, [port2]);
   });
@@ -139,9 +156,11 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(packResponse(e, url.href.slice(packBase.length)));
     return;
   }
-  const key = url.href === self.registration.scope ? index : url.href;
+  const key = url.href === index ? self.registration.scope : url.href;
   if (shell.includes(key))
     e.respondWith(caches.open(cacheName).then(async (cache) => (await cache.match(key)) || fetch(e.request)));
+  else if (pdf.has(key))
+    e.respondWith(caches.open(pdfName).then(async (cache) => (await cache.match(key)) || fetch(e.request)));
   else if (lazy.includes(key))
     e.respondWith(
       caches.open(lazyName).then(async (cache) => {

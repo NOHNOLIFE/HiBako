@@ -1,11 +1,10 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { Book } from '../types/model.ts';
-import type { ShelfViewTab } from './types.ts';
-import type { ShelfCounts, ShelfState } from './state.ts';
+import type { ShelfState } from './state.ts';
 import { extend } from '../core/lang.ts';
-import { $, say, copy } from '../ui/dom.ts';
-import { morePop } from '../ui/hoverpop.ts';
-import { discardAll, refsNote } from './remove.ts';
+import { say, copy } from '../ui/dom.ts';
+import type { ActionRow, BulkItem } from '../types/panes.ts';
+import { deletion, discardPlan, refsNote } from './deletion.ts';
 import { openExport } from './export.ts';
 import { setBookHib } from './bookhib.ts';
 import { canHib } from '../core/bookhib.ts';
@@ -17,173 +16,106 @@ extend({
     'この {n} 冊の記録・タグ・しおり・読書位置を削除しますか？ 元のファイルは削除されません。',
     '이 {n}권의 기록, 태그, 책갈피, 읽기 위치를 삭제할까요? 원본 파일은 삭제되지 않습니다.',
   ],
-  bulkHint: [
-    'Right-click books to select them for batch actions',
-    '右键点选书，可批量操作',
-    '本を右クリックで選ぶと一括操作できます',
-    '책을 오른쪽 클릭해 선택하면 일괄 작업을 할 수 있습니다',
-  ],
   bulkPicked: ['Selected books: {n}', '已选 {n} 本书', '選択した本 {n} 冊', '선택한 책 {n}권'],
   bulkAll: ['All books: {n}', '全部 {n} 本书', 'すべての本 {n} 冊', '모든 책 {n}권'],
-  bulkCopy: ['Copy titles ({n})', '复制书名 {n}', '書名をコピー {n}', '제목 복사 {n}'],
-  bulkExit: ['Exit multi-select', '退出多选', '複数選択を終了', '다중 선택 종료'],
-  bulkRemove: ['Delete selected books ({n})', '删除已选的书 {n}', '選択した本を削除 {n}', '선택한 책 삭제 {n}'],
-  bulkTop: ['Move to top ({n})', '移动到顶部 {n}', '先頭へ移動 {n}', '맨 위로 이동 {n}'],
-  bulkToShelf: ['Move to shelf ({n})', '移入书架 {n}', '本棚へ移動 {n}', '책장으로 이동 {n}'],
-  bulkToLibrary: ['Move to library ({n})', '移入书库 {n}', 'ライブラリへ移動 {n}', '서고로 이동 {n}'],
-  bulkQueue: ['Add to the play list ({n})', '添加到播放列表 {n}', '再生リストに追加 {n}', '재생 목록에 추가 {n}'],
-  bulk: ['Batch actions', '批量操作', '一括操作', '일괄 작업'],
-  removeAll: ['Delete all ({n})', '全部删除（{n}）', 'すべて削除（{n}）', '모두 삭제 ({n})'],
-  clearShelf: ['Clear shelf ({n})', '清空书架（{n}）', '本棚を空にする（{n}）', '책장 비우기 ({n})'],
-  clearLibrary: ['Clear library ({n})', '清空书库（{n}）', 'ライブラリを空にする（{n}）', '서고 비우기 ({n})'],
-  confirmClearShelf: [
-    'Clear the shelf? This deletes the records, tags, bookmarks and reading positions of all {n} books on it. The original files will not be deleted.',
-    '清空书架？将删除书架上全部 {n} 本书的记录、标签、书签和阅读进度，不会删除原文件。',
-    '本棚を空にしますか？ 本棚にある {n} 冊すべての記録・タグ・しおり・読書位置を削除します。元のファイルは削除されません。',
-    '책장을 비울까요? 책장에 있는 {n}권 모두의 기록, 태그, 책갈피, 읽기 위치가 삭제됩니다. 원본 파일은 삭제되지 않습니다.',
-  ],
-  confirmClearLibrary: [
-    'Clear the library? This deletes the records, tags, bookmarks and reading positions of all {n} books in it. The original files will not be deleted.',
-    '清空书库？将删除书库中全部 {n} 本书的记录、标签、书签和阅读进度，不会删除原文件。',
-    'ライブラリを空にしますか？ ライブラリにある {n} 冊すべての記録・タグ・しおり・読書位置を削除します。元のファイルは削除されません。',
-    '서고를 비울까요? 서고에 있는 {n}권 모두의 기록, 태그, 책갈피, 읽기 위치가 삭제됩니다. 원본 파일은 삭제되지 않습니다.',
+  bulkCopy: ['Copy titles', '复制书名', '書名をコピー', '제목 복사'],
+  bulkRemove: ['Delete {n}', '删除 {n} 本', '{n} 冊を削除', '{n}권 삭제'],
+  bulkRemoveKey: ['Delete', '删除', '削除', '삭제'],
+  bulkArchive: ['Archive', '归档', 'アーカイブ', '보관'],
+  bulkUnarchive: ['Unarchive', '取消归档', 'アーカイブを解除', '보관 해제'],
+  whyNoHib: [
+    'Needs a book with its own folder or archive',
+    '只支持来自单个文件夹或压缩包的书',
+    '1 つのフォルダーか圧縮ファイルの本だけが対象です',
+    '폴더나 압축 파일 하나로 된 책만 지원합니다',
   ],
   clearedN: ['{n} deleted', '已删除 {n} 本', '{n} 冊を削除しました', '{n}권 삭제됨'],
 });
-const byId = <T extends HTMLElement = HTMLElement>(id: string) => $(id) as T;
 export function install(ctx: Ctx, S: ShelfState): void {
-  const { books, t, fmt, make, icon, safe } = ctx;
-  const inView = (b: Book, v?: Parameters<ShelfState['inView']>[1]) => S.inView(b, v);
-  const restoreBatch = () => S.restoreBatch();
-  async function clearPlace(place: ShelfViewTab): Promise<void> {
-    const list = [...books.values()].filter((b) => inView(b, place));
+  const { t, fmt } = ctx;
+  S.removeBooks = async (list) => {
+    if (!list.length) return;
+    const plan = deletion(list),
+      n = plan.targets.size;
     if (
-      !list.length ||
-      !(await ctx.confirm(
-        fmt(place === 'shelf' ? 'confirmClearShelf' : 'confirmClearLibrary', { n: list.length }) + refsNote(list),
-        {
-          ok: fmt(place === 'shelf' ? 'clearShelf' : 'clearLibrary', { n: list.length }),
-          danger: true,
-        },
-      ))
-    )
-      return;
-    await discardAll(list);
-    say(fmt('clearedN', { n: list.length }));
-    S.changed();
-  }
-  async function removeAll(list: Book[]): Promise<void> {
-    if (
-      !(await ctx.confirm(fmt('confirmRemoveN', { n: list.length }) + refsNote(list), {
-        ok: fmt('removeAll', { n: list.length }),
+      !(await ctx.confirm(fmt('confirmRemoveN', { n }) + refsNote(plan), {
+        ok: fmt('bulkRemove', { n }),
         danger: true,
       }))
     )
       return;
-    await discardAll(list);
-    S.changed();
-  }
-  async function removePicked(list: Book[]): Promise<void> {
-    if (
-      !list.length ||
-      !(await ctx.confirm(fmt('confirmRemoveN', { n: list.length }) + refsNote(list), {
-        ok: fmt('bulkRemove', { n: list.length }),
-        danger: true,
-      }))
-    )
-      return;
-    await discardAll(list);
-    say(fmt('clearedN', { n: list.length }));
+    if (!(await discardPlan(plan))) return;
+    say(fmt('clearedN', { n }));
     S.clearPicks();
     S.changed();
-  }
-  let counts: ShelfCounts = { shelf: 0, library: 0, all: 0, expired: 0 };
-  function drawBulk(c: ShelfCounts = counts): void {
-    counts = c;
-    const acts = byId('bulkActions'),
-      picking = S.picking(),
-      list = picking ? S.pickedBooks() : S.shown,
-      bb = byId<HTMLButtonElement>('bulkBtn');
-    const head = make('div', 'bulk-head' + (picking ? ' picking' : ''));
-    head.append(make('p', '', fmt(picking ? 'bulkPicked' : 'bulkAll', { n: list.length })));
-    if (picking) {
-      const quit = ctx.iconButton(
-        'exit',
-        t('bulkExit'),
-        () => {
-          byId('bulkPop').hidePopover();
-          S.clearPicks();
-          bb.focus();
+  };
+  S.bulkMenu = (list) => {
+    if (!list.length) return [];
+    const item = (
+        id: string,
+        icon: string,
+        label: string,
+        on: readonly Book[],
+        run: BulkItem['run'],
+        why = '',
+      ): BulkItem => ({ id, icon, label: t(label), n: on.length, run, ...(why && { why }) }),
+      row = (name: string, ...items: BulkItem[]): ActionRow => ({ name: t(name), items }),
+      top = item('top', 'to-top', 'bulkTop', list, () => S.toTop(list)),
+      bottom = item('bottom', 'to-end', 'bulkBottom', list, () => S.toBottom(list)),
+      copyItem = item('copy', 'copy', 'bulkCopy', list, () => copy(list.map(ctx.title).join('\n'))),
+      one = row('rowEdit', ...(list.length === 1 ? S.solo(list[0]) : [])),
+      end = [{ ...item('remove', 'trash', 'bulkRemoveKey', list, () => S.removeBooks(list)), cls: 'danger' }];
+    if (S.view === 'expired') return [one, row('rowPlace', top, bottom), row('rowFile', copyItem), end];
+    const plain = list.filter((b) => !b.archived),
+      media = list.filter((b) => S.queueable(b, ctx.expired(b))),
+      docs = list.filter((b) => S.docable(b, ctx.expired(b))),
+      open = list.filter((b) => !ctx.expired(b)),
+      hib = list.filter((b) => canHib(b) && (b.hibSync || !ctx.expired(b))),
+      on = hib.length > 0 && hib.every((b) => b.hibSync);
+    return [
+      row(
+        'rowMark',
+        item('tag', 'tag', 'editTags', list, () => S.editTags(list)),
+        item('rate', 'star', 'rate', list, (at) => S.openRate(list, at.anchor())),
+      ),
+      one,
+      row(
+        'rowPlace',
+        top,
+        bottom,
+        S.view === 'shelf'
+          ? item('unshelve', 'shelf-off', 'offShelf', list, () => S.unshelve(list).then(S.clearPicks))
+          : item('shelve', 'library', 'toShelf', list, () => S.shelve(list)),
+        plain.length
+          ? item('archive', 'archive', 'bulkArchive', plain, () => S.archive(plain, true))
+          : item('unarchive', 'unarchive', 'bulkUnarchive', list, () => S.archive(list, false)),
+      ),
+      row(
+        'rowAdd',
+        { ...item('shelf', 'layers', 'addShelf', list, (at) => S.addToShelf(list, at)), stay: true },
+        item('queue', 'playlist', 'qAddBook', media, () => S.addToQueue(media), media.length ? '' : t('whyNoMedia')),
+        item('doclist', 'doc', 'dlAddBook', docs, () => S.addToDocs(docs), docs.length ? '' : t('whyNoDoc')),
+      ),
+      row(
+        'rowFile',
+        item('export', 'export', 'bulkExport', open, () => openExport(open), open.length ? '' : t('whyLost')),
+        copyItem,
+        {
+          ...item(
+            'hib',
+            'book-check',
+            'bookHibN',
+            hib,
+            async () => {
+              await setBookHib(hib, !on);
+              S.draw();
+            },
+            hib.length ? '' : t('whyNoHib'),
+          ),
+          pressed: on,
         },
-        'bulk-exit',
-      );
-      head.append(quit);
-    }
-    acts.replaceChildren(head);
-    let n = 0;
-    const btn = (name: string, label: string, fn: () => unknown, cls = ''): void => {
-      const el = make('button', cls);
-      el.type = 'button';
-      el.append(icon(name), make('span', '', label));
-      el.onclick = safe(async () => {
-        if (byId('bulkPop').matches(':popover-open')) byId('bulkPop').hidePopover();
-        await fn();
-      });
-      acts.append(el);
-      n++;
-    };
-    if (list.length) btn('copy', fmt('bulkCopy', { n: list.length }), () => copy(list.map(ctx.title).join('\n')));
-    if (list.length) btn('to-top', fmt('bulkTop', { n: list.length }), () => S.toTop(list));
-    const removeItem = () =>
-      btn('trash', fmt('bulkRemove', { n: list.length }), () => removePicked(S.pickedBooks()), 'danger');
-    if (S.view === 'expired') {
-      if (!picking) btn('link', t('restoreAll'), restoreBatch);
-      if (picking) removeItem();
-      else if (list.length) btn('trash', fmt('removeAll', { n: list.length }), () => removeAll(list), 'danger');
-    } else {
-      const toShelf = list.filter((b) => b.place !== 'shelf'),
-        toLib = list.filter((b) => b.place !== 'library'),
-        media = list.filter((b) => S.queueable(b, ctx.expired(b)));
-      if (toShelf.length) btn('library', fmt('bulkToShelf', { n: toShelf.length }), () => S.move(toShelf, 'shelf'));
-      if (toLib.length) btn('archive', fmt('bulkToLibrary', { n: toLib.length }), () => S.move(toLib, 'library'));
-      if (media.length) btn('list-plus', fmt('bulkQueue', { n: media.length }), () => S.addToQueue(media));
-      const exportable = list.filter((b) => !ctx.expired(b));
-      if (exportable.length) btn('export', fmt('bulkExport', { n: exportable.length }), () => openExport(exportable));
-      const hib = picking ? list.filter((b) => canHib(b) && (b.hibSync || !ctx.expired(b))) : [];
-      if (hib.length) {
-        const on = hib.every((b) => b.hibSync);
-        btn('check', fmt('bookHibN', { n: hib.length }), async () => {
-          await setBookHib(hib, !on);
-          drawBulk();
-        });
-        const el = acts.lastElementChild as HTMLElement;
-        el.setAttribute('aria-pressed', String(on));
-        if (!on) (el.firstElementChild as HTMLElement | null)?.style.setProperty('visibility', 'hidden');
-      }
-      if (picking) removeItem();
-      const place = S.view,
-        whole = place === 'all' ? 0 : counts[place];
-      if (whole && !picking)
-        btn(
-          'trash',
-          fmt(place === 'shelf' ? 'clearShelf' : 'clearLibrary', { n: whole }),
-          () => clearPlace(place),
-          'danger',
-        );
-    }
-    bb.disabled = !n;
-    bb.title = t('bulk') + ' · ' + t('bulkHint');
-    bb.setAttribute('aria-label', bb.title + (picking ? ' · ' + fmt('bulkPicked', { n: list.length }) : ''));
-    byId('bulkBadge').textContent = picking ? String(list.length) : '';
-  }
-  const bb = byId<HTMLButtonElement>('bulkBtn');
-  let quiet = false;
-  byId('bulkPop').addEventListener('beforetoggle', (e) => {
-    if (e.newState !== 'closed') return;
-    quiet = true;
-    setTimeout(() => (quiet = false));
-  });
-  bb.addEventListener('focusin', (e) => quiet && e.stopImmediatePropagation());
-  morePop(bb, byId('bulkPop'));
-  S.drawBulk = drawBulk;
+      ),
+      end,
+    ];
+  };
 }

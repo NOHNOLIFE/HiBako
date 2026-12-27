@@ -1,13 +1,13 @@
 import { storage } from '../core/store.ts';
-import { shrinkOff } from './shrink.ts';
+import { convertImage, imageBlob } from './shrink.ts';
 import { origin } from '../core/virtual.ts';
 import type { Book, Page } from '../types/model.ts';
 import type { ImageResource } from '../types/provider.ts';
-import type { CropRect, MadeThumb, ThumbView } from './types.ts';
-export type { CropRect, MadeThumb, ThumbView };
+import type { CropRect } from '../types/imagejob.ts';
+import type { MadeThumb, ThumbView } from './types.ts';
 
 export interface MakeThumbOptions {
-  width?: number;
+  size?: number;
   crop?: CropRect | null;
 }
 interface ThumbCacheEntry {
@@ -16,6 +16,8 @@ interface ThumbCacheEntry {
 }
 export interface PageThumbEntry {
   blob: Blob;
+  whole: Blob | null;
+  wholeUrl?: string;
   w: number;
   h: number;
   stamp: string;
@@ -27,46 +29,18 @@ export interface ReadyPageThumbEntry extends PageThumbEntry {
   url: string;
 }
 
-async function blobOf(src: Blob | ImageResource): Promise<Blob> {
-  if (src instanceof Blob) return src;
-  if (src.kind === 'blob') return src.blob;
-  try {
-    return await (await fetch(src.url)).blob();
-  } finally {
-    src.revoke?.();
-  }
-}
 export async function makeThumb(
   src: Blob | ImageResource,
-  { width = 320, crop = null }: MakeThumbOptions = {},
+  { size = 320, crop = null }: MakeThumbOptions = {},
 ): Promise<MadeThumb> {
-  const blob = await blobOf(src);
-  const out = await shrinkOff(blob, { maxW: width, crop, quality: 0.82, blobOnly: true });
-  if (out?.blob) return { blob: out.blob, w: out.tw, h: out.th, iw: out.w, ih: out.h };
-  const url = URL.createObjectURL(blob);
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    const sx = crop?.x ?? 0,
-      sy = crop?.y ?? 0,
-      sw = crop?.w ?? img.naturalWidth,
-      sh = crop?.h ?? img.naturalHeight;
-    const scale = Math.min(1, width / sw),
-      w = Math.max(1, Math.round(sw * scale)),
-      h = Math.max(1, Math.round(sh * scale));
-    const canvas = new OffscreenCanvas(w, h);
-    canvas.getContext('2d')!.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
-    return {
-      blob: await canvas.convertToBlob({ type: 'image/webp', quality: 0.82 }),
-      w,
-      h,
-      iw: img.naturalWidth,
-      ih: img.naturalHeight,
-    };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const blob = await imageBlob(src);
+  const out = await convertImage(
+    blob,
+    { kind: 'thumb', size, crop, quality: 0.82 },
+    src instanceof Blob ? undefined : src,
+  );
+  if (!out.ok) throw new DOMException(out.reason, out.reason === 'timeout' ? 'TimeoutError' : 'EncodingError');
+  return { blob: out.blob, w: out.tw, h: out.th, iw: out.w, ih: out.h };
 }
 let THUMB_BYTES = 48 * 1024 * 1024,
   thumbBytes = 0;
@@ -151,10 +125,20 @@ export const pageStale = (e: PageThumbEntry): boolean => e.epoch !== epoch;
 export function pageChecked(e: PageThumbEntry): void {
   e.epoch = epoch;
 }
-export function keepPageThumb(key: string, blob: Blob, w: number, h: number, stamp: string): void {
+export function wholeUrl(e: ReadyPageThumbEntry): string {
+  return e.whole ? (e.wholeUrl ??= URL.createObjectURL(e.whole)) : e.url;
+}
+export function keepPageThumb(
+  key: string,
+  blob: Blob,
+  w: number,
+  h: number,
+  stamp: string,
+  whole: Blob | null = null,
+): void {
   dropPage(key);
-  pages.set(key, { blob, w, h, stamp, epoch, url: null });
-  pageBytes += blob.size;
+  pages.set(key, { blob, whole, w, h, stamp, epoch, url: null });
+  pageBytes += blob.size + (whole?.size ?? 0);
   for (const k of pages.keys()) {
     if (pageBytes <= PAGE_BYTES) break;
     dropPage(k);
@@ -164,10 +148,15 @@ export function dropPage(key: string): void {
   const e = pages.get(key);
   if (!e) return;
   pages.delete(key);
-  pageBytes -= e.blob.size;
-  if (e.url) setTimeout(URL.revokeObjectURL, 10000, e.url);
+  pageBytes -= e.blob.size + (e.whole?.size ?? 0);
+  for (const url of [e.url, e.wholeUrl]) if (url) setTimeout(URL.revokeObjectURL, 10000, url);
 }
 export function forgetPages(prefix: string): void {
   for (const k of [...pages.keys()]) if (k.startsWith(prefix)) dropPage(k);
+}
+export function forgetBooks(ids: ReadonlySet<string>): void {
+  const gone = (key: string) => ids.has(key.slice(0, key.indexOf(':')));
+  for (const key of cache.keys()) if (gone(key)) dropThumb(key, false);
+  for (const key of pages.keys()) if (gone(key)) dropPage(key);
 }
 export const pageCacheSize = (): { count: number; bytes: number } => ({ count: pages.size, bytes: pageBytes });

@@ -18,8 +18,7 @@ export interface SteadyState {
   t: number;
 }
 
-export const SLOP = 4,
-  SPAN = 100,
+export const SPAN = 100,
   REST = 60,
   TAU = 325,
   KNEE = 6,
@@ -74,6 +73,17 @@ export function glide(v: number, dt: number): GlideStep {
     run = Math.min(left, TAU * Math.log(1 + u / c)),
     k = Math.exp(-run / TAU);
   return { d: s * (d + (u + c) * TAU * (1 - k) - c * run), v: s * Math.max(0, (u + c) * k - c) };
+}
+export const reach = (v: number): number => (Math.abs(v) < START ? 0 : glide(v, 1e9).d);
+export function launch(d: number): number {
+  let lo = 0,
+    hi = 2 * MAX;
+  for (let i = 0; i < 40; i++) {
+    const v = (lo + hi) / 2;
+    if (glide(v, 1e9).d < Math.abs(d)) lo = v;
+    else hi = v;
+  }
+  return Math.sign(d) * hi;
 }
 const STEADY_MIN = 1.2,
   STEADY_BETA = 0.01,

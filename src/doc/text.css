@@ -1,0 +1,84 @@
+.doc-text {
+  position: relative;
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: calc(var(--read-head) + var(--sp-5)) var(--sp-5) calc(var(--read-tail) + var(--sp-5));
+  background: var(--doc-pad, #1b1a19);
+  color: var(--doc-fg, #d5d2cc);
+  font-family: sans-serif;
+  text-align: start;
+  cursor: text;
+  user-select: text;
+  overflow-anchor: none;
+}
+.doc-block {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-break: strict;
+  tab-size: 4;
+}
+.doc-probe {
+  position: absolute;
+  top: 0;
+  right: 24px;
+  left: 24px;
+  visibility: hidden;
+}
+
+.doc-md {
+  --text: var(--doc-fg, #d5d2cc);
+  --ink-muted: color-mix(in srgb, var(--doc-fg, #d5d2cc) 76%, var(--doc-bg, #1b1a19));
+  --faint: color-mix(in srgb, var(--doc-fg, #d5d2cc) 68%, var(--doc-bg, #1b1a19));
+  --line: color-mix(in srgb, var(--doc-fg, #d5d2cc) 18%, var(--doc-bg, #1b1a19));
+  --line2: color-mix(in srgb, var(--doc-fg, #d5d2cc) 32%, var(--doc-bg, #1b1a19));
+  --surf-raised: color-mix(in srgb, var(--doc-fg, #d5d2cc) 8%, var(--doc-bg, #1b1a19));
+  --surf-active: color-mix(in srgb, var(--doc-fg, #d5d2cc) 13%, var(--doc-bg, #1b1a19));
+  --surf-base: color-mix(in srgb, var(--doc-fg, #d5d2cc) 6%, var(--doc-bg, #1b1a19));
+  --accent: var(--doc-link, #8ab4ff);
+  --accent-hi: var(--doc-link, #8ab4ff);
+  --accent-soft: color-mix(in srgb, var(--doc-link, #8ab4ff) 45%, transparent);
+  color-scheme: var(--doc-scheme, dark);
+  display: flow-root;
+  white-space: normal;
+}
+.doc-md > :is(.md-h, .md-hr) {
+  margin-top: 0.5em;
+}
+.doc-md > .md-hr {
+  margin-bottom: 1.2em;
+}
+.doc-md .md-cell {
+  line-height: 1.5;
+}
+.doc-md .md-check {
+  appearance: none;
+  position: relative;
+  box-sizing: border-box;
+  padding: 0;
+  width: 0.95em;
+  height: 0.95em;
+  border: 1.5px solid var(--faint);
+  border-radius: 3px;
+  background: none;
+}
+.doc-md .md-check:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.doc-md .md-check:checked::after {
+  content: '';
+  position: absolute;
+  top: 8%;
+  left: 30%;
+  width: 28%;
+  height: 56%;
+  border: solid var(--doc-bg, #1b1a19);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.doc-md .md-code {
+  tab-size: 4;
+}
+.doc-md a {
+  cursor: pointer;
+}

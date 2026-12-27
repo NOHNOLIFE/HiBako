@@ -1,4 +1,7 @@
 import { idle } from '../core/async.ts';
+import type { Book } from '../types/model.ts';
+
+export const repointing = new WeakSet<Book>();
 const SLICE = 10,
   DELAY = 1000;
 export interface Slicer {

@@ -23,14 +23,21 @@ export function hibPages(book: Book, at: HibAt, hib: Pick<HibFile, 'packs'>): (f
   const paths = pathMap(book, (s) => hibDir(s, at)),
     moved: Array<[from: string, to: string]> = [];
   if (at.at === 'folder' && hib.packs) {
-    const now = new Map<string, string>();
+    const now = new Map<string, Set<string>>(),
+      occupied = new Set<string>();
     for (const s of book.sources) {
       const p = isPackPlaced(s) && s.locator?.fingerprint ? packPath(s, at.root) : null;
-      if (p != null) now.set(packIdentity(s.locator!.fingerprint!), p);
+      if (p == null) continue;
+      occupied.add(p);
+      const id = packIdentity(s.locator!.fingerprint!);
+      let paths = now.get(id);
+      if (!paths) now.set(id, (paths = new Set()));
+      paths.add(p);
     }
-    for (const [from, id] of Object.entries(hib.packs)) {
-      const to = now.get(id);
-      if (to != null && to !== from) moved.push([from, to]);
+    const missing = Object.entries(hib.packs).filter(([from]) => !occupied.has(from));
+    for (const [from, id] of missing) {
+      const choices = [...(now.get(id) ?? [])].filter((to) => !Object.hasOwn(hib.packs!, to));
+      if (choices.length === 1 && missing.filter(([, x]) => x === id).length === 1) moved.push([from, choices[0]]);
     }
   }
   return (file) => {
@@ -58,6 +65,10 @@ export function applyHib(book: Book, hib: HibFile, opts: ApplyHibOptions): Readi
   if (patch.bookmarks) book.bookmarks = patch.bookmarks;
   if (patch.mediaPos) book.mediaPos = patch.mediaPos;
   if (patch.subPick) book.subPick = patch.subPick;
+  if (patch.docPos?.length) book.docPos = patch.docPos;
+  else if (patch.docPos) delete book.docPos;
+  if (patch.encPick?.length) book.encPick = patch.encPick;
+  else if (patch.encPick) delete book.encPick;
   if (patch.ranges) {
     const at = new Map(patch.ranges.map((r) => [r.page, r]));
     for (const p of allPages(book)) {

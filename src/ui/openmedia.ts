@@ -1,15 +1,8 @@
-import { withTimeout } from '../core/async.ts';
-
 export interface OpenMediaOptions {
-  el?: HTMLMediaElement | null;
-  preload?: 'none' | 'metadata' | 'auto' | '';
-  ms?: number;
+  el?: HTMLMediaElement;
+  preload?: 'metadata' | 'auto';
+  ms: number;
   signal?: AbortSignal;
-  event?: string;
-}
-export interface MediaUrlSource {
-  url(): string;
-  release(): void;
 }
 export interface OpenMediaHandle {
   el: HTMLMediaElement;
@@ -17,66 +10,65 @@ export interface OpenMediaHandle {
   close(): void;
 }
 
-export function until(el: EventTarget, type: string, ms?: number, signal?: AbortSignal): Promise<Event> {
+export function until(
+  el: HTMLMediaElement,
+  type: 'loadedmetadata' | 'seeked' | 'canplay' | 'loadeddata',
+  ms: number,
+  signal?: AbortSignal,
+  begin?: () => void,
+): Promise<void> {
   return new Promise((ok, no) => {
-    let tm = 0;
-    const done =
-      (f: (x: Event) => void) =>
-      (x?: Event): void => {
-        clearTimeout(tm);
-        el.removeEventListener(type, yes);
-        el.removeEventListener('error', bad);
-        signal?.removeEventListener('abort', stop);
-        f(x as Event);
-      };
-    const yes: EventListener = done(ok),
-      bad: EventListener = done(() => no(new DOMException('', 'EncodingError'))),
-      stop: EventListener = done(() => no(new DOMException('', 'AbortError')));
-    tm = setTimeout(
-      done(() => no(new DOMException('', 'TimeoutError'))),
-      ms,
-    );
-    el.addEventListener(type, yes, { once: true });
-    el.addEventListener('error', bad, { once: true });
-    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) return no(new DOMException('', 'AbortError'));
+    const done = (error?: unknown): void => {
+      clearTimeout(timer);
+      el.removeEventListener(type, ready);
+      el.removeEventListener('error', bad);
+      signal?.removeEventListener('abort', stop);
+      if (error) no(error);
+      else ok();
+    };
+    const ready = (): void => {
+      if (type === 'seeked' ? !el.seeking : el.readyState >= (type === 'loadedmetadata' ? 1 : 2)) done();
+    };
+    const bad = (): void => {
+      if (el.error) done(new DOMException('', 'EncodingError'));
+    };
+    const stop = (): void => done(new DOMException('', 'AbortError'));
+    const timer = setTimeout(() => done(new DOMException('', 'TimeoutError')), ms);
+    try {
+      el.addEventListener(type, ready);
+      el.addEventListener('error', bad);
+      signal?.addEventListener('abort', stop);
+      begin?.();
+    } catch (e) {
+      done(e);
+    }
   });
 }
 
-export function limit<T>(promise: PromiseLike<T>, ms: number, signal?: AbortSignal): Promise<Awaited<T>> {
-  const stop =
-    signal &&
-    new Promise<never>((_, no) =>
-      signal.addEventListener('abort', () => no(new DOMException('', 'AbortError')), { once: true }),
-    );
-  return withTimeout(stop ? Promise.race([promise, stop]) : promise, ms);
-}
-
 export async function openMedia(
-  file: Blob | MediaUrlSource,
+  url: string,
   kind: string,
-  { el = null, preload = 'metadata', ms, signal, event = 'loadedmetadata' }: OpenMediaOptions = {},
+  { el, preload = 'metadata', ms, signal }: OpenMediaOptions,
 ): Promise<OpenMediaHandle> {
-  const media: HTMLMediaElement = el ?? document.createElement(kind === 'audio' ? 'audio' : 'video');
-  Object.assign(media, { muted: true, preload, disableRemotePlayback: true });
-  if (media.localName === 'video') (media as HTMLVideoElement).playsInline = true;
-  const url = 'url' in file ? file.url() : URL.createObjectURL(file);
+  if (signal?.aborted) throw new DOMException('', 'AbortError');
+  const media = el ?? document.createElement(kind === 'audio' ? 'audio' : 'video');
   let closed = false;
   const close = (): void => {
     if (closed) return;
     closed = true;
     media.removeAttribute('src');
     media.load();
-    if ('release' in file) file.release();
-    else URL.revokeObjectURL(url);
   };
   try {
-    const ready = until(media, event, ms, signal);
-    media.src = url;
-    await ready;
+    Object.assign(media, { muted: true, preload, disableRemotePlayback: true });
+    if (media.localName === 'video') (media as HTMLVideoElement).playsInline = true;
+    await until(media, 'loadedmetadata', ms, signal, () => (media.src = url));
+    if (signal?.aborted) throw new DOMException('', 'AbortError');
+    const d = media.duration;
+    return { el: media, duration: Number.isFinite(d) && d > 0 ? Math.round(d * 1000) / 1000 : null, close };
   } catch (e) {
     close();
     throw e;
   }
-  const d = media.duration;
-  return { el: media, duration: Number.isFinite(d) && d > 0 ? Math.round(d * 1000) / 1000 : null, close };
 }

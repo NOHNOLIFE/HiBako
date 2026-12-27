@@ -1,0 +1,86 @@
+.nw-veil {
+  --nw: var(--accent-hi);
+  --nw-ink: var(--accent-ink);
+  --nw-soft: color-mix(in srgb, var(--accent) 8%, transparent);
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  pointer-events: none;
+  box-sizing: border-box;
+  opacity: 0;
+  transition: opacity 0.1s ease-out;
+}
+.nw-veil:popover-open {
+  opacity: 1;
+}
+.nw-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.nw-fill {
+  fill: var(--nw-soft);
+}
+.nw-ring {
+  fill: none;
+  stroke: var(--nw);
+  stroke-width: 2;
+  stroke-dasharray: 7 5;
+  stroke-linecap: round;
+  animation: nw-march 0.55s linear infinite;
+}
+.nw-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--nw);
+  color: var(--nw-ink);
+  box-shadow: 0 0 0 1px var(--accent-ink);
+}
+.nw-badge svg.i {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.2;
+}
+.nw-veil[data-compact='out'] .nw-badge {
+  top: -10px;
+  left: -10px;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+.nw-veil[data-compact='in'] .nw-badge {
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+.nw-veil[data-compact='out'] .nw-badge svg.i,
+.nw-veil[data-compact='in'] .nw-badge svg.i {
+  width: 11px;
+  height: 11px;
+}
+@keyframes nw-march {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nw-ring {
+    animation: none;
+  }
+  .nw-veil {
+    transition: none;
+  }
+}

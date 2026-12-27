@@ -3,29 +3,35 @@ import type { Ctx } from '../types/ctx.ts';
 import type { QueueEventKey } from '../types/events.ts';
 import type { PlayScope } from '../types/prefs.ts';
 import type { MediaPlayer, MediaState, QueueEntry, MediaFileRef, QueueTrackInfo } from './types.ts';
+import { pageNumber as indexOf } from '../core/pageindex.ts';
 import { pageKind, pageList } from '../core/model.ts';
 import {
   scopeOf,
   typesOf,
   markedOf,
+  groupedOf,
   passes,
   filtering,
   markKind,
   mediaOf,
-  append,
+  refKey,
   afterEnd,
   stepTo,
+  crossTrack,
   afterRemove,
 } from '../core/playlist.ts';
 import { clipOf } from '../core/timeline.ts';
-import { nextBook } from '../core/engine.ts';
+import { hasMediaPage } from '../core/mediasource.ts';
+import { forgetTrack } from '../core/lastseen.ts';
+import { showExpired } from '../reader/access.ts';
 import { install as merge } from './merge.ts';
 import { arranger } from './queuesort.ts';
 import { favorites } from './queuefav.ts';
+import type { PlaylistHandoff } from './queuefav.ts';
 
-export function install(ctx: Ctx, S: MediaState): void {
+export function install(ctx: Ctx, S: MediaState, handoff?: PlaylistHandoff | null): void {
   const { get, put } = ctx,
-    { times, failedPages } = S;
+    { times, playable } = S;
   const start = (p: MediaPlayer): void => S.start(p),
     selfSeek = (p: MediaPlayer, t: number): void => S.selfSeek(p, t),
     on = (p: MediaPlayer): boolean => S.on(p);
@@ -36,14 +42,16 @@ export function install(ctx: Ctx, S: MediaState): void {
     scope: PlayScope;
     types: MediaKind[];
     marked: boolean;
+    grouped: boolean;
   }
   type PrefField = keyof QueuePref;
   const FIELDS: {
-    [F in PrefField]: [key: 'playScope' | 'playTypes' | 'playMarked', norm: (v: unknown) => QueuePref[F]];
+    [F in PrefField]: [key: 'playScope' | 'playTypes' | 'playMarked' | 'playGroup', norm: (v: unknown) => QueuePref[F]];
   } = {
     scope: ['playScope', scopeOf],
     types: ['playTypes', typesOf],
     marked: ['playMarked', markedOf],
+    grouped: ['playGroup', groupedOf],
   };
   const pref = {} as QueuePref;
   function load<F extends PrefField>(field: F): void {
@@ -58,56 +66,33 @@ export function install(ctx: Ctx, S: MediaState): void {
     if (JSON.stringify(pref[field]) === JSON.stringify(v)) return;
     pref[field] = v;
     put(key, v);
-    emit(field);
+    emit(field === 'grouped' ? 'group' : field);
     if (field !== 'scope') emit('list');
   }
   const filter = () => ({ types: pref.types, marked: pref.marked });
 
-  interface Slot {
-    pages: Page[];
-    n: number;
-    at: Map<PageName, number>;
-  }
-  type PageMarkMap = Map<number, { n?: number }>;
-  const slots = new WeakMap<Book, Slot>();
-  const index = (pages: Page[]): Slot => ({ pages, n: pages.length, at: new Map(pages.map((p, i) => [p.name, i])) });
-  function indexOf(book: Book, name: PageName): number {
-    const pages = pageList(book);
-    let s = slots.get(book);
-    if (!s || s.pages !== pages || s.n !== pages.length) slots.set(book, (s = index(pages)));
-    let i = s.at.get(name);
-    if (i != null && pages[i]?.name !== name) {
-      slots.set(book, (s = index(pages)));
-      i = s.at.get(name);
-    }
-    return i ?? -1;
-  }
   const pageOf = (e: QueueEntry): Page | null => {
     const i = indexOf(e.book, e.name);
     return i < 0 ? null : e.book.pages[i];
   };
-  const isAv = (page: Page): boolean => ['video', 'audio'].includes(pageKind(page));
-  const playable = (page: Page | null | undefined): page is Page =>
-    !!page && isAv(page) && !page.bad && !failedPages.has(page);
-  const keyOf = (e: QueueEntry): string => e.book.id + '\n' + e.name;
+  const keyOf = (e: QueueEntry): string => refKey({ book: e.book.id, page: e.name });
   const at = (p: MediaFileRef, items: QueueEntry[] = Q.items): number =>
     items.findIndex((e) => e.book === p.book && e.name === p.page.name);
   const entriesOf = (book: Book): QueueEntry[] =>
-    mediaOf(book.pages.map(pageKind), (i) => !playable(book.pages[i])).map((i) => ({ book, name: book.pages[i].name }));
-  const marksOf = (book: Book, cache: Map<Book, PageMarkMap>): PageMarkMap => {
-    let m = cache.get(book);
-    if (!m) cache.set(book, (m = ctx.marks.pages(book) as PageMarkMap));
-    return m;
-  };
-  function oks(items: QueueEntry[] = Q.items): boolean[] {
-    const F = filter(),
-      marks = new Map<Book, PageMarkMap>();
-    return items.map((e) => {
-      const i = indexOf(e.book, e.name),
-        page = i < 0 ? null : e.book.pages[i];
-      if (!playable(page)) return false;
-      return passes(F, pageKind(page), F.marked ? (marksOf(e.book, marks).get(i)?.n ?? 0) : 0);
-    });
+    mediaOf(book.pages.map(pageKind)).map((i) => ({ book, name: book.pages[i].name }));
+  function accepts(book: Book, i: number): boolean {
+    const page = book.pages[i];
+    return playable(page) && passes(pref, pageKind(page), pref.marked ? (ctx.marks.pages(book).get(i)?.n ?? 0) : 0);
+  }
+  const shown = (book: Book, i: number): boolean => playable(book.pages[i]) && !ctx.fold.hidden(i, book);
+  const valid = (e: QueueEntry, fits = accepts) =>
+    ctx.books.get(e.book.id) === e.book && !ctx.expired(e.book) && fits(e.book, indexOf(e.book, e.name));
+  const oks = (items: readonly QueueEntry[] = Q.items, fits = accepts) => items.map((e) => valid(e, fits));
+  function outside(book: Book, d: number, fits: typeof accepts): QueueEntry | null {
+    if (ctx.books.get(book.id) !== book || ctx.expired(book)) return null;
+    for (let i = d > 0 ? 0 : book.pages.length - 1; i >= 0 && i < book.pages.length; i += d)
+      if (fits(book, i)) return { book, name: book.pages[i].name };
+    return null;
   }
   function place(p: MediaFileRef, items: QueueEntry[] = Q.items): number {
     const k = at(p, items);
@@ -116,44 +101,56 @@ export function install(ctx: Ctx, S: MediaState): void {
       j = items.findIndex((e) => e.book === p.book && indexOf(e.book, e.name) > i);
     return (j < 0 ? items.length : j) - 0.5;
   }
-  function setItems(items: QueueEntry[], whole = false): void {
+  function setItems(items: QueueEntry[]): void {
     Q.items = items;
+    invalidate();
+    fav.replaceTemp(items);
     emit('list');
-    if (whole && fav.detach()) emit('favorites');
   }
-  const replace = (book: Book): void => setItems(entriesOf(book), true);
+  const replace = (book: Book): void => setItems(entriesOf(book));
   const ensure = (p: MediaFileRef): void | boolean => at(p) >= 0 || replace(p.book);
   function addBook(book: Book | null | undefined): number {
     if (!book?.pages) return 0;
-    const r = append(Q.items, entriesOf(book), keyOf);
-    if (!r.added) return 0;
-    setItems(r.list);
-    return r.added;
+    const before = Q.items.length;
+    fav.edit({
+      kind: 'append',
+      refs: entriesOf(book)
+        .filter(listed)
+        .map((e) => ({ book: e.book.id, page: e.name })),
+    });
+    return Q.items.length - before;
   }
   const head = (page: Page): number => clipOf(page)?.a ?? 0;
 
   function playAt(
     book: Book | null | undefined,
     page: Page | null | undefined,
-    { time = null, play = true, hop = false }: { time?: Seconds | null; play?: boolean; hop?: boolean } = {},
+    {
+      time = null,
+      play = true,
+      hop = false,
+      seek = false,
+    }: { time?: Seconds | null; play?: boolean; hop?: boolean; seek?: boolean } = {},
   ): MediaPlayer | null {
-    if (!book || !page) return null;
-    const kind = pageKind(page);
-    if (kind !== 'video' && kind !== 'audio') return null;
+    if (!book || !playable(page) || !hasMediaPage(ctx.books, book, page) || ctx.expired(book)) return null;
+    const kind = pageKind(page) as MediaKind;
     const p = S.find(book, page) ?? S.takeWarm(book, page) ?? S.build(null, book, page, kind);
-    if (p.state === 'failed') return null;
-    if (time != null) {
+    if (p.state === 'failed') p.state = 'idle';
+    if (time != null && seek) S.seek(p, time);
+    else if (time != null) {
       times.set(page, time);
-      if (p.state === 'ready' && Math.abs(p.el.currentTime - time) > 0.01) selfSeek(p, time);
+      if (p.state === 'ready' && p.el.currentTime !== time) selfSeek(p, time);
     }
     const from = S.track;
     p.by = 'user';
-    p.hop = hop;
-    p.done = false;
+    if (time != null) p.done = false;
     S.select(p, 'switch', { stay: true });
     if (S.track === p && from !== p) S.trail(from);
-    if (play) start(p);
-    else if (S.track === p && p.state === 'ready' && !p.el.paused) S.pause(p);
+    if (play) S.start(p, { replay: time != null, hop });
+    else {
+      if (S.track === p && on(p)) S.pause(p);
+      if (p.state === 'idle') void S.load(p);
+    }
     return p;
   }
   function go(k: number, play: boolean): MediaPlayer | null {
@@ -162,84 +159,114 @@ export function install(ctx: Ctx, S: MediaState): void {
     return page ? playAt(e.book, page, { time: head(page), play, hop: play }) : null;
   }
 
-  function proceed(p: MediaPlayer) {
+  interface Target {
+    entry: QueueEntry;
+    temporary: boolean;
+    fits: typeof accepts;
+  }
+  function plan(p: MediaPlayer, d: number, auto: boolean): Target | null {
+    const seen = S.watching(p),
+      items = !seen && at(p) >= 0 ? Q.items : entriesOf(p.book),
+      cur = place(p, items),
+      fits = seen ? shown : accepts,
+      ok = oks(items, fits),
+      loop = ctx.transport.loop,
+      scope = !seen ? pref.scope : loop === 'book' ? 'list' : loop;
+    let entry: QueueEntry | null;
+    if (auto) {
+      const r = afterEnd({ scope: scope === 'file' ? 'list' : scope, ok, cur });
+      if (r.type === 'stop') return null;
+      entry = r.type === 'onward' ? cross() : items[r.type === 'next' ? r.next : cur];
+    } else {
+      const r = stepTo({ scope, ok, cur, d });
+      if (!r) return null;
+      entry = r.type === 'book' ? cross() : items[r.i];
+    }
+    function cross() {
+      return crossTrack(
+        items,
+        ok,
+        d,
+        auto ? null : cur,
+        ctx.readingList(),
+        (l) => ctx.shelves.order(l),
+        (b) => outside(b, d, fits),
+      );
+    }
+    if (!entry) return null;
+    const { book, name } = entry,
+      listed = seen
+        ? Q.items.some((e) => e.book === book && e.name === name)
+        : items === Q.items && items.includes(entry);
+    return { entry, temporary: !listed, fits };
+  }
+  function commit(p: MediaPlayer, target: Target | null, play: boolean): void {
+    if (!target || p !== S.track || !valid(target.entry, target.fits)) return;
+    const { book } = target.entry,
+      page = pageOf(target.entry);
+    if (!page) return;
+    if (target.temporary) replace(book);
     if (p !== S.track) return;
-    if (at(p) < 0) replace(p.book);
-    const m = pref.scope === 'file' ? S.mergeNext(p) : null;
-    if (m) return m.same ? restart(p, m.time) : playAt(m.book, m.page, { time: m.time, play: true, hop: true });
-    const r = afterEnd({ scope: pref.scope, ok: oks(), cur: place(p) });
-    if (r.type === 'replay') return restart(p);
-    if (r.type === 'next') return go(r.next, true);
-    if (r.type === 'onward') return cross(1, true);
+    if (play && p.book === book && p.page === page) restart(p, head(page));
+    else playAt(book, page, { time: head(page), play, hop: play });
   }
-  function restart(p: MediaPlayer, from: Seconds | null = null): void {
-    const s = from ?? head(p.page);
-    if (p.state === 'ready') selfSeek(p, s);
-    else S.rest(p.page, s);
-    p.hop = true;
-    start(p);
+  function restart(p: MediaPlayer, t: Seconds): void {
+    selfSeek(p, t);
+    S.start(p, { replay: true, hop: true });
   }
-  function crossPlan(d: number): { items: QueueEntry[]; k: number | undefined } | null {
-    const end = d > 0 ? Q.items.at(-1) : Q.items[0],
-      from = end?.book ?? S.track?.book;
-    if (!from) return null;
-    const ok = oks(),
-      mine = new Map<Book, number[]>();
-    Q.items.forEach((e, k) => {
-      if (!mine.has(e.book)) mine.set(e.book, []);
-      mine.get(e.book)!.push(k);
-    });
-    const list = ctx.readingList(),
-      order = d > 0 ? list : [...list].reverse();
-    const fine = (b: Book): boolean =>
-      mine.has(b) ? mine.get(b)!.some((k) => ok[k]) : oks(entriesOf(b)).some(Boolean);
-    const to = nextBook(order, from, true, fine);
-    if (!to) return null;
-    const pick = (ks: number[]): number | undefined => (d > 0 ? ks[0] : ks.at(-1));
-    if (mine.has(to)) return { items: Q.items, k: pick(mine.get(to)!.filter((k) => ok[k])) };
-    const items = entriesOf(to);
-    return { items, k: pick(oks(items).flatMap((x, k) => (x ? [k] : []))) };
-  }
-  function cross(d: number, play: boolean): void {
-    const r = crossPlan(d);
-    if (!r || r.k == null) return;
-    if (r.items !== Q.items) setItems(r.items, true);
-    go(r.k, play);
+  function proceed(p: MediaPlayer, failed = false): void {
+    if (p !== S.track || stopLost()) return;
+    const seen = S.watching(p);
+    if (seen && ctx.transport.loop === 'file' && !failed) return restart(p, head(p.page));
+    if (!seen && pref.scope === 'file' && !failed) {
+      ensure(p);
+      const m = S.mergeNext(p);
+      if (m && !m.same) playAt(m.book, m.page, { time: m.time, play: true, hop: true });
+      else restart(p, m?.time ?? head(p.page));
+      return;
+    }
+    commit(p, plan(p, 1, true), true);
   }
 
-  function plan(d: number) {
+  const plans = new Map<number, Target | null>();
+  let anchor: MediaFileRef | null = null;
+  const invalidate = () => plans.clear();
+  ctx.on('media', (key) => {
+    if (key === 'track') {
+      anchor = null;
+      invalidate();
+    }
+  });
+  for (const key of ['reading', 'shelves', 'books'] as const) ctx.on(key, invalidate);
+  ctx.on('queue', (key) => {
+    if (key !== 'favorites' && key !== 'group') invalidate();
+  });
+  function planned(d: number): Target | null {
     const p = S.track;
     if (!p) return null;
-    const items = at(p) >= 0 ? Q.items : entriesOf(p.book),
-      cur = place(p, items),
-      ok = oks(items),
-      r = stepTo({ scope: pref.scope, ok, cur, d });
-    return r && { ...r, items, ok, cur };
+    if (S.watching(p)) return plan(p, d < 0 ? -1 : 1, false);
+    if (anchor?.book !== p.book || anchor.page !== p.page) {
+      invalidate();
+      anchor = { book: p.book, page: p.page };
+    }
+    d = d < 0 ? -1 : 1;
+    if (!plans.has(d)) plans.set(d, plan(p, d, false));
+    return plans.get(d)!;
   }
   function step(d: number): void {
-    const p = S.track,
-      r = plan(d);
-    if (!p || !r) return;
-    const play = on(p);
-    if (r.items !== Q.items) setItems(r.items, true);
-    if (r.type === 'item') go(r.i, play);
-    else cross(d, play);
+    const p = S.track;
+    if (p) commit(p, planned(d), on(p));
   }
-  function canStep(d: number): boolean {
-    const r = plan(d);
-    if (!r) return false;
-    return r.type === 'item' || ctx.readingList().length > 1 || r.ok.some((x, k) => x && k !== r.cur);
-  }
+  const canStep = (d: number) => !!planned(d);
+  const peek = (d: number) => planned(d)?.entry ?? null;
 
-  function remove(item: MediaFileRef | null | undefined): void {
-    if (!item?.book || !item.page) return;
-    const k = Q.items.findIndex((e) => e.book === item.book && e.name === item.page.name);
-    if (k < 0) return;
+  function removeAll(list: readonly MediaFileRef[]): void {
+    const gone = new Set(list.map((x) => at(x)).filter((k) => k >= 0));
     const p = S.track,
-      cur = !!p && p.book === item.book && p.page.name === item.page.name;
-    setItems(Q.items.filter((_, j) => j !== k));
-    if (!cur) return;
-    const j = afterRemove(oks(), k);
+      cur = p ? at(p) : -1;
+    fav.edit({ kind: 'remove', keys: new Set(list.map((x) => refKey({ book: x.book.id, page: x.page.name }))) });
+    if (!p || !gone.has(cur)) return;
+    const j = afterRemove(oks(), cur - [...gone].filter((k) => k < cur).length);
     if (j == null) return end(p);
     go(j, on(p));
   }
@@ -247,125 +274,131 @@ export function install(ctx: Ctx, S: MediaState): void {
     if (ctx.transport.running && p.by === 'scroll') ctx.transport.stop();
     if (on(p)) S.pause(p);
     S.stop();
+    forgetTrack();
+  }
+  function stopLost(checkExpired = true): boolean {
+    const p = S.track;
+    if (
+      !p ||
+      (ctx.books.has(p.book.id) &&
+        (!checkExpired || !ctx.expired(p.book)) &&
+        (!p.page.ref || ctx.books.has(p.page.ref.book)))
+    )
+      return false;
+    end(p);
+    S.dispose(p);
+    return true;
   }
   function locate(item?: MediaFileRef | null): void {
     const it = item ?? (S.track && { book: S.track.book, page: S.track.page });
     if (!it?.book || !it.page) return;
     const { book, page } = it;
+    if (ctx.expired(book)) return showExpired(ctx, book, () => locate(it));
     const away = book !== ctx.current;
-    if (away) ctx.select(book);
+    if (away) ctx.select(book, { keep: true });
     if (ctx.current !== book) return;
     const jump = () => {
       const i = pageList(book).indexOf(page),
         starts = ctx.view.panes[0].starts;
       if (ctx.current !== book || i < 0) return true;
       if (starts.length !== book.pages.length + 1) return false;
-      if (S.full) S.leaveFull();
-      ctx.motion.to({ i, f: 0.5 }, { focus: i, owner: 'locate', instant: away });
+      ctx.motion.to({ i, f: 0.5 }, { focus: i, keepInView: !away, owner: 'locate', instant: away });
       return true;
     };
     if (!jump()) requestAnimationFrame(jump);
   }
 
-  const { toEdge, arrangeBooks, arrangeFiles } = arranger(ctx, {
+  const listed = (e: QueueEntry): boolean => !ctx.expired(e.book) && playable(pageOf(e));
+  const { move, arrangeBooks, arrangeFiles } = arranger(ctx, {
     items: () => Q.items,
-    setItems: (items) => setItems(items),
+    source: () => fav.api.source(),
+    edit: (op) => fav.edit(op),
     pageOf,
-    playable,
+    listed,
     indexOf,
+    grouped: () => pref.grouped,
   });
-  const fav = favorites(ctx, {
-    items: () => Q.items,
-    replace(items) {
-      Q.items = items;
-      emit('list');
+  const fav = favorites(
+    ctx,
+    {
+      items: () => Q.items,
+      cleared() {
+        const p = S.track;
+        if (p && (p.by ?? 'user') === 'user') end(p);
+      },
+      replace(items) {
+        Q.items = items;
+        emit('list');
+      },
+      indexOf,
+      playable,
+      oks,
+      go,
+      emit,
+      keyOf,
+      hasTrackIn(items) {
+        const p = S.track;
+        return !!p && items.some((e) => e.book === p.book && e.name === p.page.name);
+      },
+      afterRemoteSync(items) {
+        const p = S.track;
+        if (!p || stopLost() || (p.by ?? 'user') !== 'user') return;
+        if (items.some((e) => e.book === p.book && e.name === p.page.name)) return;
+        const ok = oks(items),
+          j = ok.indexOf(true);
+        if (j < 0) end(p);
+        else go(j, on(p));
+      },
     },
-    indexOf,
-    playable,
-    oks,
-    go,
-    emit,
-    keyOf,
-  });
+    handoff,
+  );
   function clear() {
     const p = S.track,
-      had = Q.items.length > 0 || fav.active();
-    if (had) setItems([], true);
-    if (p && (p.by ?? 'user') === 'user') {
-      end(p);
-      return true;
-    }
-    return had;
+      had = fav.clearCurrent();
+    if (p) end(p);
+    else forgetTrack();
+    return !!p || had;
   }
 
-  function mapItems(items: QueueEntry[], fit: (e: QueueEntry) => QueueEntry | null): QueueEntry[] {
-    const seen = new Set<string>(),
-      out: QueueEntry[] = [];
-    let changed = false;
-    for (const e of items) {
-      const x = fit(e);
-      if (x !== e) changed = true;
-      if (!x) continue;
-      const k = keyOf(x);
-      if (seen.has(k)) {
-        changed = true;
-        continue;
-      }
-      seen.add(k);
-      out.push(x);
-    }
-    return changed ? out : items;
-  }
-  const lost = (p: MediaPlayer): boolean =>
-    !ctx.books.has(p.book.id) || (!!p.page.ref && !ctx.books.has(p.page.ref.book));
-  let known = new Set(ctx.books.keys());
+  ctx.on('removed', () => stopLost());
   ctx.on('books', () => {
-    const gone = new Set([...known].filter((id) => !ctx.books.has(id)));
-    known = new Set(ctx.books.keys());
-    const fit = (e: QueueEntry): QueueEntry | null => {
-      const b = ctx.books.get(e.book.id);
-      return !b ? null : b === e.book ? e : { book: b, name: e.name };
-    };
-    fav.sync((list) => mapItems(list, fit), gone.size ? (id) => (gone.has(id) ? null : undefined) : null);
-    const items = mapItems(Q.items, fit);
-    if (items !== Q.items) setItems(items);
-    const p = S.track;
-    if (p && lost(p)) end(p);
+    stopLost();
+    const before = Q.items;
+    fav.refresh();
+    if (before === Q.items && Q.items.length) emit('list');
   });
   function remap(id: BookId, map: ReadonlyMap<PageName, PageName | null>): void {
     const book = ctx.books.get(id);
     const to = (name: PageName): PageName | null => (map.has(name) ? (map.get(name) ?? null) : name);
-    const fit = (e: QueueEntry): QueueEntry | null => {
-      if (e.book.id !== id) return e;
-      const name = to(e.name),
-        b = book ?? e.book;
-      return name == null ? null : name === e.name && b === e.book ? e : { book: b, name };
-    };
-    fav.sync(
-      (list) => mapItems(list, fit),
-      (b) => (b === id ? map : undefined),
-    );
-    const items = mapItems(Q.items, fit),
-      p = S.track;
+    const p = S.track;
     let moved = false;
     if (p && p.book.id === id) {
       const name = to(p.page.name),
         b = book ?? p.book,
         page = name == null ? null : b.pages.find((x) => x.name === name);
-      if (page && (page !== p.page || b !== p.book)) {
+      if (name == null) end(p);
+      else if (page && (page !== p.page || b !== p.book)) {
         p.book = b;
         p.page = page;
         p._line = null;
         moved = true;
       }
     }
-    if (items !== Q.items) setItems(items);
+    fav.refresh();
     if (moved) ctx.emit('media', 'track');
+    if (book && touches(book)) emit('list');
   }
   const touches = (book: Book): boolean => Q.items.some((e) => e.book === book);
-  ctx.on('marks', (book) => touches(book) && emit('list'));
+  const affects = (book: Book) => touches(book) || pref.scope === 'books' || S.track?.book === book;
+  ctx.on('marks', (book) => {
+    if (touches(book) || (pref.marked && affects(book))) emit('list');
+  });
   ctx.on('synced', (book, keys) => {
-    if (touches(book) && keys.some((k) => k === 'bookmarks' || k === 'pages')) emit('list');
+    if (keys.includes('pages')) {
+      stopLost(false);
+      fav.refresh();
+    }
+    if (affects(book) && keys.some((k) => k === 'bookmarks' || k === 'pages' || k === 'sources')) emit('list');
   });
 
   const describe = (p: MediaPlayer | null): QueueTrackInfo | null =>
@@ -374,15 +407,15 @@ export function install(ctx: Ctx, S: MediaState): void {
     items() {
       const p = S.track,
         F = filter(),
-        marks = new Map<Book, PageMarkMap>(),
         merging = !!ctx.media.merge.on,
         out = [];
       for (const e of Q.items) {
+        if (ctx.expired(e.book)) continue;
         const i = indexOf(e.book, e.name),
           page = i < 0 ? null : e.book.pages[i];
         if (!playable(page)) continue;
         const kind = pageKind(page) as MediaKind,
-          m = marksOf(e.book, marks).get(i);
+          m = ctx.marks.pages(e.book).get(i);
         const current = !!p && p.book === e.book && p.page.name === e.name;
         out.push({
           book: e.book,
@@ -398,12 +431,23 @@ export function install(ctx: Ctx, S: MediaState): void {
     },
     track: () => describe(S.track),
     playing: () => !!S.track && on(S.track),
+    resume({ book, page }, time) {
+      const p = playAt(book, page, { time, play: false });
+      if (p && !Q.items.length) ensure(p);
+    },
     play(item, { time } = {}) {
       if (!item?.book || !item.page) return;
+      if (ctx.expired(item.book)) return showExpired(ctx, item.book, () => ctx.media.queue.play(item, { time }));
       const p0 = S.find(item.book, item.page),
         tm = time ?? (p0 ? null : S.resume(item.book, item.page));
       const p = playAt(item.book, item.page, { time: tm, play: true });
       if (p) ensure(p);
+    },
+    opening(item) {
+      const p = S.track;
+      if (p?.book === item.book && p.page === item.page && p.by === 'user') return;
+      if (fav.api.current()) fav.api.use(null);
+      ensure(item);
     },
     toggle() {
       const p = S.track;
@@ -419,11 +463,16 @@ export function install(ctx: Ctx, S: MediaState): void {
     prev: () => step(-1),
     next: () => step(1),
     canStep,
-    remove,
+    peek,
+    start() {
+      const first = ctx.media.queue.items().find((it) => !it.filtered);
+      if (first) ctx.media.queue.play(first);
+    },
+    remove: (item) => item?.book && item.page && removeAll([item]),
+    removeAll,
     addBook,
     locate,
-    toEdge: (item, edge) => toEdge(item, edge, false),
-    bookToEdge: (item, edge) => toEdge(item, edge, true),
+    move,
     arrangeBooks,
     arrangeFiles,
     clear,
@@ -437,10 +486,14 @@ export function install(ctx: Ctx, S: MediaState): void {
     get marked() {
       return pref.marked;
     },
+    get grouped() {
+      return pref.grouped;
+    },
     filtering: () => filtering(filter()),
     setScope: (v) => setPref('scope', v),
     setTypes: (v) => setPref('types', v),
     setMarked: (b) => setPref('marked', !!b),
+    setGrouped: (b) => setPref('grouped', !!b),
     favorites: fav.api,
   };
   function routeItems(): MediaFileRef[] {
@@ -457,7 +510,7 @@ export function install(ctx: Ctx, S: MediaState): void {
     opts: { time?: Seconds | null; play?: boolean; hop?: boolean } = {},
   ): MediaPlayer | null {
     const { time = null, play = true, hop = false } = opts;
-    const p = playAt(book, page, { time, play, hop });
+    const p = playAt(book, page, { time, play, hop, seek: !hop });
     if (p) ensure(p);
     return p;
   }

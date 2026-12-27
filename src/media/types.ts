@@ -1,6 +1,15 @@
-import type { Book, BookId, MediaKind, Page, PageKind, PageName, Seconds } from '../types/model.ts';
-import type { PlayMerge, PlayScope, WindowRect } from '../types/prefs.ts';
+import type { Book, BookId, FavoritePlaylist, MediaKind, Page, PageKind, PageName, Seconds } from '../types/model.ts';
+import type { PlayMerge, PlayScope, Stage, WindowRect, WindowSize } from '../types/prefs.ts';
 import type { MediaResource } from '../types/provider.ts';
+import type {
+  BookArrange,
+  FavoriteCurrent,
+  FavoriteSummary,
+  FileArrange,
+  ListEdge,
+  ListSwitchApi,
+  TempPlaylistInfo,
+} from '../types/lists.ts';
 
 export interface MediaFileRef {
   book: Book;
@@ -66,6 +75,7 @@ export interface SeekBarTarget {
   jump?: ((span: MediaTimelineSpan, s: Seconds) => void) | null;
   hold?: Seconds | null;
   axis?: MediaTimeline | null;
+  left?: Seconds | null;
 }
 export interface SeekBarParts extends SeekBarTarget {
   line: ((p: MediaPlayer) => MediaTimeline | null) | null;
@@ -90,10 +100,6 @@ export interface PlayerControl {
   id: string;
   icon: string;
   label: string;
-  order?: number;
-  secondary?: boolean;
-  card?: boolean;
-  kinds?: readonly MediaKind[];
   click?(p: MediaPlayer | undefined, api: PlayerApiCore, btn: HTMLButtonElement): void;
   state?(p: MediaPlayer, api: PlayerApiCore, btn: HTMLButtonElement): PlayerControlState | void;
 }
@@ -109,14 +115,8 @@ export interface PlayerApiCore {
 export interface WaveController {
   kick(): void;
   seen(v: boolean): void;
-  resized(): void;
 }
-export interface MorePopHandle {
-  show(): void;
-  hide(): void;
-  open(): boolean;
-}
-export interface MediaPlayer {
+export interface MediaPlayer extends SeekBarParts {
   node: PageNode;
   book: Book;
   page: Page;
@@ -126,35 +126,23 @@ export interface MediaPlayer {
   url: string | null;
   res: MediaResource | null;
   stamp: string | null;
-  timer: number;
+  loadId: number;
+  mountId: number;
   wantPlay: boolean;
   userPaused: boolean;
   done: boolean;
-  narrow: boolean | null;
-  extra: Map<PlayerControl, HTMLButtonElement>;
   by: PlayOrigin | null;
   visible: boolean;
-  hop: boolean;
   _line: { d: Seconds | null; a: Seconds | undefined; b: Seconds | undefined; tl: MediaTimeline } | null;
-  posEvery: number;
   screen: HTMLDivElement | null;
-  lifted: boolean;
   subs: HTMLDivElement | null;
   big: HTMLSpanElement | null;
   fail: HTMLDivElement | null;
+  note: HTMLDivElement | null;
+  spin: HTMLElement | null;
   card: HTMLDivElement | null;
-  art: HTMLSpanElement | null;
   wave: WaveController | null;
-  shell: HTMLDivElement | null;
-  bar: HTMLDivElement | null;
-  fill: HTMLElement | null;
-  knob: HTMLElement | null;
-  timeEl: HTMLSpanElement | null;
-  clockEl: TimeBox | null;
-  play: HTMLButtonElement | null;
-  more: HTMLButtonElement | null;
-  pop: HTMLDivElement | null;
-  moreH: MorePopHandle | null;
+  clockEl: TimeBox;
 }
 
 export interface ReadFocus {
@@ -179,10 +167,10 @@ export interface MediaStage {
 }
 export interface MediaSurfaceOptions {
   player(el: Element): MediaPlayer | null;
-  seek?(e: PointerEvent, p: MediaPlayer): boolean;
-  play?(el: Element, p: MediaPlayer): boolean;
+  gestures?: boolean;
+  seek?(e: PointerEvent): boolean;
+  play?(el: Element, p: MediaPlayer, at: PointerEvent | null): boolean;
   width?(p: MediaPlayer): Element;
-  scroll?(p: MediaPlayer): boolean;
   hud?(p: MediaPlayer): MediaHud;
   press?(p: MediaPlayer): void;
   tap?: boolean;
@@ -192,23 +180,29 @@ export interface MediaFollowApi {
   bind(btn: HTMLElement): void;
 }
 export interface MediaSubsApi {
+  state(p: MediaPlayer): { disabled: boolean; pressed: boolean; label: string; menu: boolean };
+  anchor(p: MediaPlayer | null, el: HTMLElement): void;
+  press(p: MediaPlayer, el: HTMLElement): void;
+  release(el: HTMLElement): void;
   cues(p: MediaPlayer): readonly MediaCue[] | null;
-  open(p: MediaPlayer, cue?: Element | null): boolean;
+  open(p: MediaPlayer): boolean;
 }
 export interface MediaRunApi {
   playable(page: Page | null | undefined): boolean;
   first(): Page | null;
   play(page: Page, by?: PlayOrigin, fresh?: boolean): void;
+  autoplays(page: Page): boolean;
   busy(): boolean;
   state(page: Page): RunMediaState;
   pause(): void;
+  handover(): void;
 }
 
-export type QueueEdge = 'top' | 'bottom';
+export type QueueEdge = ListEdge;
 export type QueueJoin = 'up' | 'down' | 'both' | null;
 export type QueueMarkKind = 'none' | 'mark';
-export type QueueBookArrange = 'nameAsc' | 'nameDesc' | 'timeAsc' | 'timeDesc' | 'shelf';
-export type QueueFileArrange = 'nameAsc' | 'nameDesc' | 'timeAsc' | 'timeDesc' | 'pages';
+export type QueueBookArrange = BookArrange;
+export type QueueFileArrange = FileArrange;
 export interface QueueEntry {
   book: Book;
   name: PageName;
@@ -229,53 +223,46 @@ export interface QueueTrackInfo {
   playing: boolean;
   by: PlayOrigin;
 }
-export interface FavoriteSummary {
-  id: string;
-  name: string;
-  count: number;
-}
-export interface FavoriteCurrent {
-  id: string;
-  name: string;
-  modified: boolean;
-}
-export interface QueueFavoritesApi {
-  list(): FavoriteSummary[];
-  defaultName(): string;
-  save(name?: string | null): FavoriteSummary | null;
-  load(id: string): boolean;
-  rename(id: string, name?: string | null): boolean;
-  remove(id: string): boolean;
-  update(id?: string): boolean;
-  leave(): boolean;
-  current(): FavoriteCurrent | null;
+export type { TempPlaylistInfo, FavoriteSummary, FavoriteCurrent };
+export interface QueueFavoritesApi extends ListSwitchApi {
+  source(): string;
+  tempId(): string;
+  named(): readonly FavoritePlaylist[];
+  busyIds(): Promise<Set<string>>;
+  flush(): void;
 }
 export interface MediaQueueApi {
   items(): QueueItemView[];
   track(): QueueTrackInfo | null;
   playing(): boolean;
+  resume(item: MediaFileRef, time?: Seconds): void;
   play(item: MediaFileRef | null | undefined, opts?: { time?: Seconds | null }): void;
+  opening(item: MediaFileRef): void;
   toggle(): void;
   step(d: number): void;
   prev(): void;
   next(): void;
   canStep(d: number): boolean;
+  peek(d: number): QueueEntry | null;
+  start(): void;
   remove(item: MediaFileRef | null | undefined): void;
+  removeAll(list: readonly MediaFileRef[]): void;
   addBook(book: Book | null | undefined): number;
   locate(item?: MediaFileRef | null): void;
-  toEdge(item: MediaFileRef | null | undefined, edge: QueueEdge): boolean;
-  bookToEdge(item: MediaFileRef | null | undefined, edge: QueueEdge): boolean;
-  arrangeBooks(kind: QueueBookArrange): Promise<boolean>;
-  arrangeFiles(kind: QueueFileArrange): Promise<boolean>;
+  move(list: readonly MediaFileRef[], to: QueueEdge | number): boolean;
+  arrangeBooks(kind: QueueBookArrange, picked?: readonly MediaFileRef[]): Promise<boolean>;
+  arrangeFiles(kind: QueueFileArrange, picked?: readonly MediaFileRef[]): Promise<boolean>;
   clear(): boolean;
   remap(book: BookId, map: ReadonlyMap<PageName, PageName | null>): void;
   readonly scope: PlayScope;
   readonly types: MediaKind[];
   readonly marked: boolean;
+  readonly grouped: boolean;
   filtering(): boolean;
   setScope(v: PlayScope): void;
   setTypes(v: readonly MediaKind[]): void;
   setMarked(b: boolean): void;
+  setGrouped(b: boolean): void;
   favorites: QueueFavoritesApi;
 }
 
@@ -297,33 +284,32 @@ export interface MediaSelectEvent {
   player?: MediaPlayer | null;
   auto?: boolean;
   inView?: boolean;
-  full?: boolean;
 }
 export interface MediaState {
   players: Map<Element, MediaPlayer>;
   times: WeakMap<Page, Seconds>;
   controls: PlayerControl[];
   decorators: PlayerDecorator[];
-  failedPages: WeakSet<Page>;
   track: MediaPlayer | null;
   api: PlayerApiCore;
-  playable(page: Page | null | undefined): boolean;
+  playable(page: Page | null | undefined): page is Page;
   all(): MediaPlayer[];
   find(book: Book, page: Page): MediaPlayer | null;
   volume: number;
   muted: boolean;
-  setVolume(v: unknown, hud?: MediaHud | boolean | null): void;
+  setVolume(v: unknown, hud?: MediaHud | null): void;
+  stepVolume(d: number, hud?: MediaHud | null): void;
   setMuted(on: boolean): void;
   volIcon(): VolumeIcon;
   clipOf(p: MediaPlayer | null | undefined): MediaTimeRange | null;
   clipStart(p: MediaPlayer, t: Seconds): Seconds;
-  clipTick(p: MediaPlayer): void;
   clipAim(p: MediaPlayer, from: Seconds, to: Seconds): Seconds | null;
   savedPos(book: Book | null | undefined, page: Page): Seconds;
   resume(book: Book | null | undefined, page: Page): Seconds;
   rest(page: Page, t: Seconds): void;
   forget(page: Page): void;
-  remember(p: MediaPlayer, t: Seconds): void;
+  remember(p: MediaPlayer, phase: 'begin' | 'play' | 'pause' | 'ended' | 'position'): void;
+  goto(book: Book, page: Page, t: Seconds): void;
   hud: MediaHud;
   makeHud(host: HudHost): MediaHud;
   makeBar(get: () => MediaPlayer | null): SeekBarParts;
@@ -338,50 +324,44 @@ export interface MediaState {
   ): string;
   button(name: string, label: string, action: (e: MouseEvent) => unknown, cls?: string): HTMLButtonElement;
   build(node: PageNode | null, book: Book, page: Page, kind: MediaKind): MediaPlayer;
-  layoutControls(p: MediaPlayer): void;
-  fitter: ResizeObserver;
-  sizeTime(p: MediaPlayer): void;
   progress(p: MediaPlayer, at?: Seconds): void;
   render(p: MediaPlayer): void;
   decorate(p: MediaPlayer): void;
   refreshAll(): void;
-  full: MediaPlayer | null;
-  fullscreen(p: MediaPlayer): void;
-  leaveFull(): void;
-  follow(old: MediaPlayer | null, p: MediaPlayer | null): void;
   moveTo(p: MediaPlayer, t: Seconds, opts?: { snap?: boolean }): Seconds;
   seek(p: MediaPlayer, t: Seconds): void;
   selfSeek(p: MediaPlayer, t: Seconds): void;
-  events(p: MediaPlayer): void;
+  posterEvent(p: MediaPlayer, event: 'reset' | 'meta' | 'seeking' | 'play'): void;
   load(p: MediaPlayer): Promise<void>;
   unload(p: MediaPlayer): void;
   dispose(p: MediaPlayer): void;
-  start(p: MediaPlayer): void;
+  start(p: MediaPlayer, opts?: { replay?: boolean; hop?: boolean }): void;
+  lack(p: MediaPlayer, what: 'picture' | 'sound' | null): void;
   fix: { meta(p: MediaPlayer): void; release(p: MediaPlayer): void; volume(): void };
   stage: MediaStage;
   hosted(p: MediaPlayer | null | undefined): boolean;
   host(p: MediaPlayer, node: PageNode): void;
-  lift(p: MediaPlayer | null): void;
-  unlift(p: MediaPlayer | null): void;
   playerOf(node: Element | null | undefined): MediaPlayer | null;
   letGo(p: MediaPlayer): void;
   unpark(p: MediaPlayer): void;
   seat(p: MediaPlayer): void;
-  chooseStage(p: MediaPlayer | null, page: boolean): void;
+  chooseStage(): void;
   stageChanged(): void;
-  select(p: MediaPlayer | null, type?: string, opts?: { stay?: boolean; page?: boolean }): void;
+  select(p: MediaPlayer | null, type?: string, opts?: { stay?: boolean }): void;
   release(p: MediaPlayer): void;
   after(e: MediaSelectEvent): void;
   stop(): void;
   inView(p: MediaPlayer): boolean;
-  target(): ReadFocus | null;
-  current(): MediaPlayer | null;
   here(): MediaPlayer | null;
   pick(): MediaPlayer | null;
   focusFile(): ReadFocus | null;
   land(i: number, to?: number | null): void;
+  cue(i: number): void;
+  settleFocus(from?: number): void;
   focusSoon(): void;
   autoplayOn(): boolean;
+  cancelAuto(): void;
+  manual(): void;
   axisOf(p: MediaPlayer): MediaTimeline;
   axisGo(tl: MediaTimeline, u: Seconds, p: MediaPlayer): void;
   hold: {
@@ -389,18 +369,19 @@ export interface MediaState {
     stop(): void;
   };
   press(p: MediaPlayer, from?: PressFrom): void;
+  wake(p: MediaPlayer): void;
   mark(): void;
   markNow(): void;
   on(p: MediaPlayer): boolean;
   pause(p: MediaPlayer): void;
   changed(): void;
   notify(p: MediaPlayer, type: MediaNotifyType): void;
-  finished(p: MediaPlayer): void;
+  finished(p: MediaPlayer, failed: boolean): void;
   claim(p: MediaPlayer): void;
   trail(old: MediaPlayer | null): void;
-  inFront(tr: MediaFileRef): boolean;
-  leftFull(first: MediaPlayer | null): boolean;
-  proceed(p: MediaPlayer): void;
+  watching(p: MediaPlayer | null): boolean;
+  hudAt(el: Element): MediaHud;
+  proceed(p: MediaPlayer, failed?: boolean): void;
   ensure(p: MediaPlayer): boolean | void;
   routeItems(): MediaFileRef[];
   playItem(book: Book, page: Page, opts?: { time?: Seconds | null; play?: boolean; hop?: boolean }): MediaPlayer | null;
@@ -410,22 +391,21 @@ export interface MediaState {
 }
 
 export interface MediaApi {
-  current(): MediaPlayer | null;
   here(): MediaPlayer | null;
   track(): MediaPlayer | null;
   stage: MediaStage;
   focus(): ReadFocus | null;
   land(i: number, to?: number | null): void;
+  cue(i: number): void;
+  settleFocus(from?: number): void;
   noteDuration(book: Book, page: Page, d: Seconds): void;
   hud(host: HudHost): MediaHud;
   goto(book: Book, page: Page, s: Seconds): void;
   press(x: MediaPlayer | Element | null | undefined, from?: PressFrom): void;
-  target(): ReadFocus | null;
-  fullscreen(p: MediaPlayer): void;
-  isFull(p: MediaPlayer | null | undefined): boolean;
   readonly volume: number;
   readonly muted: boolean;
-  setVolume(v: unknown, hud?: MediaHud | boolean | null): void;
+  setVolume(v: unknown, hud?: MediaHud | null): void;
+  stepVolume(d: number, hud?: MediaHud | null): void;
   setMuted(b: boolean): void;
   volIcon(): VolumeIcon;
   step(d: number): void;
@@ -433,7 +413,6 @@ export interface MediaApi {
   hasMedia(book: Book | null | undefined): boolean;
   hasTrack(): boolean;
   run: MediaRunApi;
-  align(d: number, step: number): number | null;
   queue: MediaQueueApi;
   merge: MediaMergeApi;
   subs: MediaSubsApi;
@@ -464,18 +443,10 @@ export interface PlayerApi {
   drawMarks?: (bar: HTMLElement, p: MediaPlayer | null, tl?: MediaTimeline | null, seek?: BarMarkSeek | null) => void;
 }
 
-export interface DeckLook {
-  pressed: boolean;
-  label: string;
-}
 export interface DeckFile {
   book: Book;
   page: Page;
   kind?: PageKind | null;
-}
-export interface DeckMountOptions {
-  keys?: Window | HTMLElement;
-  resize?: boolean;
 }
 export interface DeckViewHandle {
   root: HTMLDivElement;
@@ -487,15 +458,25 @@ export interface DeckFrame {
   can(): boolean;
   rect(): WindowRect;
   apply(r: WindowRect): void;
+  chrome(): WindowSize;
+}
+export interface DeckEnterOptions {
+  newWindow?: boolean;
+  cold?: boolean;
+  paused?: boolean;
+  time?: Seconds;
+}
+export interface DeckOpenOptions {
+  pause?: boolean;
 }
 export interface DeckApi {
   readonly on: boolean;
-  enter(file?: DeckFile | null, resume?: boolean, at?: WindowRect | null): void;
+  enter(file?: DeckFile | null, opts?: DeckEnterOptions): void;
   exit(): void;
-  entry(file?: DeckFile | null): void;
-  look(file?: DeckFile | null): DeckLook;
+  open(file?: DeckFile | null, opts?: DeckOpenOptions): void;
   play(file?: MediaFileRef | null): void;
-  mount(box: HTMLElement, opts?: DeckMountOptions): DeckViewHandle;
+  stage(file?: MediaFileRef | null): Stage;
+  spot(file: MediaFileRef): DOMRect | null;
   frame: DeckFrame;
 }
 
@@ -507,25 +488,13 @@ export interface FileCardInfo {
 export interface FileCardResolved extends FileCardInfo {
   el: HTMLElement;
 }
-export interface FileCardAttachOptions {
-  ready?: (() => boolean) | null;
-}
-export interface FileCardAttachHandle {
-  recheck(): void;
-}
 export interface FileCardInstance {
-  attach(
-    box: HTMLElement,
-    resolve: (target: Element) => FileCardResolved | null,
-    opts?: FileCardAttachOptions,
-  ): FileCardAttachHandle;
+  attach(box: HTMLElement, resolve: (target: Element) => FileCardResolved | null): void;
   show(el: HTMLElement | null | undefined, info: FileCardInfo | null | undefined): void;
   hide(): void;
   current(): HTMLElement | null;
 }
-export interface FileCardApi extends FileCardInstance {
-  thumbed(): FileCardInstance;
-}
+export interface FileCardApi extends FileCardInstance {}
 
 export interface MergeNextTarget {
   book: Book;
@@ -536,7 +505,11 @@ export interface MergeNextTarget {
 export interface MediaCtx {
   media: MediaApi;
   player: PlayerApi;
-  mediaTile(page: Page, book?: Book | null): HTMLElement;
+  artwork: {
+    look(book: Book, page: Page): Promise<boolean>;
+    skip(book: Book, page: Page): boolean;
+    watch(el: Element, book: Book, page: Page): void;
+  };
   pageHold: {
     start(d: number, p?: MediaPlayer | null, hud?: MediaHud): boolean;
     stop(): void;

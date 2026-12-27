@@ -1,22 +1,20 @@
 import { t } from '../core/locale.ts';
 import type { HoldRing } from './types.ts';
+import { raiseNotices, topNoticeHost } from './noticelayer.ts';
+import { setTip } from './tooltip.ts';
 
-type FadeElement = HTMLElement & { fadeTimer?: number };
+type FadeElement = HTMLElement & { fadeTimer?: number; fadeTok?: number };
 
 const all = <T extends HTMLElement = HTMLElement>(root: ParentNode, sel: string): NodeListOf<T> =>
   root.querySelectorAll<T>(sel);
 
 export const $ = <T extends Element = HTMLElement>(id: string): T => document.getElementById(id) as unknown as T,
   main = $('reader'),
-  nav = $('preview'),
   shelf = $<HTMLDialogElement>('shelf');
 export function localizeTree(root: ParentNode = document): void {
   for (const el of all(root, '[data-t]')) el.textContent = t(el.dataset.t!);
-  for (const el of all(root, '[data-label]')) {
-    el.title = t(el.dataset.label!);
-    el.setAttribute('aria-label', el.title);
-  }
-  for (const el of all(root, '[data-title]')) el.title = t(el.dataset.title!);
+  for (const el of all(root, '[data-label]')) setLabel(el, t(el.dataset.label!));
+  for (const el of all(root, '[data-title]')) setTip(el, t(el.dataset.title!));
   for (const el of all(root, '[data-aria]')) el.setAttribute('aria-label', t(el.dataset.aria!));
   for (const el of all<HTMLInputElement>(root, '[data-placeholder]')) {
     el.placeholder = t(el.dataset.placeholder!);
@@ -32,6 +30,14 @@ export function make<K extends keyof HTMLElementTagNameMap>(
   if (tag === 'button') (el as HTMLButtonElement).type = 'button';
   if (className) el.className = className;
   if (text != null) el.textContent = text;
+  return el;
+}
+export function svg<K extends 'svg' | 'circle' | 'path'>(
+  tag: K,
+  attrs: Record<string, string>,
+): SVGElementTagNameMap[K] {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
   return el;
 }
 export function icon(name: string): SVGSVGElement {
@@ -58,7 +64,7 @@ export function iconButton(
 export const setIcon = (el: ParentNode, name: string): void =>
   el.querySelector('use')?.setAttribute('href', '#i-' + name);
 export function setLabel(el: HTMLElement, text: string): void {
-  if (el.title !== text) el.title = text;
+  if (el.dataset.tip !== text) el.dataset.tip = text;
   if (el.getAttribute('aria-label') !== text) el.setAttribute('aria-label', text);
 }
 export function pickCheck<T extends Element>(el: T): T {
@@ -67,15 +73,9 @@ export function pickCheck<T extends Element>(el: T): T {
   el.append(check);
   return el;
 }
-export function keepFocus<T extends HTMLElement>(el: T): T {
-  el.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse') e.preventDefault();
-  });
-  return el;
-}
 export const openDialog = (): HTMLDialogElement | null => document.querySelector<HTMLDialogElement>('dialog[open]');
 export function holdRing(): HoldRing {
-  const el = make('div', 'hold'),
+  const el = make('div', 'hold surf'),
     dial = make('span', 'hold-dial'),
     text = make('span', 'hold-text'),
     glyph = icon('bookmark');
@@ -91,8 +91,8 @@ export function holdRing(): HoldRing {
     clearTimeout(timer);
     el.hidden = true;
     void el.offsetWidth;
+    if (!done) el.className = 'hold surf tone-' + (name === 'bm-section' ? 'virt' : 'mark');
     el.classList.toggle('done', done);
-    if (!done) el.classList.toggle('virt', name === 'bm-section');
     glyph.firstElementChild?.setAttribute('href', '#i-' + name);
     text.textContent = label;
     el.hidden = false;
@@ -110,12 +110,49 @@ export function holdRing(): HoldRing {
     },
   };
 }
-let noticeTimer: number | undefined;
-export function say(text: string, ms = 3800): void {
-  clearTimeout(noticeTimer);
-  $('notice').textContent = text;
-  noticeTimer = setTimeout(() => ($('notice').textContent = ''), ms);
+interface NoticeAction {
+  label: string;
+  tip: string;
+  run(): void;
 }
+type Say = (text: string, ms?: number, act?: NoticeAction) => void;
+function noticer(find: () => HTMLElement): Say {
+  let el: HTMLElement | undefined, timer: number | undefined, out: number | undefined;
+  return (text, ms = 3800, act) => {
+    const box = (el ??= find());
+    clearTimeout(timer);
+    clearTimeout(out);
+    box.classList.remove('out');
+    box.textContent = text;
+    if (!text) return;
+    if (act) {
+      const b = make('button', '', act.label);
+      b.dataset.tip = act.tip;
+      b.onmousedown = (e) => e.preventDefault();
+      b.onclick = () => {
+        box.textContent = '';
+        act.run();
+      };
+      box.append(b);
+    }
+    raiseNotices();
+    timer = setTimeout(() => {
+      box.classList.add('out');
+      out = setTimeout(() => {
+        box.textContent = '';
+        box.classList.remove('out');
+      }, EXIT_MS);
+    }, ms);
+  };
+}
+export const say = noticer(() => $('notice'));
+export const sayTop = noticer(() => {
+  const el = make('p', 'notice surf');
+  el.id = 'noticeTop';
+  el.setAttribute('role', 'status');
+  topNoticeHost().prepend(el);
+  return el;
+});
 export const sayKey = (key: string, ms?: number): void => say(t(key), ms);
 export function safe<A extends unknown[]>(fn: (...args: A) => unknown): (...args: A) => Promise<void> {
   return (...args: A) =>
@@ -130,23 +167,54 @@ export function safe<A extends unknown[]>(fn: (...args: A) => unknown): (...args
         }
       });
 }
+const EXIT_MS = 160;
+export function afterMotion(el: Element, cap = 600): Promise<void> {
+  const run = el.getAnimations();
+  if (!run.length) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, cap);
+    void Promise.allSettled(run.map((a) => a.finished)).then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
 export function fade(el: FadeElement, show: boolean): void {
   if (show) {
+    el.fadeTok = (el.fadeTok ?? 0) + 1;
     clearTimeout(el.fadeTimer);
-    el.classList.remove('leaving');
+    el.classList.remove('leaving', 'seated', 'peek');
     el.hidden = false;
     return;
   }
   if (el.hidden || el.classList.contains('leaving')) return;
-  el.classList.add('leaving');
-  el.fadeTimer = setTimeout(() => {
+  if (el.matches('.fx, .edge-bar')) {
+    el.hidden = true;
+    return;
+  }
+  const tok = (el.fadeTok = (el.fadeTok ?? 0) + 1);
+  const done = (): void => {
+    if (el.fadeTok !== tok) return;
+    clearTimeout(el.fadeTimer);
     el.hidden = true;
     el.classList.remove('leaving');
-  }, 170);
+  };
+  el.classList.add('leaving');
+  el.fadeTimer = setTimeout(done, 400);
+  void afterMotion(el, 400).then(done);
 }
-export const showing = (el: HTMLElement): boolean => !el.hidden && !el.classList.contains('leaving');
-export const settled = (el: HTMLElement): boolean =>
-  showing(el) && !el.getAnimations().some((a) => a.playState === 'running' || (a.playState as string) === 'pending');
+export function leavePopover(el: HTMLElement): void {
+  if (!el.matches(':popover-open') || el.classList.contains('leaving')) return;
+  el.classList.add('leaving');
+  void afterMotion(el, 400).then(() => {
+    if (!el.classList.contains('leaving')) return;
+    el.classList.remove('leaving');
+    if (el.matches(':popover-open')) el.hidePopover();
+  });
+}
+export const showing = (el: HTMLElement): boolean =>
+  !el.hidden && !el.classList.contains('leaving') && !el.classList.contains('peek');
+export const floating = (el: HTMLElement): boolean => showing(el) && !el.classList.contains('seated');
 export async function copy(value: string): Promise<void> {
   await navigator.clipboard.writeText(value);
   sayKey('copied');

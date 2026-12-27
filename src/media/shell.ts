@@ -1,30 +1,43 @@
 import type { Book, MediaKind, Page } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type { MediaPlayer, MediaState, PlayerControl, PageNode } from './types.ts';
+import type { MediaPlayer, MediaState, PageNode } from './types.ts';
 import { extend } from '../core/lang.ts';
-import { shownName, stem } from '../core/model.ts';
-import { midName } from '../ui/names.ts';
-import { setIcon, setLabel, keepFocus } from '../ui/dom.ts';
-import { morePop } from '../ui/hoverpop.ts';
-import { audioArt } from './art.ts';
+import { clock } from '../core/model.ts';
+import { filePanel, panelFoot, panelHead } from '../ui/filepanel.ts';
+import { faceOf } from './stage.ts';
 import { wave } from './wave.ts';
 
 extend({
   mvPlay: ['Play', '播放', '再生', '재생'],
   mvPause: ['Pause', '暂停', '一時停止', '일시 정지'],
-  mvMore: ['More controls', '更多控件', 'その他の操作', '더 보기'],
+  mvNoPicture: ["Can't show the picture", '无法显示画面', '映像を表示できません', '화면을 표시할 수 없습니다'],
+  mvNoPictureWhy: [
+    'The video format is not supported, or the file has no picture. Sound still plays.',
+    '视频编码不受支持，或文件没有画面；声音可正常播放',
+    '映像の形式に対応していないか、映像のないファイルです。音声は再生できます',
+    '지원하지 않는 영상 형식이거나 화면이 없는 파일입니다. 소리는 재생됩니다',
+  ],
+  mvConvert: [
+    'Convert it to MP4 (H.264 + AAC) and add it again to play it',
+    '推荐把格式转为 MP4（H.264 + AAC）后再添加播放',
+    'MP4（H.264 + AAC）に変換してから追加することをおすすめします',
+    'MP4(H.264 + AAC)로 변환한 뒤 추가해 재생하는 것을 권장합니다',
+  ],
+  mvNoSound: [
+    "Can't play the sound: audio format not supported",
+    '无法播放声音：音频编码不受支持',
+    '音声を再生できません：対応していない形式です',
+    '소리를 재생할 수 없음: 지원하지 않는 오디오 형식',
+  ],
 });
-const BTN = 32,
-  GAP = 2,
-  PAD = 12,
-  BAR_MIN = 120,
-  BARS = 24;
+const GO = ['play', 'pause'],
+  NOTE = 6000;
 
 export function install(ctx: Ctx, S: MediaState): void {
   const { t, make, icon } = ctx,
-    { players, controls, decorators, api } = S;
+    { players, decorators } = S;
   function button(name: string, label: string, action: (e: MouseEvent) => unknown, cls = ''): HTMLButtonElement {
-    const b = keepFocus(ctx.iconButton(name, label, action, cls));
+    const b = ctx.iconButton(name, label, action, cls);
     b.dataset.nodrag = '';
     return b;
   }
@@ -50,75 +63,44 @@ export function install(ctx: Ctx, S: MediaState): void {
       url: null,
       res: null,
       stamp: null,
-      timer: 0,
+      loadId: 0,
+      mountId: 0,
       wantPlay: false,
       userPaused: false,
       done: false,
-      narrow: null,
-      extra: new Map(),
       by: null,
       visible: false,
-      hop: false,
       _line: null,
-      posEvery: 0,
       screen: null,
-      lifted: false,
       subs: null,
       big: null,
       fail: null,
+      note: null,
+      spin: null,
       card: null,
-      art: null,
       wave: null,
-      shell: null,
-      bar: null,
-      fill: null,
-      knob: null,
-      timeEl: null,
-      clockEl: null,
-      play: null,
-      more: null,
-      pop: null,
-      moreH: null,
+      ...S.makeBar(() => p),
+      clockEl: S.makeTime(() => p, 'mv-time'),
     };
     host.classList.add('media', kind);
     p.subs = make('div', 'mv-subs');
     p.subs.setAttribute('aria-live', 'off');
-    p.big = make('span', 'mv-big');
-    p.big.setAttribute('aria-hidden', 'true');
-    p.big.append(icon('play'));
-    if (kind === 'video') host.replaceChildren(el, poster(p), p.subs, p.big);
-    else {
-      shell(p);
-      const full = shownName(page),
-        name = midName(stem(full.slice(full.lastIndexOf('/') + 1)));
-      name.title = full;
-      name.dataset.nodrag = '';
-      const card = make('div', 'mv-card'),
-        head = make('div', 'mv-head'),
-        eq = make('span', 'mv-eq');
-      eq.setAttribute('aria-hidden', 'true');
-      eq.append(make('i'), make('i'), make('i'), make('i'));
-      head.append(icon('music'), eq, name);
-      const art = audioArt(ctx, make('span'), book, page);
-      const bars = make('span', 'mv-bars');
-      bars.setAttribute('aria-hidden', 'true');
-      for (let i = 0; i < BARS; i++) bars.append(make('i'));
-      p.subs.append(bars);
-      p.wave = wave(p, bars);
-      card.append(head, art, p.subs!, p.shell!);
-      p.card = card;
-      p.art = art;
-      host.replaceChildren(card, el, p.big);
-    }
+    if (kind === 'video') {
+      p.big = make('span', 'mv-big');
+      p.big.setAttribute('aria-hidden', 'true');
+      p.big.append(icon('play'));
+      const rail = make('div', 'mv-rail'),
+        panel = make('div', 'mv-panel surf');
+      panel.append(panelHead(page), panelFoot(GO, p.bar, p.clockEl.box));
+      rail.append(panel);
+      host.replaceChildren(el, poster(p), p.subs, p.big, rail);
+    } else host.replaceChildren(audioPanel(p, p.subs), el);
     p.fail = make('div', 'mv-fail');
-    p.fail.dataset.nodrag = '';
     p.fail.hidden = true;
     host.append(p.fail);
     el.volume = S.volume;
     el.muted = S.muted;
-    el.defaultPlaybackRate = el.playbackRate = ctx.transport.playRate;
-    S.events(p);
-    posterEvents(p);
+    el.defaultPlaybackRate = el.playbackRate = ctx.transport.speed(kind);
     if (node) {
       node._dispose = () => S.letGo(p);
       players.set(node, p);
@@ -127,18 +109,35 @@ export function install(ctx: Ctx, S: MediaState): void {
     render(p);
     return p;
   }
+  S.lack = (p, what) => {
+    p.note?.remove();
+    p.note = null;
+    if (!what) return;
+    const sound = what === 'sound';
+    const note = (p.note = make('div', 'mv-note no-' + what));
+    note.setAttribute('role', 'status');
+    note.append(icon(sound ? 'volume-x' : 'film'), make('strong', '', t(sound ? 'mvNoSound' : 'mvNoPicture')));
+    if (sound) setTimeout(() => p.note === note && S.lack(p, null), NOTE);
+    else note.append(make('small', '', t('mvNoPictureWhy')), make('small', '', t('mvConvert')));
+    faceOf(p).append(note);
+  };
   interface Poster {
     img: HTMLImageElement;
     fresh: boolean;
     shown: boolean;
+    resumed: boolean;
+    fetching: number;
   }
   const posters = new WeakMap<MediaPlayer, Poster>();
   const showPoster = (s: Poster): void => void (s.img.hidden = !(s.fresh && s.shown));
   function fetchPoster(p: MediaPlayer, s: Poster): void {
+    const { book, page } = p,
+      token = ++s.fetching;
     void ctx.frames
-      .cached(p.book, p.page)
+      .cached(book, page)
       .then((th) => {
-        if (!th || !s.fresh || s.img.src === th.url) return;
+        if (!th || !s.fresh || s.img.src === th.url || s.fetching !== token || p.book !== book || p.page !== page)
+          return;
         s.img.onload = () => {
           s.shown = true;
           showPoster(s);
@@ -152,131 +151,61 @@ export function install(ctx: Ctx, S: MediaState): void {
     img.alt = '';
     img.draggable = false;
     img.hidden = true;
-    const s: Poster = { img, fresh: true, shown: false };
+    const s: Poster = { img, fresh: true, shown: false, resumed: false, fetching: 0 };
     posters.set(p, s);
     fetchPoster(p, s);
     return img;
   }
-  function posterEvents(p: MediaPlayer): void {
-    const s = posters.get(p),
-      { el } = p;
+  S.posterEvent = (p, event) => {
+    const s = posters.get(p);
     if (!s) return;
-    const done = (): void => {
-      s.fresh = false;
-      showPoster(s);
-    };
-    let resumed = false;
-    el.addEventListener('loadedmetadata', () => (resumed = el.seeking));
-    el.addEventListener('seeking', () => {
-      if (resumed) resumed = false;
-      else done();
-    });
-    el.addEventListener('play', done);
-    el.addEventListener('emptied', () => {
-      if (p.state !== 'idle' || s.fresh) return;
+    if (event === 'meta') {
+      s.resumed = p.el.seeking;
+      return;
+    }
+    if (event === 'reset') {
+      s.resumed = false;
       s.fresh = true;
-      showPoster(s);
       if (!s.shown) fetchPoster(p, s);
-    });
-  }
+    } else if (event === 'seeking' && s.resumed) {
+      s.resumed = false;
+      return;
+    } else s.fresh = false;
+    showPoster(s);
+  };
   ctx.on('thumbs', (keys) => {
     for (const p of S.all()) {
       const s = posters.get(p);
       if (s?.fresh && ctx.frames.touches(p.book, p.page, keys)) fetchPoster(p, s);
     }
   });
-  function shell(p: MediaPlayer): void {
-    const s = make('div', 'mv-shell'),
-      { bar, fill, knob } = S.makeBar(() => p),
-      clockEl = S.makeTime(() => p, 'mv-time');
-    const play = button('play', t('mvPlay'), () => S.press(p, 'page'), 'mv-play');
-    const more = button('more', t('mvMore'), () => {}, 'mv-more'),
-      pop = make('div', 'mv-pop');
-    pop.dataset.nodrag = '';
-    more.hidden = true;
-    const moreH = morePop(more, pop);
-    Object.assign(p, { shell: s, bar, fill, knob, timeEl: clockEl.box, clockEl, play, more, pop, moreH });
-    s.append(play, bar, clockEl.box, more, pop);
-    layoutControls(p);
-  }
-  function extraButton(p: MediaPlayer, c: PlayerControl): HTMLButtonElement {
-    let b = p.extra.get(c);
-    if (!b) {
-      const nb: HTMLButtonElement = button(c.icon, t(c.label), () => c.click?.(p, api, nb), 'mv-x');
-      b = nb;
-      b.dataset.control = c.id;
-      p.extra.set(c, b);
-    }
-    return b;
-  }
-  function secondary(p: MediaPlayer): Array<{ node: HTMLButtonElement; w: number; order: number }> {
-    const list: Array<{ node: HTMLButtonElement; w: number; order: number }> = [];
-    for (const c of controls)
-      if (c.card !== false && (!c.kinds || c.kinds.includes(p.kind))) {
-        const b = extraButton(p, c);
-        if (c.secondary === false) continue;
-        list.push({ node: b, w: BTN, order: c.order ?? 50 });
-      }
-    return list.sort((a, b) => a.order - b.order);
-  }
-  function primaryExtra(p: MediaPlayer): HTMLButtonElement[] {
-    return controls
-      .filter((c) => c.secondary === false && c.card !== false && (!c.kinds || c.kinds.includes(p.kind)))
-      .map((c) => p.extra.get(c))
-      .filter((b): b is HTMLButtonElement => !!b);
-  }
-  function layoutControls(p: MediaPlayer): void {
-    if (!p.shell) return;
-    const sec = secondary(p),
-      W = p.shell.clientWidth,
-      extra = primaryExtra(p);
-    const fixed = PAD + BTN + p.timeEl!.offsetWidth + BTN + extra.length * BTN + BAR_MIN + GAP * (4 + extra.length);
-    const need = fixed + sec.reduce((n, x) => n + x.w + GAP, 0),
-      narrow = W > 0 && W < need;
-    p.more!.before(...extra);
-    if (narrow) {
-      p.pop!.append(...sec.map((x) => x.node));
-      p.more!.hidden = false;
-    } else {
-      p.more!.before(...sec.map((x) => x.node));
-      p.more!.hidden = true;
-      p.moreH!.hide();
-    }
-    p.narrow = narrow;
-    p.shell.classList.toggle('narrow', narrow);
-    renderControls(p);
-  }
-  const fitter = new ResizeObserver((entries) => {
-    for (const e of entries) {
-      const p = players.get(e.target.closest('.page') as Element);
-      if (p) layoutControls(p);
-    }
-  });
-  function sizeTime(p: MediaPlayer): void {
-    if (p.clockEl?.size(api.duration(p))) layoutControls(p);
+  function audioPanel(p: MediaPlayer, subs: HTMLElement): HTMLDivElement {
+    const bars = make('span', 'mv-bars'),
+      glow = make('span', 'mv-glow'),
+      art = make('span'),
+      { card, glass, cover, foot } = filePanel(p.page, art, GO, p.bar, p.clockEl.box);
+    bars.setAttribute('aria-hidden', 'true');
+    subs.append(bars);
+    p.wave = wave(p, bars, glow, () => parseFloat(p.knob.style.left) / 100 || 0);
+    ctx.pic.show(art, p.book, p.page);
+    ctx.pic.show(glass, p.book, p.page, { fog: true });
+    (foot.firstElementChild as HTMLElement).onclick = () => S.press(p, 'page');
+    foot.dataset.nodrag = '';
+    cover.before(glow);
+    foot.before(subs);
+    return (p.card = card);
   }
   function progress(p: MediaPlayer, at?: number): void {
-    if (p.bar) p.clockEl!.text.textContent = S.paintBar(p, p, at);
-  }
-  function renderControls(p: MediaPlayer): void {
-    for (const [c, b] of p.extra) {
-      const s = c.state?.(p, api, b) ?? {};
-      b.disabled = !!s.disabled;
-      if (s.pressed != null) b.setAttribute('aria-pressed', String(!!s.pressed));
-      if (s.icon) setIcon(b, s.icon);
-      setLabel(b, t(s.label ?? c.label));
-    }
+    S.paintBar(p, p, at);
+    p.clockEl.text.textContent = p.left == null ? '-:--' : '-' + clock(p.left);
   }
   function render(p: MediaPlayer): void {
     const on = !p.el.paused && p.state === 'ready';
-    if (p.play) {
-      setIcon(p.play, on ? 'pause' : 'play');
-      setLabel(p.play, t(on ? 'mvPause' : 'mvPlay'));
-    }
     p.node.classList.toggle('playing', on);
+    for (const el of p.node.querySelectorAll('.mv-go, .mv-cover'))
+      el.setAttribute('aria-label', t(on ? 'mvPause' : 'mvPlay'));
     p.wave?.kick();
-    p.clockEl?.sync(p);
-    renderControls(p);
+    p.clockEl.sync(p);
     progress(p);
   }
   function decorate(p: MediaPlayer): void {
@@ -289,31 +218,15 @@ export function install(ctx: Ctx, S: MediaState): void {
     progress(p);
   }
   function refreshAll(): void {
-    for (const p of S.all()) {
-      renderControls(p);
-      decorate(p);
-    }
+    for (const p of S.all()) decorate(p);
     ctx.emit('media', 'controls');
   }
   ctx.on('lang', () => {
     for (const p of S.all()) {
-      if (p.bar) {
-        p.bar.setAttribute('aria-label', t('mvSeek'));
-        setLabel(p.more!, t('mvMore'));
-        p.clockEl!.labels();
-      }
+      p.bar.setAttribute('aria-label', t('mvSeek'));
+      p.clockEl.labels();
       render(p);
     }
   });
-  Object.assign(S, {
-    button,
-    build,
-    layoutControls,
-    fitter,
-    sizeTime,
-    progress,
-    render,
-    decorate,
-    refreshAll,
-  });
+  Object.assign(S, { button, build, progress, render, decorate, refreshAll });
 }

@@ -6,7 +6,8 @@ import { hue } from '../core/match.ts';
 import { liveFix, rulesFor } from '../core/filename.ts';
 import { extend } from '../core/lang.ts';
 import { tagsOf, normTag } from './criteria.ts';
-import { $ as byId } from '../ui/dom.ts';
+import { $ as byId, setLabel } from '../ui/dom.ts';
+import { requireSaved } from '../core/books.ts';
 import { modal } from '../ui/dialog.ts';
 import { toolsState } from '../reader/shell.ts';
 import { bookName } from '../ui/virtmark.ts';
@@ -18,11 +19,11 @@ interface Suggestion extends TagCount {
 
 extend({
   tagRecent: ['Recent', '最近', '最近', '최근'],
-  tagHint: [
-    '↑ ↓ to choose · Enter to add',
-    '↑ ↓ 选择 · 回车添加',
-    '↑ ↓ で選択 · Enter で追加',
-    '↑ ↓ 선택 · Enter 추가',
+  tagFill: [
+    'Add “{tag}” to all {n} books',
+    '给全部 {n} 本加上「{tag}」',
+    '{n} 冊すべてに「{tag}」を付ける',
+    '{n}권 모두에 「{tag}」 추가',
   ],
 });
 export function install(ctx: Ctx, S: ShelfState): void {
@@ -37,7 +38,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
     id: 'renameBook',
     titleId: 'renameTitle',
     titleKey: 'rename',
-    html: `<form id="renameForm" class="tag-form"><input id="renameInput" autocomplete="off" maxlength="200" data-placeholder="renameHolder"><button class="icon-btn primary" type="submit" data-label="renameSave"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button></form><p id="renameHint" class="tag-book"></p>`,
+    html: `<form id="renameForm" class="tag-form"><input id="renameInput" autocomplete="off" maxlength="200"><button class="icon-btn primary" type="submit" data-label="renameSave"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button></form><p id="renameHint" class="tag-book"></p>`,
   });
   function allTags(filter: (book: Book) => boolean = () => true): Array<[string, TagCount]> {
     const counts = new Map<string, TagCount>();
@@ -73,7 +74,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
     return el;
   }
 
-  let tagging: Book | null = null,
+  let tagging: readonly Book[] = [],
     hl = -1,
     sugs: Suggestion[] = [],
     sugOff = false;
@@ -81,19 +82,30 @@ export function install(ctx: Ctx, S: ShelfState): void {
     const r = get('recentTags', []);
     return Array.isArray(r) ? r.filter((x) => typeof x === 'string') : [];
   };
-  function editTags(b: Book): void {
-    tagging = b;
+  function editTags(list: readonly Book[]): void {
+    tagging = list;
     hl = -1;
     sugOff = false;
-    bookName($('tagBook'), ctx.title(b), ctx.virtual.is(b));
+    if (list.length > 1) bookName($('tagBook'), fmt('bulkPicked', { n: list.length }));
+    else bookName($('tagBook'), ctx.title(list[0]), ctx.virtual.is(list[0]));
     $<HTMLInputElement>('tagInput').value = '';
     drawTagEditor();
     $<HTMLDialogElement>('tagEditor').showModal();
     $<HTMLInputElement>('tagInput').focus();
   }
+  function present(): Map<string, TagCount> {
+    const out = new Map<string, TagCount>();
+    for (const b of tagging)
+      for (const tag of tagsOf(b)) {
+        const k = normTag(tag),
+          had = out.get(k);
+        out.set(k, { tag: had?.tag ?? tag, n: (had?.n ?? 0) + 1 });
+      }
+    return out;
+  }
   const lastPart = (v: string) => v.split(/[,，、#]/).pop() as string;
   function suggestions(): Suggestion[] {
-    const have = new Set(tagsOf(tagging!).map(normTag)),
+    const have = present(),
       q: string = normTag(lastPart($<HTMLInputElement>('tagInput').value)),
       all = allTags().filter(([k]) => !have.has(k));
     if (!q) {
@@ -123,18 +135,28 @@ export function install(ctx: Ctx, S: ShelfState): void {
     return pre.concat(mid).slice(0, 30);
   }
   function drawTagEditor() {
-    const b = tagging;
-    if (!b) return;
-    const input = $<HTMLInputElement>('tagInput');
+    if (!tagging.length) return;
+    const input = $<HTMLInputElement>('tagInput'),
+      all = tagging.length;
     $('tagList').replaceChildren(
-      ...tagsOf(b).map((x: string) =>
-        chip(x, {
+      ...[...present()].map(([k, { tag, n }]) => {
+        const el = chip(tag, {
           remove: safe(async () => {
-            b.tags = tagsOf(b).filter((y: string) => y !== x);
-            await saveTags(b);
+            const has = tagging.filter((b) => tagsOf(b).some((y) => normTag(y) === k));
+            for (const b of has) b.tags = tagsOf(b).filter((y) => normTag(y) !== k);
+            await saveTags(has);
           }),
-        }),
-      ),
+        });
+        if (n < all) {
+          const fill = make('button', 'tag-part', tag);
+          fill.type = 'button';
+          fill.append(make('small', '', n + '/' + all));
+          setLabel(fill, fmt('tagFill', { tag, n: all }));
+          fill.onclick = safe(() => addTags(tag));
+          el.firstChild!.replaceWith(fill);
+        }
+        return el;
+      }),
     );
     sugs = suggestions();
     if (hl >= sugs.length) hl = sugs.length - 1;
@@ -155,7 +177,6 @@ export function install(ctx: Ctx, S: ShelfState): void {
         return row;
       }),
     );
-    if (sugs.length) box.append(make('p', 'sug-hint', t('tagHint')));
     if (hl >= 0 && !box.hidden) {
       input.setAttribute('aria-activedescendant', 'tag-sug-' + hl);
       box.children[hl]?.scrollIntoView({ block: 'nearest' });
@@ -170,19 +191,21 @@ export function install(ctx: Ctx, S: ShelfState): void {
     return addTags(parts.join(','));
   }
   async function addTags(raw: string): Promise<void> {
-    const b = tagging;
-    if (!b) return;
-    const known = new Map(allTags().map(([k, { tag }]) => [k, tag])),
+    if (!tagging.length) return;
+    const changed = new Set<Book>(),
+      known = new Map(allTags().map(([k, { tag }]) => [k, tag])),
       added: string[] = [];
     for (let x of raw
       .split(/[,，、#]/)
       .map((s: string) => s.trim())
       .filter(Boolean)) {
       x = known.get(normTag(x)) ?? x;
-      if (!tagsOf(b).some((y: string) => normTag(y) === normTag(x))) {
+      const lacks = tagging.filter((b) => !tagsOf(b).some((y) => normTag(y) === normTag(x)));
+      for (const b of lacks) {
         b.tags = [...tagsOf(b), x];
-        added.push(x);
+        changed.add(b);
       }
+      if (lacks.length) added.push(x);
     }
     if (added.length) {
       const r = recentTags().filter((x) => !added.some((y) => normTag(y) === normTag(x)));
@@ -190,13 +213,14 @@ export function install(ctx: Ctx, S: ShelfState): void {
     }
     $<HTMLInputElement>('tagInput').value = '';
     hl = -1;
-    await saveTags(b);
+    await saveTags([...changed]);
     $<HTMLInputElement>('tagInput').focus();
   }
-  async function saveTags(b: Book): Promise<void> {
-    await ctx.persist(b);
+  async function saveTags(list: Book[]): Promise<void> {
+    if (list.length) requireSaved(await ctx.persistFields(list, ['tags']));
     drawTagEditor();
-    S.cardChanged(b);
+    if (list.length === 1) S.cardChanged(list[0]);
+    else if (list.length) S.draw();
   }
   $('tagForm').onsubmit = (e) => {
     e.preventDefault();
@@ -228,13 +252,15 @@ export function install(ctx: Ctx, S: ShelfState): void {
     }
   };
   $<HTMLDialogElement>('tagEditor').addEventListener('close', () => {
-    if (!$<HTMLDialogElement>('tagEditor').open) tagging = null;
+    if (!$<HTMLDialogElement>('tagEditor').open) tagging = [];
   });
   let renaming: Book | null = null;
   function editName(b: Book): void {
     renaming = b;
     $<HTMLInputElement>('renameInput').value = ctx.title(b);
-    $('renameHint').textContent = fmt('renameHint', { name: b.title ?? t('loose') });
+    const old = b.title ?? t('loose');
+    $<HTMLInputElement>('renameInput').placeholder = old;
+    $('renameHint').textContent = fmt('renameHint', { name: old });
     $<HTMLDialogElement>('renameBook').showModal();
     $<HTMLInputElement>('renameInput').select();
   }
@@ -262,7 +288,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
       if (!b) return;
       if (v && v !== (b.title ?? t('loose'))) b.name = v;
       else delete b.name;
-      await ctx.persist(b);
+      if (!(await ctx.persist(b)).ok) return;
       $<HTMLDialogElement>('renameBook').close();
       toolsState();
       S.changed();

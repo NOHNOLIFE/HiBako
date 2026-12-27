@@ -1,10 +1,13 @@
-import { SLOP, START, END, velocity, glide, stack, resample, steady } from '../core/fling.ts';
-import type { PointerSample, SteadyState } from '../core/fling.ts';
-import { direction } from '../core/scrub.ts';
+import { lockAxis, slopOf } from '../core/press.ts';
+import type { PointerSample } from '../core/fling.ts';
+import { swallowClick } from './press.ts';
+import { sampleOf, slider } from './slide.ts';
+import type { Hold, Track } from './slide.ts';
 
 export interface SidewaysSession {
   el: Element;
   fixed?: boolean;
+  track?: Track;
   move(dx: number, dy: number): void;
   end(): void;
   cancel(): void;
@@ -13,10 +16,6 @@ export interface SidewaysHandler {
   grab(e: PointerEvent): SidewaysSession | null;
 }
 
-interface AxisCarry {
-  x: number;
-  y: number;
-}
 interface SavedMenu {
   target: EventTarget | null;
   init: MouseEventInit;
@@ -32,45 +31,19 @@ interface Gesture {
   btn: HTMLButtonElement | null;
   mode: 'seek' | 'scroll' | 'idle' | null;
   cancelled: boolean;
-  x0: number;
-  y0: number;
-  ax: number;
-  ay: number;
-  sx: SteadyState;
-  sy: SteadyState;
+  wait: boolean;
+  from: PointerSample;
+  hold: Hold;
   moved: boolean;
   held: Element | null;
-  carry: AxisCarry;
-  frame: number;
-  samples: PointerSample[];
-}
-interface Flight {
-  x: Element | null;
-  y: Element | null;
-  vx: number;
-  vy: number;
-  t: number;
-  carry: AxisCarry;
-  frame: number;
-  pend: AxisCarry;
-}
-interface CaughtFlight {
-  x: Element | null;
-  y: Element | null;
-  vx: number;
-  vy: number;
-  t: number;
 }
 
-const CHAIN = 500;
-
-const BLOCK = [
+const CONTROL = [
   'input',
   'textarea',
   'select',
   'option',
   '[contenteditable]:not([contenteditable="false"])',
-  'a[href]',
   '[role="slider"]',
   '[role="scrollbar"]',
   '[role="separator"]',
@@ -78,24 +51,33 @@ const BLOCK = [
   '[role="spinbutton"]',
   'progress',
   'meter',
-  '[data-nodrag]',
 ].join(',');
+const BLOCK = CONTROL + ',a[href],[data-nodrag]';
 const SCROLLS = /^(auto|scroll|overlay)$/;
-let gesture: Gesture | null = null,
-  flight: Flight | null = null,
-  caught: CaughtFlight | null = null;
+let gesture: Gesture | null = null;
+const slides = slider();
+export const stop = slides.stop,
+  hold = slides.hold;
 const sides: SidewaysHandler[] = [];
 export function sideways(handler: SidewaysHandler): void {
   sides.push(handler);
 }
-
-export function stop(): void {
-  if (!flight) return;
-  cancelAnimationFrame(flight.frame);
-  flight = null;
+let defers: ((e: PointerEvent) => boolean) | null = null;
+export function defer(pred: ((e: PointerEvent) => boolean) | null): void {
+  defers = pred;
 }
-const isMoving = (): boolean => !!flight && Math.hypot(flight.vx, flight.vy) >= START;
-export const dragging = (): boolean => !!flight || !!gesture?.moved;
+export function settle(id: number, take: boolean): void {
+  const g = gesture;
+  if (!g || g.id !== id) return;
+  g.wait = false;
+  if (!take) return;
+  g.hold.drop();
+  unpress(g);
+  if (g.held?.hasPointerCapture(g.id)) g.held.releasePointerCapture(g.id);
+  gesture = null;
+}
+
+export const dragging = (): boolean => slides.moving || !!gesture?.moved;
 export const pressing = (): boolean => !!gesture?.moved;
 const unpress = (g: Gesture): void => {
   g.btn?.classList.remove('dragged');
@@ -113,7 +95,8 @@ function scrollers(el: Element | null): { x: Element | null; y: Element | null }
   }
   return { x, y };
 }
-function onScrollbar(el: Element, x: number, y: number): boolean {
+const inner = ({ x, y }: Pick<Gesture, 'x' | 'y'>): Element | null => (x && y ? (x.contains(y) ? y : x) : x || y);
+export function onScrollbar(el: Element, x: number, y: number): boolean {
   const s = css(el);
   if (!SCROLLS.test(s.overflowX) && !SCROLLS.test(s.overflowY)) return false;
   const r = el.getBoundingClientRect(),
@@ -139,108 +122,40 @@ function onText(el: Element, x: number, y: number): boolean {
   });
 }
 function start(e: PointerEvent): { x: Element | null; y: Element | null } | null {
-  const t = e.target;
-  if (!(t instanceof Element) || t.closest(BLOCK)) return null;
+  const t = e.target,
+    mouse = e.pointerType === 'mouse';
+  if (!(t instanceof Element) || t.closest(mouse ? BLOCK : CONTROL)) return null;
   const { x, y } = scrollers(t);
   if (!x && !y) return null;
+  if (onScrollbar(t, e.clientX, e.clientY)) return null;
+  if (!mouse) return css(inner({ x, y })!).touchAction === 'pinch-zoom' ? { x, y } : null;
   const outer = (x && y ? (x.contains(y) ? x : y) : x || y)!;
   for (let el: Element | null = t; el && el !== outer.parentElement; el = el.parentElement) {
     if ((el instanceof HTMLElement && el.draggable) || /resize$/.test(css(el).cursor)) return null;
   }
-  if (onScrollbar(t, e.clientX, e.clientY) || onText(t, e.clientX, e.clientY)) return null;
-  return { x, y };
+  return onText(t, e.clientX, e.clientY) ? null : { x, y };
 }
-function scroll(
-  el: Element | null,
-  prop: 'scrollLeft' | 'scrollTop',
-  d: number,
-  carry: AxisCarry,
-  key: keyof AxisCarry,
-): number {
-  if (!el) return 0;
-  const want = d + carry[key],
-    before = el[prop];
-  el[prop] = before + want;
-  const got = el[prop] - before;
-  carry[key] = Math.abs(want - got) < 1 ? want - got : 0;
-  return got;
-}
-function swallowClick(type: 'click' | 'contextmenu' = 'click', ms = 0): void {
-  const kill = (e: Event): void => {
-      e.stopImmediatePropagation();
-      e.preventDefault();
-      off();
-    },
-    off = (): void => {
-      clearTimeout(timer);
-      window.removeEventListener(type, kill, true);
-      window.removeEventListener('pointerdown', off, true);
-    },
-    timer = setTimeout(off, ms);
-  addEventListener(type, kill, true);
-  if (ms) addEventListener('pointerdown', off, true);
-}
-function fling(g: Gesture, now: number): boolean {
-  stop();
-  const v = velocity(g.samples, now),
-    prev = caught && now - caught.t <= CHAIN ? caught : null,
-    f: Flight = {
-      x: g.x,
-      y: g.y,
-      vx: g.x ? stack(prev?.x === g.x ? prev.vx : 0, -v.x) : 0,
-      vy: g.y ? stack(prev?.y === g.y ? prev.vy : 0, -v.y) : 0,
-      t: now,
-      carry: { x: 0, y: 0 },
-      frame: 0,
-      pend: { x: 0, y: 0 },
-    };
-  caught = null;
-  if (Math.hypot(f.vx, f.vy) < START) return false;
-  if (g.frame) {
-    cancelAnimationFrame(g.frame);
-    g.frame = 0;
-    const last = g.samples.at(-1)!;
-    f.pend = { x: g.ax - last.x, y: g.ay - last.y };
-    g.ax = last.x;
-    g.ay = last.y;
-  }
-  const live = (el: Element | null): el is Element => !!el && el.isConnected && el.clientHeight > 0;
-  const tick = (time: number): void => {
-    if (flight !== f) return;
-    const dt = Math.max(0, time - f.t);
-    f.t = time;
-    for (const [axis, prop, key] of [
-      ['x', 'scrollLeft', 'vx'],
-      ['y', 'scrollTop', 'vy'],
-    ] as const) {
-      const owed = f.pend[axis],
-        pend = Math.abs(owed) < 1 ? owed : owed * 0.4;
-      f.pend[axis] = owed - pend;
-      if (!f[key]) {
-        if (pend) scroll(f[axis], prop, pend, f.carry, axis);
-        continue;
-      }
-      if (!live(f[axis])) {
-        f[key] = 0;
-        continue;
-      }
-      const step = glide(f[key], dt),
-        got = scroll(f[axis], prop, step.d + pend, f.carry, axis) - pend;
-      f[key] = Math.abs(step.d) >= 1 && !got ? 0 : step.v;
-      if (Math.abs(f[key]) < END) f[key] = 0;
+function track(el: Element | null, prop: 'scrollLeft' | 'scrollTop'): Track | null {
+  let carry = 0;
+  return (
+    el && {
+      el,
+      by(d) {
+        const want = d + carry,
+          before = el[prop];
+        el[prop] = before + want;
+        const got = el[prop] - before;
+        carry = Math.abs(want - got) < 1 ? want - got : 0;
+        return got;
+      },
     }
-    if (!f.vx && !f.vy && !f.pend.x && !f.pend.y) flight = null;
-    else f.frame = requestAnimationFrame(tick);
-  };
-  flight = f;
-  f.frame = requestAnimationFrame(tick);
-  return true;
+  );
 }
+const sliding = (g: Gesture): boolean => !g.side || g.mode === 'scroll' || (g.mode === 'seek' && !!g.side.track);
 function end(e: PointerEvent, glideOn: boolean, commit = glideOn): void {
   const g = gesture;
   if (!g) return;
   gesture = null;
-  if (!g.moved || !glideOn) caught = null;
   const replay = (): void => {
     if (g.menu?.target) g.menu.target.dispatchEvent(new window.MouseEvent('contextmenu', g.menu.init));
   };
@@ -257,9 +172,8 @@ function end(e: PointerEvent, glideOn: boolean, commit = glideOn): void {
   swallowClick();
   if (g.mode === 'seek') {
     if (!g.cancelled && g.side) commit ? g.side.end() : g.side.cancel();
-    return;
   }
-  if (glideOn && (!g.side || g.mode === 'scroll')) fling(g, e.timeStamp);
+  if (glideOn && sliding(g)) g.hold.end(e);
 }
 
 export function tap(el: HTMLElement, fn: (e: MouseEvent, down: PointerEvent) => void): () => void {
@@ -294,13 +208,11 @@ export function install(): void {
   addEventListener(
     'pointerdown',
     (e) => {
-      if (!flight) return;
-      caught = { x: flight.x, y: flight.y, vx: flight.vx, vy: flight.vy, t: e.timeStamp };
-      const box = [flight.x, flight.y].filter((el): el is Element => el !== null),
-        target = e.target;
-      if (isMoving() && target instanceof Node && box.some((el) => el.contains(target)))
+      const { target } = e;
+      if (target instanceof Element && target.closest('.edge-hot, .reel')) return;
+      const box = slides.catch(e.timeStamp);
+      if (target instanceof Node && box.some((el) => el.contains(target)))
         addEventListener('pointerup', () => swallowClick(), { capture: true, once: true });
-      stop();
     },
     true,
   );
@@ -347,8 +259,8 @@ export function install(): void {
   );
   document.addEventListener('pointerdown', (e) => {
     const right = e.button === 2;
-    if (gesture || e.pointerType !== 'mouse' || (e.button !== 0 && !right) || !e.isPrimary || e.defaultPrevented)
-      return;
+    if (gesture && !e.isPrimary) return end(e, false);
+    if (gesture || (e.button !== 0 && !right) || !e.isPrimary || e.defaultPrevented) return;
     const s = right ? null : start(e);
     let side: SidewaysSession | null = null;
     if (!(e.target instanceof Element) || !e.target.closest(BLOCK))
@@ -365,67 +277,35 @@ export function install(): void {
       btn: null,
       mode: null,
       cancelled: false,
-      x0: e.clientX,
-      y0: e.clientY,
-      ax: e.clientX,
-      ay: e.clientY,
-      sx: steady(null, e.clientX, e.timeStamp),
-      sy: steady(null, e.clientY, e.timeStamp),
+      wait: !right && !!defers?.(e),
+      from: sampleOf(e),
+      hold: hold(sampleOf(e), { x: track(s?.x ?? null, 'scrollLeft'), y: track(s?.y ?? null, 'scrollTop') }),
       moved: false,
       held: null,
-      carry: { x: 0, y: 0 },
-      frame: 0,
-      samples: [{ t: e.timeStamp, x: e.clientX, y: e.clientY }],
     };
   });
-  const follow = (g: Gesture, e: PointerEvent): void => {
-    const raw = e.getCoalescedEvents?.() ?? [];
-    for (const c of raw.length ? raw : [e]) {
-      const last = g.samples.at(-1)!,
-        s: PointerSample = { t: c.timeStamp, x: c.clientX, y: c.clientY };
-      if (s.t > last.t) g.samples.push(s);
-      else if (s.t === last.t) g.samples[g.samples.length - 1] = s;
-    }
-    if (g.samples.length > 512) g.samples.splice(0, 256);
-    if (!g.frame) g.frame = requestAnimationFrame((time) => step(g, time));
-  };
-  const step = (g: Gesture, time: number): void => {
-    g.frame = 0;
-    const p = resample(g.samples, time),
-      last = g.samples.at(-1)!;
-    g.sx = steady(g.sx, p.x, time);
-    g.sy = steady(g.sy, p.y, time);
-    const done = p.x === last.x && p.y === last.y && Math.abs(g.sx.v - last.x) < 0.5 && Math.abs(g.sy.v - last.y) < 0.5;
-    const x = done ? last.x : g.sx.v,
-      y = done ? last.y : g.sy.v;
-    scroll(g.x, 'scrollLeft', g.ax - x, g.carry, 'x');
-    scroll(g.y, 'scrollTop', g.ay - y, g.carry, 'y');
-    g.ax = x;
-    g.ay = y;
-    if (!done) g.frame = requestAnimationFrame((t) => step(g, t));
-  };
-  const scroller = (g: Gesture): Element | null => (g.x && g.y ? (g.x.contains(g.y) ? g.y : g.x) : g.x || g.y);
   const move = (e: PointerEvent): void => {
     const g = gesture;
     if (!g || e.pointerId !== g.id) return;
     if (!(e.buttons & g.mask)) return end(e, false, true);
-    const dx = e.clientX - g.x0,
-      dy = e.clientY - g.y0;
+    if (g.wait) return;
+    const dx = e.clientX - g.from.x,
+      dy = e.clientY - g.from.y;
     if (!g.moved) {
-      if (Math.abs(dx) <= SLOP && Math.abs(dy) <= SLOP) return;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) <= slopOf(e.pointerType)) return;
       g.moved = true;
-      g.held = g.side ? g.side.el : scroller(g);
+      g.held = g.side ? g.side.el : inner(g);
       g.held?.setPointerCapture(g.id);
       g.btn = g.target instanceof Element ? g.target.closest('button') : null;
       g.btn?.classList.add('dragged');
       window.getSelection()?.removeAllRanges();
     }
     if (g.side && !g.mode) {
-      const dir = direction(dx, dy);
-      if (!dir) return;
-      g.mode = dir === 'seek' ? 'seek' : g.side.fixed || g.mask === 2 ? 'idle' : 'scroll';
+      const axis = lockAxis(dx, dy, slopOf(e.pointerType));
+      if (!axis) return;
+      g.mode = axis === 'x' ? 'seek' : g.side.fixed || g.mask === 2 ? 'idle' : 'scroll';
       if (g.mode === 'scroll') {
-        const el = scroller(g);
+        const el = inner(g);
         if (!el) {
           unpress(g);
           if (g.held?.hasPointerCapture(g.id)) g.held.releasePointerCapture(g.id);
@@ -434,14 +314,12 @@ export function install(): void {
         }
         g.held = el;
         el.setPointerCapture(g.id);
-      }
+      } else if (g.mode === 'seek' && g.side.track) g.hold = hold(g.from, { x: g.side.track });
     }
     if (g.mode === 'seek') {
       if (!g.cancelled) g.side?.move(dx, dy);
-      return;
     }
-    if (g.mode === 'idle') return;
-    follow(g, e);
+    if (sliding(g)) g.hold.add(e);
   };
   addEventListener('pointermove', move, true);
   addEventListener(
@@ -456,7 +334,6 @@ export function install(): void {
     (e) => {
       const g = gesture;
       if (!g || e.pointerId !== g.id) return;
-      if (g.moved && (!g.side || g.mode === 'scroll')) follow(g, e);
       end(e, true);
     },
     true,

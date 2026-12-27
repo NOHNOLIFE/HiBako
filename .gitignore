@@ -1,5 +1,6 @@
 node_modules/
 build/
+.wrangler/
 *.tsbuildinfo
 .DS_Store
 Thumbs.db

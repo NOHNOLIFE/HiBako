@@ -1,4 +1,4 @@
-import { natural } from './core/model.ts';
+import { natural, pageList } from './core/model.ts';
 import { initStorage } from './core/store.ts';
 import {
   createWebPlatform,
@@ -17,34 +17,47 @@ import type { Ctx } from './types/ctx.ts';
 import type { EventHandler, EventName } from './types/events.ts';
 import { expired, probeAll } from './core/status.ts';
 import { prefs, prefix, get, put } from './core/prefs.ts';
-import { books, persist, load } from './core/books.ts';
-import { main, shelf, make, icon, iconButton, safe, sayKey, fade, showing, settled, holdRing } from './ui/dom.ts';
+import { books, persist, persistFields, load } from './core/books.ts';
+import { alertBox, plainBody } from './ui/alertbox.ts';
+import { main, shelf, make, icon, iconButton, safe, sayKey, holdRing } from './ui/dom.ts';
 import { confirm } from './ui/confirm.ts';
+import { noticeHost } from './ui/noticelayer.ts';
 import { installIcons } from './ui/icons.ts';
 import { getThumb, saveThumb, makeThumb } from './reader/thumbs.ts';
 import { installFrames } from './reader/frames.ts';
 import { current, view, createView, select, readingList, flush } from './reader/session.ts';
-import { localize, accessState, markProbed } from './reader/shell.ts';
+import { destination, remember, resume } from './reader/resume.ts';
+import { openWindow } from './reader/newwin.ts';
+import { localize, updateProgress, toolsState } from './reader/shell.ts';
 import { actions } from './reader/actions.ts';
-import { bindBar } from './reader/toolbar.ts';
-import { refreshAll, packBroken, packChanged } from './shelf/refresh.ts';
+import { holdInput } from './reader/startup.ts';
+import { createToolbar } from './reader/toolbar.ts';
+import { refreshAll, packBroken, packChanged, recheck } from './shelf/refresh.ts';
 import { install as prefsSync } from './core/prefs.ts';
 import { install as bookStore } from './core/books.ts';
+import { install as draftRecovery } from './panels/draftRecovery.ts';
+import { install as shelves } from './core/shelves.ts';
+import { takeHandoff } from './core/handoff.ts';
+import { recallLost } from './core/lostlog.ts';
+import type { Handoff } from './core/handoff.ts';
 import { install as session } from './reader/session.ts';
 import { install as bookEvents } from './reader/bookevents.ts';
-import { install as zones } from './reader/zones.ts';
 import { install as readerShell } from './reader/shell.ts';
-import { install as pageSort } from './reader/sort.ts';
-import { install as sidePanel } from './reader/panel.ts';
+import { install as pageSort, sortIfNeeded } from './reader/sort.ts';
 import { install as importer } from './shelf/import.ts';
 import { install as filePick } from './shelf/pick.ts';
 import { install as dropImport } from './shelf/drop.ts';
 import { install as folderRefresh } from './shelf/refresh.ts';
 import { install as bookRemove } from './shelf/remove.ts';
 import { install as virtualBooks } from './shelf/virtual.ts';
+import { install as access } from './reader/access.ts';
 import { install as actionTable } from './reader/actions.ts';
 import { install as dragScroll } from './ui/dragscroll.ts';
+import { install as press } from './ui/press.ts';
+import { install as tooltip } from './ui/tooltip.ts';
+import { install as scrollbars } from './ui/scrollbar.ts';
 import { install as readerNav } from './reader/nav.ts';
+import { install as readerEdges } from './reader/edges.ts';
 import { install as keyInput } from './reader/keys.ts';
 import { install as windows } from './core/windows.ts';
 import { install as shelfUI } from './shelf/shelf.ts';
@@ -55,14 +68,19 @@ import { install as autoBackup } from './panels/autobackup.ts';
 import { install as bookHib } from './shelf/bookhib.ts';
 import { install as storagePanel } from './panels/storage.ts';
 import { install as packPass } from './shelf/packpass.ts';
+import { install as listPanes } from './ui/listpane.ts';
 import { install as fileCard } from './media/filecard.ts';
 import { install as bookPeek } from './shelf/bookpeek.ts';
 import { install as bookmarks } from './marks/bookmarks.ts';
 import { install as markRange } from './marks/range.ts';
 import { install as addTo } from './marks/addto.ts';
 import { install as focusMode } from './reader/focus.ts';
+import { install as keyFocus } from './ui/keyfocus.ts';
 import { install as overview } from './reader/overview.ts';
 import { install as helpPanel } from './panels/help.ts';
+import { install as newsPanel } from './panels/news.ts';
+import { install as quickHide } from './panels/quickhide.ts';
+import { install as pictures } from './pic/pic.ts';
 import { install as coverPicker } from './shelf/cover.ts';
 import { install as toolPanel } from './reader/toolbar.ts';
 import { install as transport } from './reader/transport.ts';
@@ -71,74 +89,124 @@ import { install as runEngine } from './reader/engine.ts';
 import { install as singleFile } from './reader/single.ts';
 import { install as controlBar } from './reader/controlbar.ts';
 import { install as mediaPlayer } from './media/media.ts';
+import { install as docCards } from './doc/card.ts';
+import { install as docReader } from './doc/open.ts';
 import { install as fileBar } from './reader/filebar.ts';
+import { canCopyFile } from './reader/copyfile.ts';
 import { install as playerMode } from './media/deck.ts';
 import { install as pbfImport } from './marks/pbf.ts';
 import { install as navHistory } from './reader/navhistory.ts';
+import { install as usageStats } from './stats/stats.ts';
 
+function copied(): Handoff | null {
+  const q = new URLSearchParams(location.search),
+    token = q.get('copy');
+  if (token !== null) {
+    q.delete('copy');
+    history.replaceState(history.state, '', location.pathname + (q.size ? '?' + q : '') + location.hash);
+  }
+  return takeHandoff(token);
+}
 const platform = createWebPlatform();
+const offBlocked = platform.storage.onBlocked(() => sayKey('dbBlocked', 15000));
+try {
+  await platform.storage.ready;
+} catch (error) {
+  alertBox({
+    id: 'dbFailed',
+    title: t('dbFailedTitle'),
+    body: plainBody(t('dbFailed')),
+    blocking: true,
+    actions: [{ text: t('dbReload'), primary: true, run: () => void location.reload() }],
+  });
+  throw error;
+} finally {
+  offBlocked();
+}
 initStorage(platform.storage);
 initLocale(platform.storage.kv, platform.host.system.languages);
 const fsaDriver = createFsaDriver();
 const packs = createPackProvider({
   getFile: (ref) => fsaDriver.getFile(ref),
+  compare: (a, b) => fsaDriver.isSameEntry(a, b),
+  *sources() {
+    for (const b of books.values()) yield* b.sources;
+  },
   permission: (ref, ask) => (ask ? fsaDriver.requestPermission(ref) : fsaDriver.queryPermission(ref)),
   cache: () => ctx.dataDir.cache(),
   stream: createStreamHost(),
   password: async (src, fp) => ctx.packPass.candidates(src, fp),
-  changed: (src, fp) => packChanged(src, fp),
+  changed: packChanged,
   broken: (src) => packBroken(src),
 });
 usePacks(packs, isPackName);
 const resolver = installSources({ fsa: createFsaProvider(), pack: packs });
-localize();
 installIcons();
+noticeHost();
 const ring = holdRing();
-createView();
-type Installed =
-  | 'started'
-  | 'disk'
-  | 'hold'
-  | 'reloadOthers'
-  | 'shelfView'
-  | 'filtering'
-  | 'clearFilters'
-  | 'refreshCard'
-  | 'pickCover'
-  | 'virtual'
-  | 'shelfGo'
-  | 'listView'
-  | 'readFolderTimes'
-  | 'bookCover'
-  | 'coverBg'
-  | 'coverChanged'
-  | 'canSetCover'
-  | 'bookPeek'
-  | 'marks'
-  | 'shelfmarks'
-  | 'range'
-  | 'addTo'
-  | 'pbf'
-  | 'overview'
-  | 'frames'
-  | 'transport'
-  | 'engine'
-  | 'single'
-  | 'controlBar'
-  | 'fileBar'
-  | 'fold'
-  | 'motion'
-  | 'nav'
-  | 'media'
-  | 'player'
-  | 'mediaTile'
-  | 'pageHold'
-  | 'deck'
-  | 'fileCard'
-  | 'dataDir'
-  | 'autoBackup'
-  | 'packPass';
+createView({ updateProgress, toolsState, sortIfNeeded });
+const installed = [
+  'disk',
+  'hold',
+  'reloadOthers',
+  'broadcastHide',
+  'shelfView',
+  'shelfAnchor',
+  'filtering',
+  'clearFilters',
+  'tempSearchBusy',
+  'searchHandoff',
+  'refreshCard',
+  'openBook',
+  'openIn',
+  'pageIn',
+  'regain',
+  'pickCover',
+  'virtual',
+  'shelfGo',
+  'shelves',
+  'readFolderTimes',
+  'pic',
+  'coverChanged',
+  'canSetCover',
+  'bookPeek',
+  'marks',
+  'lists',
+  'range',
+  'addTo',
+  'pbf',
+  'overview',
+  'frames',
+  'transport',
+  'engine',
+  'single',
+  'route',
+  'topBar',
+  'bottomBar',
+  'controlBar',
+  'fold',
+  'motion',
+  'nav',
+  'media',
+  'doc',
+  'player',
+  'artwork',
+  'pageHold',
+  'deck',
+  'fileCard',
+  'dataDir',
+  'autoBackup',
+  'packPass',
+] as const satisfies readonly (keyof Ctx)[];
+type Installed = (typeof installed)[number];
+
+export function checkInstalled(candidate: Partial<Pick<Ctx, Installed>>): void {
+  const missing = installed.filter((key) => candidate[key] == null);
+  if (missing.length) throw new Error('Missing ctx services: ' + missing.join(', '));
+}
+
 const assembled: Omit<Ctx, Installed> = {
+  started: false,
   books,
   get current() {
     return current;
@@ -146,13 +214,16 @@ const assembled: Omit<Ctx, Installed> = {
   select,
   readingList,
   persist,
+  persistFields,
   flush,
+  openWindow: (intent) => openWindow(ctx, intent),
   view,
   main,
   shelf,
   resolver,
   host: platform.host,
   actions,
+  canCopyFile: () => canCopyFile(ctx),
   expired,
   get lang() {
     return lang;
@@ -167,9 +238,6 @@ const assembled: Omit<Ctx, Installed> = {
   safe,
   confirm,
   ring,
-  fade,
-  showing,
-  settled,
   get,
   put,
   prefs,
@@ -190,68 +258,126 @@ const assembled: Omit<Ctx, Installed> = {
   },
 };
 const ctx = assembled as Ctx;
+const releaseInput = holdInput();
+const toolbar = createToolbar(ctx);
+localize();
 prefsSync(ctx, platform.host.windows);
 readerShell(ctx);
-pageSort();
+pageSort(ctx);
 bookStore(ctx);
+const copy = copied();
+const { target, cold } = await destination(ctx, copy);
+const handoff = cold ? target : copy;
+if (handoff) {
+  const setView = (key: string, val: unknown): void => {
+    try {
+      platform.storage.session.set(prefix + 'view:' + key, JSON.stringify(val));
+    } catch {}
+  };
+  if (handoff.tempId) setView('shelf', null);
+  else if (handoff.shelf !== undefined) setView('shelf', handoff.shelf);
+  if (handoff.tempListId) setView('playlist', null);
+  else if (handoff.playlist !== undefined) setView('playlist', handoff.playlist);
+  else if (copy?.deck?.book) setView('playlist', null);
+  if (handoff.openShelf?.view && handoff.openShelf.view !== 'expired') setView('shelfView', handoff.openShelf.view);
+  if (handoff.openShelf?.scope) setView('libScope', handoff.openShelf.scope);
+}
+draftRecovery(ctx);
+shelves(ctx, platform.host.windows, handoff?.ids ?? null, handoff?.tempId);
 session(ctx);
 bookEvents(ctx);
-zones(ctx);
-sidePanel(ctx);
 importer(ctx);
 filePick(platform.host.files);
 dropImport(platform.host.files);
 folderRefresh(ctx);
 bookRemove(ctx);
 virtualBooks(ctx);
+const checkAccess = access(ctx);
 actionTable(ctx);
-bindBar();
+const connectHide = quickHide(ctx);
+toolbar.view.hover();
+press();
 dragScroll();
-readerNav(ctx);
+tooltip();
+scrollbars();
+readerNav(ctx, toolbar.view);
+readerEdges(ctx);
 keyInput(ctx);
 await load();
+const lost = recallLost(books);
 windows(ctx, platform.host.windows);
-shelfUI(ctx);
+shelfUI(ctx, copy?.search ?? null);
 settingsPanel(ctx);
 dataDir(ctx, (max) => createPackCache(platform.host.data, max));
-backup(ctx);
 autoBackup(ctx);
+backup(ctx);
 bookHib(ctx);
 storagePanel(ctx);
 packPass(ctx, packs);
 fileCard(ctx);
 bookPeek(ctx);
+listPanes(ctx);
 bookmarks(ctx);
 markRange(ctx);
 addTo(ctx);
 focusMode(ctx);
+keyFocus(ctx);
 overview(ctx);
 helpPanel(ctx);
+newsPanel(ctx);
+pictures(ctx);
 coverPicker(ctx);
-toolPanel(ctx);
+toolPanel(ctx, toolbar);
 transport(ctx);
 runEngine(ctx);
 singleFile(ctx);
-controlBar(ctx);
-mediaPlayer(ctx);
-fileBar(ctx);
+const mountMedia = controlBar(ctx, toolbar.keys);
+const media = mediaPlayer(ctx, handoff);
+mountMedia(media);
+docCards(ctx);
+docReader(ctx);
+fileBar(ctx, toolbar.keys);
 playerMode(ctx);
 installFrames(ctx);
 pbfImport(ctx);
 navHistory(ctx);
+usageStats(ctx);
+connectHide();
+checkInstalled(ctx);
 const testHook = globalThis as typeof globalThis & { __mvTest?: unknown; mvCtx?: Ctx };
 if (testHook.__mvTest) testHook.mvCtx = ctx;
 
-await probeAll([...books.values()]);
-markProbed();
-ctx.virtual.settle();
-const last = get('last', null);
-select((last ? books.get(last) : undefined) || books.values().next().value || null);
-accessState(true);
-(listeners.books ??= []).push(() => accessState(false));
+const rest = await resume(ctx, target, cold, !!copy);
+if (copy?.page && ctx.current) {
+  const p = copy.page,
+    b = ctx.current;
+  const locatePage = (): boolean => {
+    const i = pageList(b).findIndex((x) => x.name === p.name);
+    if (ctx.current !== b || i < 0) return true;
+    if (!ctx.marks.starts()) return false;
+    ctx.marks.seat(i, p.t != null ? { t: p.t } : { f: p.f ?? 0.5, x: p.x });
+    return true;
+  };
+  if (!locatePage()) requestAnimationFrame(() => locatePage());
+}
+ctx.route.sync();
 ctx.started = true;
+ctx.fold.tell();
+toolsState();
+remember(ctx);
+releaseInput();
+if (copy?.openOverview) ctx.route.go(copy.openOverview);
 void ctx.packPass.clean();
-if (get('autoCheck')) safe(() => refreshAll(false))();
+checkAccess();
+void probeAll(lost.filter((b) => rest.includes(b)));
+safe(async () => {
+  if (get('autoCheck') && (await ctx.disk.check())) await refreshAll(false);
+  else {
+    if (rest.length) await probeAll(rest);
+    if (lost.length) await recheck(lost);
+  }
+  checkAccess(true);
+})();
 try {
   if (platform.storage.session.get(prefix + 'reset')) {
     platform.storage.session.remove(prefix + 'reset');
@@ -262,4 +388,4 @@ if (new URLSearchParams(location.search).get('from') === 'v1') {
   history.replaceState(null, '', location.pathname);
   sayKey('upgraded', 10000);
 }
-appUpdate(ctx);
+appUpdate(ctx, cold);

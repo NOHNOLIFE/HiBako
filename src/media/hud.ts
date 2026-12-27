@@ -5,7 +5,7 @@ export function install(ctx: Ctx, S: MediaState): void {
   const { make, icon } = ctx;
   function create(host: HudHost): MediaHud {
     const at = typeof host === 'function' ? host : () => host;
-    const hud = make('div', 'mv-hud'),
+    const hud = make('div', 'mv-hud surf'),
       hudIcon = icon('volume'),
       hudText = make('span', 'mv-hud-text'),
       hudBar = make('i', 'mv-hud-bar');

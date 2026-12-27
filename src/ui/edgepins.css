@@ -1,0 +1,72 @@
+.edge-ico {
+  display: inline-grid;
+  place-items: center;
+  width: var(--ico);
+  height: var(--ico);
+}
+.edge-ico > .i {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+}
+.edge-key .edge-bar {
+  opacity: 0.5;
+  transition: opacity var(--dur-fast);
+}
+.edge-key .edge-bar.lit {
+  opacity: 1;
+  color: var(--accent);
+}
+.edge-pop {
+  padding: var(--sp-2);
+}
+.edge-pop:popover-open {
+  display: block;
+}
+.edge-group {
+  display: grid;
+  grid-template: 'top top top' 'left all right' 'bottom bottom bottom' / var(--ctl) var(--ctl) var(--ctl);
+  gap: var(--sp-1);
+}
+.edge-btn.icon-btn {
+  width: 100%;
+  background: var(--line2);
+}
+.edge-btn[data-edge='top'] {
+  grid-area: top;
+}
+.edge-btn[data-edge='bottom'] {
+  grid-area: bottom;
+}
+.edge-btn[data-edge='bottom'] > .i {
+  rotate: 180deg;
+}
+.edge-btn[data-edge='left'] {
+  grid-area: left;
+}
+.edge-btn[data-edge='left'] > .i {
+  rotate: -90deg;
+}
+.edge-btn[data-edge='right'] {
+  grid-area: right;
+}
+.edge-btn[data-edge='right'] > .i {
+  rotate: 90deg;
+}
+.edge-btn[data-edge='all'] {
+  grid-area: all;
+}
+.edge-btn.icon-btn:not(:disabled):hover {
+  background: var(--press);
+}
+.edge-btn.icon-btn[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.edge-btn.icon-btn[aria-pressed='true']:hover {
+  background: var(--accent-hi);
+  color: var(--accent-ink);
+}
+.edge-btn[aria-disabled='true'] {
+  cursor: default;
+}

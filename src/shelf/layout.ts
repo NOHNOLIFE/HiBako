@@ -1,300 +1,223 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { Book, BookId } from '../types/model.ts';
-import type { TileMode } from '../types/prefs.ts';
+import type { RowView } from '../types/prefs.ts';
+import type { ListGroup } from '../types/panes.ts';
 import type { CardEl, SetActiveOptions, ShelfState } from './state.ts';
+import type { SheetMoveAction } from '../ui/sheet.ts';
 import { $ } from '../ui/dom.ts';
+import { extend } from '../core/lang.ts';
+import { rowView } from '../core/viewmode.ts';
+import { dropPicked } from '../core/selection.ts';
+import { getLook } from '../ui/viewmode.ts';
+import { itemList } from '../ui/itemlist.ts';
+import { bulkPop } from '../ui/bulkmenu.ts';
+import { openPopovers } from '../ui/noticelayer.ts';
 import { remove } from './remove.ts';
-import { modeOf } from '../ui/viewmode.ts';
-import { COVER_RATIO } from './bookcover.ts';
-import { hotTracker, setTier } from '../ui/tilekit.ts';
+import { COVER_RATIO } from '../core/covers.ts';
 
-interface Slot {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  i: number;
-  col: number;
-  row: number;
-}
-const byId = <T extends HTMLElement = HTMLElement>(id: string) => $(id) as T;
-
+extend({
+  dragExpired: [
+    'Lost books cannot be reordered',
+    '失效书籍不能拖动排序',
+    '期限切れの本は並べ替えできません',
+    '만료된 책은 정렬할 수 없습니다',
+  ],
+});
+const MOVES: Record<string, SheetMoveAction> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  PageUp: 'pageUp',
+  PageDown: 'pageDown',
+  Home: 'home',
+  End: 'end',
+};
 export function install(ctx: Ctx, S: ShelfState): void {
-  const { books, make, safe, get } = ctx,
+  const { books, make, safe, t } = ctx,
     shelf = ctx.shelf as HTMLDialogElement,
-    holder = byId<HTMLDivElement>('books');
-  const card = (...a: Parameters<ShelfState['card']>) => S.card(...a);
-  const fill = (...a: Parameters<ShelfState['fill']>) => S.fill(...a);
-  const sig = (...a: Parameters<ShelfState['sig']>) => S.sig(...a);
-  const ratioOf = (...a: Parameters<ShelfState['ratioOf']>) => S.ratioOf(...a);
-  const MIN = 168,
-    grid = make('div', 'grid'),
+    holder = $<HTMLDivElement>('books'),
     empty = make('div', 'shelf-empty');
-  grid.setAttribute('role', 'list');
   empty.hidden = true;
-  holder.replaceChildren(grid, empty);
-  let slots = new Map<BookId, Slot>(),
-    columns: Book[][] = [],
-    laidWidth = 0,
-    moveTimer: ReturnType<typeof setTimeout> | number = 0,
-    frame = 0;
+  holder.replaceChildren();
   S.shown = [];
   S.activeId = null;
-  const nodes = new Map<BookId, CardEl>();
-  const innerWidth = (): number => {
-    const s = getComputedStyle(holder);
-    return holder.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
-  };
-  function setViewMode(m: unknown): void {
-    S.viewMode = modeOf(m, 'fill') as TileMode;
-    grid.classList.toggle('fit', S.viewMode === 'fit');
+  const nodes = new Map<BookId, CardEl>(),
+    pop = $<HTMLDivElement>('bulkPop'),
+    bulkBtn = $<HTMLButtonElement>('bulkBtn');
+  let unpinning = false,
+    row: RowView | null = null,
+    resize = (): void => {};
+  function setLook(): void {
+    const was = row;
+    S.viewMode = getLook(ctx, 'lookLibrary').view;
+    row = rowView(S.viewMode);
+    if (row !== was) nodes.clear();
   }
-  setViewMode(get('shelfDisplay'));
-  function place(animate = false): void {
-    const compute = (w: number): void => {
-      const gap = w < 520 ? 10 : 16,
-        cols = Math.max(2, Math.floor((w + gap) / (MIN + gap))),
-        cw = (w - gap * (cols - 1)) / cols,
-        hs = Array<number>(cols).fill(0),
-        ch = Math.round(cw * COVER_RATIO),
-        masonry = S.viewMode === 'masonry';
-      slots = new Map();
-      columns = Array.from({ length: cols }, () => []);
-      laidWidth = w;
-      setTier(grid, cw);
-      S.shown.forEach((b, i) => {
-        let k = 0;
-        if (!masonry) k = i % cols;
-        else for (let j = 1; j < cols; j++) if (hs[j] < hs[k] - 1) k = j;
-        const h = masonry ? Math.round(cw * ratioOf(b)) : ch;
-        slots.set(b.id, { x: k * (cw + gap), y: hs[k], w: cw, h, i, col: k, row: columns[k].length });
-        columns[k].push(b);
-        hs[k] += h + gap;
-      });
-      grid.style.height = Math.max(0, ...hs.map((h) => h - gap)) + 'px';
-    };
-    const w0 = innerWidth();
-    compute(w0);
-    const w1 = innerWidth();
-    if (Math.abs(w1 - w0) > 0.5) compute(w1);
-    clearTimeout(moveTimer);
-    grid.classList.toggle('moving', animate);
-    if (animate) moveTimer = setTimeout(() => grid.classList.remove('moving'), 420);
-    mount(true);
-  }
-  function position(el: CardEl, s: Slot): void {
-    el.style.translate = s.x + 'px ' + s.y + 'px';
-    el.style.width = s.w + 'px';
-    el.style.height = s.h + 'px';
-    el.dataset.i = String(s.i);
-    el.style.setProperty('--d', Math.min(s.i, 24) * 14 + 'ms');
-  }
-  function mount(check = false): void {
-    if (!shelf.open) return;
-    const top = holder.scrollTop - grid.offsetTop,
-      h = holder.clientHeight,
-      lo = top - h * 0.75,
-      hi = top + h * 1.75,
-      want = new Set<BookId>();
-    for (const b of S.shown) {
-      const s = slots.get(b.id);
-      if (s && s.y + s.h >= lo && s.y <= hi) want.add(b.id);
-    }
-    if (S.activeId && slots.has(S.activeId)) want.add(S.activeId);
-    const gone = [...nodes].filter(([id, el]) => !want.has(id) && el.isConnected).map(([, el]) => el),
-      act = document.activeElement;
-    if (act instanceof HTMLElement && gone.some((el) => el.contains(act))) act.blur();
-    for (const el of gone) if (el.isConnected) el.remove();
-    for (const id of want) {
-      const b = books.get(id);
-      if (!b) continue;
-      let el = nodes.get(id);
-      if (!el) {
-        el = card(b);
-        nodes.set(id, el);
-      } else if (check || !el.isConnected) {
-        if (el._sig !== sig(b)) fill(el, b);
-      }
-      position(el, slots.get(id)!);
-      if (!el.isConnected) grid.append(el);
-    }
-    if (nodes.size > 360)
+  setLook();
+  const list = itemList<Book, ListGroup<Book>>({
+    scroller: holder,
+    look: () => getLook(ctx, 'lookLibrary'),
+    grid(width, size) {
+      const ideal = size === 'compact' ? 120 : 176,
+        gap = size === 'compact' ? 8 : width < 520 ? 12 : 18;
+      return { cols: Math.max(2, Math.round((width + gap) / (ideal + gap))), gap };
+    },
+    rows: { mix: { min: 400, normal: 68 }, text: { min: 480, normal: 44 } },
+    mount: { all: 0, margin: 0.75 },
+    groups: () => [{ key: '', n: S.shown.length, items: () => S.shown }],
+    key: (b) => b.id,
+    shape: () => COVER_RATIO,
+    ratio: (b) => S.ratioOf(b),
+    build(b, _g, _row, resized) {
+      resize = resized;
+      let el = nodes.get(b.id);
+      if (!el) nodes.set(b.id, (el = S.card(b, row)));
+      return el;
+    },
+    sync(el, b) {
+      if ((el as CardEl)._fill !== S.sig(b)) S.fill(el as CardEl, b);
+    },
+    drop() {
+      if (nodes.size <= 360) return;
       for (const [id, el] of nodes) {
         if (nodes.size <= 240) break;
         if (!el.isConnected) nodes.delete(id);
       }
-  }
-  holder.addEventListener(
-    'scroll',
-    () => {
-      if (!frame)
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          mount();
-        });
     },
-    { passive: true },
-  );
-  let relayout = 0;
-  const relayoutSoon = (): void => {
-    if (!relayout)
-      relayout = requestAnimationFrame(() => {
-        relayout = 0;
-        if (shelf.open && S.shown.length) place();
-      });
-  };
-  new ResizeObserver(() => {
-    if (shelf.open && S.shown.length && Math.abs(innerWidth() - laidWidth) > 0.5) place();
-  }).observe(holder);
+    pin: (el) => S.rating?.() === el.dataset.id,
+    select(k, byKey) {
+      const b = S.shown[k];
+      if (!b) return;
+      const act = document.activeElement,
+        stay = b.id === S.activeId && grid.contains(act);
+      activate(b.id);
+      if (byKey || stay || unpinning) return;
+      if (!act?.matches('input,select,textarea') && !act?.closest('[popover]')) focus();
+    },
+    bulk: {
+      btn: bulkBtn,
+      badge: $<HTMLSpanElement>('bulkBadge'),
+      pop,
+      acts: $<HTMLDivElement>('bulkActions'),
+      h: bulkPop(bulkBtn, pop),
+    },
+    edit: {
+      picked: 'bulkPicked',
+      scope: () => [S.view, S.scope, ctx.shelves.current()].join(),
+      menu: (chosen) => S.bulkMenu(chosen),
+      filtering: () => S.filtering(),
+      popped(open) {
+        if (open) return S.closeRate();
+        const at = document.activeElement;
+        if (at === document.body || at?.closest('.bulk-pop')) focus();
+        S.unpin();
+      },
+      sorts: () => true,
+      why: () => (S.view === 'expired' ? t('dragExpired') : S.filtering() ? t('dragFiltered') : ''),
+      drop(chosen, at) {
+        const { shown } = S;
+        if (S.view === 'shelf')
+          return void ctx.shelves.commit(ctx.shelves.captureTarget(), {
+            kind: 'drag',
+            ids: chosen.map((b) => b.id),
+            shown: shown.map((b) => b.id),
+            before: shown[at]?.id ?? null,
+          });
+        const next = dropPicked(shown, new Set(chosen), at);
+        if (next !== shown) void safe(async () => S.reorder(next))();
+      },
+    },
+  });
+  const grid = holder.firstElementChild as HTMLDivElement;
+  grid.setAttribute('role', 'list');
+  holder.append(empty);
+  function focus(): void {
+    const el = S.activeId ? nodes.get(S.activeId) : null;
+    if (el?.isConnected && !el.contains(document.activeElement)) el._pick.focus({ preventScroll: true });
+  }
   function mark(el: CardEl, on: boolean): void {
     if (on) S.tools?.(el);
     el.classList.toggle('active', on);
     for (const x of el.querySelectorAll('button')) x.tabIndex = on ? 0 : -1;
   }
-  function setActive(
-    id: BookId | null,
-    { focus = false, scroll = null, pointer = false }: SetActiveOptions = {},
-  ): void {
-    const prev = S.activeId && S.activeId !== id ? nodes.get(S.activeId) : null;
-    S.activeId = id ?? null;
+  function activate(id: BookId | null): void {
+    const prev = S.activeId && S.activeId !== id ? nodes.get(S.activeId) : null,
+      el = id ? nodes.get(id) : null;
+    S.activeId = id;
     if (prev) mark(prev, false);
-    if (!id || !slots.has(id)) return;
-    if (scroll) reveal(id, scroll);
-    else if (!nodes.get(id)?.isConnected) mount();
-    const el = nodes.get(id);
-    if (!el) return;
-    mark(el, true);
-    if (!pointer && (focus || scroll)) {
-      kbd = null;
-      inHot = true;
-      hot.set(el);
-      inHot = false;
-      kbd = el;
-    }
-    if (focus) el._pick.focus({ preventScroll: true });
+    if (el) mark(el, true);
   }
-  function reveal(id: BookId, how: 'center' | 'nearest'): void {
-    const s = slots.get(id);
-    if (!s) return;
-    const top = s.y + grid.offsetTop,
-      h = holder.clientHeight,
-      pad = 12;
-    if (how === 'center') holder.scrollTop = top + s.h / 2 - h / 2;
-    else if (top < holder.scrollTop + pad) holder.scrollTop = top - pad;
-    else if (top + s.h > holder.scrollTop + h - pad) holder.scrollTop = top + s.h - h + pad;
-    mount();
-  }
-  let kbd: CardEl | null = null,
-    lastXY = '',
-    inHot = false;
-  const hot = hotTracker(grid, {
-    tile: '.book',
-    scroller: holder,
-    pin: (el) => el === kbd || el.classList.contains('menu-open') || S.rating?.() === el.dataset.id,
-    onHot(el) {
-      if (!el || inHot) return;
-      S.tools?.(el as CardEl);
-      if (el.dataset.id === S.activeId && grid.contains(document.activeElement)) return;
-      const ae = document.activeElement,
-        typing = ae?.matches('input,select,textarea') || !!ae?.closest('[popover]');
-      inHot = true;
-      setActive(el.dataset.id ?? null, { focus: !typing, pointer: true });
-      inHot = false;
-    },
-  });
-  grid.addEventListener(
-    'pointerover',
-    (e) => {
-      if (e.pointerType !== 'mouse') return;
-      const xy = e.screenX + ',' + e.screenY;
-      if (xy !== lastXY) {
-        lastXY = xy;
-        kbd = null;
-      }
-    },
-    true,
-  );
-  S.unpin = () => {
-    hot.refresh();
-    const h = hot.hot;
-    if (!grid.matches(':hover') && !h?.contains(document.activeElement)) hot.set(null);
-  };
-  S.hot = hot;
-  function beside(s: Slot, d: number): Book | null {
-    const col = columns[s.col + d];
-    if (!col) return null;
-    const c = s.y + s.h / 2;
-    let best: Book | null = null,
-      dist = Infinity;
-    for (const b of col) {
-      const o = slots.get(b.id)!,
-        x = Math.abs(o.y + o.h / 2 - c);
-      if (x < dist) {
-        dist = x;
-        best = b;
-      }
-    }
-    return best;
-  }
-  function near(col: Book[], y: number): Book | null {
-    let best: Book | null = null,
-      dist = Infinity;
-    for (const b of col) {
-      const o = slots.get(b.id)!,
-        x = Math.abs(o.y - y);
-      if (x < dist) {
-        dist = x;
-        best = b;
-      }
-    }
-    return best;
+  function setActive(id: BookId | null, { focus: into = false, scroll = null }: SetActiveOptions = {}): void {
+    const k = S.shown.findIndex((b) => b.id === id);
+    if (into || scroll) list.select(k);
+    else list.point(k);
+    list.reveal(scroll ? k : -1, scroll ?? 'seen');
+    activate(id);
+    if (into) focus();
   }
   grid.addEventListener('keydown', (e) => {
-    if (e.altKey || e.ctrlKey || e.metaKey || !(e.target instanceof Element) || !e.target.closest('.book')) return;
-    const s = S.activeId ? slots.get(S.activeId) : undefined;
-    if (!s) return;
-    let to: Book | null | undefined;
-    switch (e.key) {
-      case 'ArrowUp':
-        to = columns[s.col][s.row - 1];
-        break;
-      case 'ArrowDown':
-        to = columns[s.col][s.row + 1];
-        break;
-      case 'ArrowLeft':
-      case 'ArrowRight': {
-        const d = e.key === 'ArrowLeft' ? -1 : 1;
-        to = beside(s, d) ?? S.shown[s.i + d];
-        break;
-      }
-      case 'PageUp':
-      case 'PageDown':
-        to = near(columns[s.col], s.y + (e.key === 'PageUp' ? -1 : 1) * holder.clientHeight * 0.85);
-        break;
-      case 'Home':
-        to = S.shown[0];
-        break;
-      case 'End':
-        to = S.shown.at(-1);
-        break;
-      case 'Delete': {
-        e.preventDefault();
-        const b = S.activeId ? books.get(S.activeId) : undefined;
-        if (b && !e.repeat) safe(remove)(b);
-        return;
-      }
-      default:
-        return;
+    if (
+      e.defaultPrevented ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      !(e.target instanceof Element) ||
+      !e.target.closest('.book')
+    )
+      return;
+    if (e.key === 'Delete') {
+      e.preventDefault();
+      const b = S.activeId ? books.get(S.activeId) : undefined;
+      if (e.repeat) return;
+      if (list.multi()) safe(S.removeBooks)(list.picked());
+      else if (b) safe(remove)(b);
+      return;
     }
+    const to = MOVES[e.key];
+    if (!to) return;
     e.preventDefault();
-    if (to) setActive(to.id, { focus: true, scroll: 'nearest' });
+    list.move(to);
+    focus();
   });
+  S.onEscape((e) => {
+    const el = e.target as Element | null;
+    if (
+      !list.dragging() &&
+      (openPopovers(shelf).length ||
+        el?.closest?.('input,textarea,select') ||
+        (el !== document.body && !el?.closest('#shelf,#bottombar')))
+    )
+      return false;
+    return list.escape();
+  });
+  S.clearPicks = () => {
+    while (list.escape());
+  };
+  shelf.addEventListener('close', () => shelf.open || S.clearPicks());
+  S.pickedBooks = () => list.picked();
+  S.picking = () => list.picked().length > 0;
+  S.batch = () => (list.multi() ? list.picked() : null);
   S.grid = grid;
   S.empty = empty;
   S.nodes = nodes;
-  S.setViewMode = setViewMode;
-  S.place = place;
-  S.relayoutSoon = relayoutSoon;
+  S.tier = () => (row ? 'l' : ((grid.dataset.tier || 'l') as ReturnType<ShelfState['tier']>));
   S.mark = mark;
+  S.setLook = () => {
+    delete grid.dataset.tier;
+    setLook();
+  };
+  S.place = () => {
+    const top = holder.scrollTop;
+    list.update();
+    list.setCur(S.shown.indexOf(ctx.current!));
+    holder.scrollTop = top;
+  };
+  S.relayoutSoon = () => resize();
   S.setActive = setActive;
+  S.unpin = () => {
+    unpinning = true;
+    list.unpin();
+    unpinning = false;
+  };
 }

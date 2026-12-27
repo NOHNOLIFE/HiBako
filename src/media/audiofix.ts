@@ -1,7 +1,7 @@
 import type { Anchor } from '../core/audiosync.ts';
 import { gate, syncAction } from '../core/audiosync.ts';
 import type { FallbackCodec } from '../core/audiofix.ts';
-import { acRecord, firstStep, isFallbackCodec, recordedCodec, sniffable } from '../core/audiofix.ts';
+import { acRecord, firstStep, isFallbackCodec, NO_AUDIO, recordedCodec, sniffable } from '../core/audiofix.ts';
 
 export interface FixEl extends EventTarget {
   currentTime: number;
@@ -39,10 +39,12 @@ export interface FixDeps<P extends FixPlayer = FixPlayer> {
   prepare(codec: FallbackCodec, signal: AbortSignal): Promise<unknown | null>;
   open(p: P, prepared: unknown, hooks: EngineHooks, signal: AbortSignal): Promise<FixEngine | null>;
   save(p: P): void;
+  silent(p: P): void;
   gain(): number;
   muted(): boolean;
 }
 
+const SILENT = 4;
 const EVENTS = [
   'play',
   'playing',
@@ -96,6 +98,21 @@ export function createFix<P extends FixPlayer>(deps: FixDeps<P>) {
   function giveUp(st: State<P>): void {
     gone.add(st.p.page);
     drop(st);
+    listen(st);
+  }
+  function listen(st: State<P>): void {
+    const { p } = st,
+      { el } = p;
+    let n = 0;
+    const on = (): void => {
+      const mute = el.webkitAudioDecodedByteCount === 0;
+      if (mute && (el.paused || el.readyState < 3 || ++n < SILENT)) return;
+      st.stop?.();
+      st.stop = null;
+      if (mute) deps.silent(p);
+    };
+    el.addEventListener('timeupdate', on);
+    st.stop = () => el.removeEventListener('timeupdate', on);
   }
   function sync(st: State<P>): void {
     const { p, engine } = st,
@@ -152,9 +169,11 @@ export function createFix<P extends FixPlayer>(deps: FixDeps<P>) {
         deps.save(p);
       }
     }
-    if (!isFallbackCodec(codec) || gone.has(p.page)) return;
+    if (codec === NO_AUDIO) return;
+    if (!isFallbackCodec(codec) || gone.has(p.page)) return listen(st);
     const prepared = await deps.prepare(codec, signal);
-    if (!alive() || prepared === null) return;
+    if (!alive()) return;
+    if (prepared === null) return listen(st);
     const engine = await deps.open(
       p,
       prepared,
@@ -167,8 +186,8 @@ export function createFix<P extends FixPlayer>(deps: FixDeps<P>) {
       },
       signal,
     );
-    if (!engine) return;
-    if (!alive()) return engine.close();
+    if (!alive()) return engine?.close();
+    if (!engine) return listen(st);
     st.engine = engine;
     live.add(st);
     attach(st);

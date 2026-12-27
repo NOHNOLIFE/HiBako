@@ -97,8 +97,10 @@ export type ResourceResolver = ResourceReader;
 export interface SkippedCounter {
   n: number;
   exts: Set<string>;
+  all: Record<string, number>;
 }
 export interface ScanOptions {
+  signal?: AbortSignal;
   odd?: SkippedCounter | null;
   packIssues?: PackIssue[] | null;
 }
@@ -108,6 +110,7 @@ export interface PackIssue {
   error?: string;
   big?: number;
   unsupported?: number;
+  newer?: true;
 }
 export interface ScanSub {
   file: string;
@@ -122,13 +125,18 @@ export interface ScanGroup {
   subs?: ScanSub[];
   locator?: SourceLocator;
   file?: FileRef[];
+  parent?: DirRef;
+  odd?: Record<string, number>;
   encrypted?: true;
+  packEnd?: true;
 }
-export type DirListing = DirContent | 'gone' | 'denied';
+export type DirListing = DirContent | 'gone' | 'denied' | 'busy';
 export interface DirContent {
   names: string[];
+  times?: ReadonlyMap<string, EpochMs>;
   pbf: string[];
   subs: string[];
+  odd?: Record<string, number>;
 }
 
 export interface SourceProvider extends ResourceReader {
@@ -155,6 +163,7 @@ export interface FsDriver {
   queryPermission(ref: DirRef | FileRef): Promise<RefPermission>;
   requestPermission(ref: DirRef | FileRef): Promise<RefPermission>;
   isSameEntry(a: DirRef | FileRef, b: DirRef | FileRef): Promise<boolean>;
+  resolve(dir: DirRef, ref: DirRef | FileRef): Promise<string[] | null>;
   readable(ref: DirRef | FileRef): boolean;
 }
 

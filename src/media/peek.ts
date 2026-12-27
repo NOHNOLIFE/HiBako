@@ -1,11 +1,17 @@
 import type { Book, Page, PageKind, Seconds } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { MediaPlayer, MediaTimeline } from './types.ts';
-import { until, limit, openMedia } from '../ui/openmedia.ts';
-import { clock, pageKind } from '../core/model.ts';
+import { until, openMedia } from '../ui/openmedia.ts';
+import type { OpenMediaHandle } from '../ui/openmedia.ts';
+import type { MediaResource } from '../types/provider.ts';
+import { acquireMedia, acquireWithin } from '../core/medialease.ts';
+import { hasMediaPage, mediaVersion, observeStamp } from '../core/mediasource.ts';
+import { clock, pageKind, shownName, stem } from '../core/model.ts';
 import { cuesAt } from '../core/subtitles.ts';
 import { length, fromAxis, slot } from '../core/timeline.ts';
-import { audioArt } from './art.ts';
+import { scaleDown } from '../ui/scaledown.ts';
+import { hidePeek, peekHover, showPeek } from '../ui/peekpop.ts';
+import type { PeekOwner, PeekView } from '../ui/peekpop.ts';
 
 interface CacheEntry {
   bmp: ImageBitmap;
@@ -19,22 +25,8 @@ interface GrabJob {
   t: Seconds;
   key: string;
 }
-interface PeekOwner {
+interface FrameOwner extends PeekOwner {
   got(): void;
-}
-interface OpenMediaHandle {
-  el: HTMLMediaElement;
-  duration: Seconds | null;
-  close(): void;
-}
-interface PeekPopup {
-  el: HTMLDivElement;
-  pic: HTMLCanvasElement;
-  art: HTMLDivElement;
-  sub: HTMLDivElement;
-  time: HTMLDivElement;
-  drawn: ImageBitmap | null;
-  artPage: Page | null;
 }
 export interface PeekSource {
   tl: MediaTimeline | null | undefined;
@@ -50,16 +42,12 @@ const $ = <T extends Element>(sel: string, root: ParentNode = document) => root.
 const WIDTH = 240,
   CAP = 200,
   DWELL = 80,
-  SETTLE = 250,
-  STILL = 3,
   OPEN = 8000,
-  SEEK = 4000,
-  GAP = 8,
-  EDGE = 4;
+  SEEK = 4000;
 
 const cache = new Map<string, CacheEntry>();
 const failed = new Set<string>();
-const fileKey = (book: Book | null | undefined, page: Page): string => (book?.id ?? '') + '\n' + page.name;
+const fileKey = (book: Book | null | undefined, page: Page): string => (book ? mediaVersion(book, page) : page.name);
 const keyOf = (fk: string, t: Seconds): string => fk + '@' + t.toFixed(2);
 function hit(key: string): CacheEntry | null {
   const e = cache.get(key);
@@ -93,18 +81,23 @@ function nearest(fk: string, t: Seconds): CacheEntry | null {
 const G: {
   v: HTMLVideoElement | null;
   fk: string | null;
+  res: MediaResource | null;
   open: OpenMediaHandle | null;
   ctl: AbortController | null;
-} = { v: null, fk: null, open: null, ctl: null };
-const R: { want: GrabJob | null; owner: PeekOwner | null; busy: boolean; timer: number } = {
+} = { v: null, fk: null, res: null, open: null, ctl: null };
+const R: { want: GrabJob | null; owner: FrameOwner | null; busy: boolean; timer: number } = {
   want: null,
   owner: null,
   busy: false,
   timer: 0,
 };
 function drop(): void {
-  G.open?.close();
-  G.open = G.fk = null;
+  try {
+    G.open?.close();
+  } finally {
+    G.res?.release();
+    G.open = G.res = G.fk = null;
+  }
 }
 async function grab(ctx: Ctx, job: GrabJob, signal: AbortSignal): Promise<ImageBitmap> {
   const v = (G.v ??= Object.assign(document.createElement('video'), {
@@ -115,12 +108,21 @@ async function grab(ctx: Ctx, job: GrabJob, signal: AbortSignal): Promise<ImageB
   }));
   if (G.fk !== job.fk) {
     drop();
-    const res = await limit(
-      Promise.resolve().then(() => ctx.resolver.openMedia(job.book, job.page)),
-      OPEN,
-      signal,
-    );
-    G.open = await openMedia(res, 'video', { el: v, ms: OPEN, signal });
+    const res = await acquireMedia(ctx.resolver, job, { purpose: 'peek', timeout: OPEN, signal });
+    if (signal.aborted || !valid(ctx, job)) {
+      res.release();
+      throw new DOMException('', 'AbortError');
+    }
+    G.res = res;
+    observeStamp(job.page, res.stamp, ctx);
+    job.fk = fileKey(job.book, job.page);
+    job.key = keyOf(job.fk, job.t);
+    const handle = await openMedia(res.url(), 'video', { el: v, ms: OPEN, signal });
+    if (signal.aborted || !valid(ctx, job)) {
+      handle.close();
+      throw new DOMException('', 'AbortError');
+    }
+    G.open = handle;
     G.fk = job.fk;
     if (!v.videoWidth || !v.videoHeight) throw new DOMException('', 'EncodingError');
     if (G.open?.duration) ctx.media.noteDuration(job.book, job.page, G.open.duration);
@@ -128,15 +130,26 @@ async function grab(ctx: Ctx, job: GrabJob, signal: AbortSignal): Promise<ImageB
   const d = Number.isFinite(v.duration) ? v.duration : Infinity,
     s = Math.max(0, Math.min(job.t, d - 0.05));
   if (Math.abs(v.currentTime - s) > 0.01 || v.readyState < 2) {
-    const seeked = until(v, 'seeked', SEEK, signal);
-    v.currentTime = s;
-    await seeked;
+    await until(v, 'seeked', SEEK, signal, () => (v.currentTime = s));
   }
   if (v.readyState < 2) await until(v, 'loadeddata', SEEK, signal);
-  const h = Math.max(1, Math.round((WIDTH * v.videoHeight) / v.videoWidth));
-  return createImageBitmap(v, { resizeWidth: WIDTH, resizeHeight: h, resizeQuality: 'medium' });
+  const { videoWidth: vw, videoHeight: vh } = v,
+    h = Math.max(1, Math.round((WIDTH * vh) / vw));
+  return acquireWithin(
+    () => createImageBitmap(scaleDown(v, { x: 0, y: 0, w: vw, h: vh }, WIDTH, h)),
+    (bmp) => bmp.close(),
+    SEEK,
+    signal,
+  );
 }
-function request(ctx: Ctx, job: GrabJob, owner: PeekOwner): void {
+function valid(ctx: Ctx, job: GrabJob): boolean {
+  return hasMediaPage(ctx.books, job.book, job.page) && job.fk === fileKey(job.book, job.page);
+}
+function request(ctx: Ctx, job: GrabJob, owner: FrameOwner): void {
+  if (R.owner !== owner || R.want?.fk !== job.fk) {
+    G.ctl?.abort();
+    drop();
+  }
   R.want = job;
   R.owner = owner;
   if (R.busy) return;
@@ -145,92 +158,77 @@ function request(ctx: Ctx, job: GrabJob, owner: PeekOwner): void {
 }
 async function run(ctx: Ctx): Promise<void> {
   R.timer = 0;
-  const job = R.want;
-  if (!job || R.busy) return;
-  if (cache.has(job.key) || failed.has(job.fk)) return;
+  const job = R.want,
+    owner = R.owner;
+  if (!job || R.busy || !valid(ctx, job) || cache.has(job.key) || failed.has(job.fk)) return;
   R.busy = true;
   const ctl = (G.ctl = new AbortController());
   try {
     const bmp = await grab(ctx, job, ctl.signal);
-    store(job.key, { bmp, fk: job.fk, t: job.t });
-    if (R.want?.fk === job.fk) R.owner?.got();
+    if (ctl.signal.aborted || R.owner !== owner || !valid(ctx, job)) {
+      bmp.close();
+      drop();
+    } else {
+      store(job.key, { bmp, fk: job.fk, t: job.t });
+      if (R.want?.fk === job.fk) owner?.got();
+    }
   } catch (e) {
     const name = (e as { name?: string } | null)?.name;
-    if (name !== 'AbortError') {
-      if (name !== 'TimeoutError') failed.add(job.fk);
-      drop();
+    if (!ctl.signal.aborted && valid(ctx, job) && name !== 'AbortError' && name !== 'TimeoutError') {
+      failed.add(job.fk);
+      if (failed.size > CAP) failed.delete(failed.values().next().value!);
     }
+    drop();
   } finally {
     R.busy = false;
-    if (G.ctl === ctl) G.ctl = null;
+    G.ctl = null;
   }
-  const next = R.want;
-  if (!ctl.signal.aborted && next && next !== job && !cache.has(next.key) && !failed.has(next.fk)) run(ctx);
+  if (R.want && R.want !== job) void run(ctx);
 }
-function cancel(owner: PeekOwner): void {
+function cancel(owner: FrameOwner): void {
   if (R.owner !== owner) return;
   R.want = R.owner = null;
   clearTimeout(R.timer);
   R.timer = 0;
   G.ctl?.abort();
-  G.ctl = null;
   drop();
 }
 
-let popup: PeekPopup | null = null;
-function popOf(): PeekPopup {
-  if (popup?.el.isConnected) return popup;
-  const el = document.createElement('div'),
-    pic = document.createElement('canvas'),
-    art = document.createElement('div'),
-    sub = document.createElement('div'),
-    time = document.createElement('div');
-  el.className = 'mv-peek';
-  el.popover = 'manual';
-  el.inert = true;
-  el.setAttribute('aria-hidden', 'true');
-  pic.className = 'mv-peek-pic';
-  art.className = 'mv-peek-art';
-  sub.className = 'mv-peek-sub';
-  time.className = 'mv-peek-time';
-  el.append(pic, art, sub, time);
-  document.body.append(el);
-  return (popup = { el, pic, art, sub, time, drawn: null, artPage: null });
-}
-function paint(P: PeekPopup, e: CacheEntry | null): void {
-  if (!e) {
-    P.pic.hidden = true;
-    P.drawn = null;
-    return;
+let shot: HTMLCanvasElement | null = null,
+  drawn: ImageBitmap | null = null,
+  art: { page: Page; el: HTMLElement } | null = null;
+function draw(bmp: ImageBitmap | null): HTMLCanvasElement {
+  shot ??= document.createElement('canvas');
+  if (!bmp || drawn !== bmp) {
+    drawn = bmp;
+    shot.width = bmp?.width ?? 1;
+    shot.height = bmp?.height ?? 1;
+    if (bmp) shot.getContext('2d')?.drawImage(bmp, 0, 0);
   }
-  P.pic.hidden = false;
-  if (P.drawn === e.bmp) return;
-  P.drawn = e.bmp;
-  P.pic.width = e.bmp.width;
-  P.pic.height = e.bmp.height;
-  P.pic.getContext('2d')?.drawImage(e.bmp, 0, 0);
+  return shot;
+}
+function cover(ctx: Ctx, book: Book, page: Page): HTMLElement {
+  if (art?.page !== page || !art.el.isConnected) {
+    art = { page, el: document.createElement('div') };
+    ctx.pic.show(art.el, book, page);
+  }
+  return art.el;
 }
 
 export function peek(ctx: Ctx, bar: HTMLElement, source: () => PeekSource | null): { hide(): void } {
   let x = 0,
     frame = 0,
-    over = false,
-    rest = 0,
-    restX = 0,
     cur: PeekCurrent | null = null;
-  const owner: PeekOwner = { got: () => cur && update() };
-  const unrest = () => {
-    clearTimeout(rest);
-    rest = 0;
-  };
+  const owner: FrameOwner = { got: () => cur && update(), hide };
   function hide(): void {
-    unrest();
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
     cur = null;
-    const P = popup;
-    if (P?.el.matches(':popover-open')) P.el.hidePopover();
+    cancel(owner);
+    hidePeek(owner);
   }
   function update(): void {
-    if (!over || !bar.isConnected) return hide();
+    if (!bar.isConnected) return hide();
     const layer = $<MarksLayerElement>(':scope > .mv-marks', bar);
     if (layer?._hot) return hide();
     const src = source(),
@@ -245,50 +243,37 @@ export function peek(ctx: Ctx, bar: HTMLElement, source: () => PeekSource | null
     const { book, page } = here.span,
       kind = pageKind(page),
       fk = fileKey(book, page),
-      P = popOf();
-    P.time.textContent = clock(u);
-    P.el.dataset.kind = kind;
-    if (kind === 'audio') {
-      paint(P, null);
-      P.art.hidden = false;
-      if (P.artPage !== page) {
-        P.artPage = page;
-        P.art.replaceChildren(audioArt(ctx, ctx.make('span', 'mv-peek-cover'), book, page));
-      }
-      const sp = src?.player,
-        p = sp?.page === page ? sp : null,
-        cues = p ? ctx.media?.subs?.cues?.(p) : null,
-        text = cuesAt(cues, here.t)
+      many = tl!.spans.some((s) => s.page !== page),
+      p = src?.player,
+      cues = p?.page === page ? ctx.media?.subs?.cues?.(p) : null,
+      view: PeekView = {
+        name: many ? stem(shownName(page)) : '',
+        place: clock(u),
+        cue: cuesAt(cues, here.t)
           .map((c) => c.text)
-          .join('\n');
-      P.sub.textContent = text;
-      P.sub.hidden = !text;
+          .join('\n'),
+      };
+    if (cur && cur.fk !== fk) cancel(owner);
+    if (kind === 'audio') {
+      if (book && (many || cues?.length)) {
+        view.pic = cover(ctx, book, page);
+        view.ratio = 1 / ctx.pic.ratio(book, page);
+      }
       cur = { fk, kind };
     } else {
-      P.art.hidden = true;
-      P.sub.hidden = true;
-      P.artPage = null;
       const s = fromAxis(tl, slot(tl, u).u),
         t = s && s.span.page === page && s.span.book === book ? s.t : here.t,
         key = keyOf(fk, t),
-        e = hit(key);
-      paint(P, e ?? nearest(fk, here.t));
+        e = hit(key),
+        bmp = (e ?? nearest(fk, here.t))?.bmp ?? null;
+      if (bmp || !failed.has(fk)) {
+        view.pic = draw(bmp);
+        view.ratio = bmp ? bmp.width / bmp.height : page.w && page.h ? page.w / page.h : 16 / 9;
+      }
       cur = { fk, t, key, kind };
       if (!e && !failed.has(fk) && book) request(ctx, { book, page, fk, t, key }, owner);
     }
-    place(P, r);
-  }
-  function place(P: PeekPopup, r: DOMRect): void {
-    const el = P.el;
-    if (!el.matches(':popover-open')) el.showPopover();
-    const box = bar.closest('.deck')?.getBoundingClientRect() ?? { left: 0, top: 0, right: innerWidth },
-      w = el.offsetWidth,
-      h = el.offsetHeight;
-    const left = Math.min(box.right - w - EDGE, Math.max(box.left + EDGE, x - w / 2));
-    let top = r.top - h - GAP;
-    if (top < box.top + EDGE) top = r.bottom + GAP;
-    el.style.left = Math.round(left) + 'px';
-    el.style.top = Math.round(top) + 'px';
+    showPeek(owner, bar, x, view, bar.closest('.deck')?.getBoundingClientRect());
   }
   const soon = () => {
     if (!frame)
@@ -297,30 +282,14 @@ export function peek(ctx: Ctx, bar: HTMLElement, source: () => PeekSource | null
         update();
       });
   };
-  bar.addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'mouse' || e.buttons) {
-      over = false;
-      return hide();
-    }
-    over = true;
-    x = e.clientX;
-    if (cur) return soon();
-    if (rest && Math.abs(x - restX) <= STILL) return;
-    unrest();
-    restX = x;
-    rest = setTimeout(() => {
-      rest = 0;
-      update();
-    }, SETTLE);
-  });
-  bar.addEventListener('pointerleave', () => {
-    over = false;
-    hide();
-    cancel(owner);
-  });
-  bar.addEventListener('pointerdown', () => {
-    over = false;
-    hide();
+  peekHover(bar, {
+    shown: () => !!cur,
+    show(e) {
+      x = e.clientX;
+      if (cur) soon();
+      else update();
+    },
+    hide,
   });
   return { hide };
 }

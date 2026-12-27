@@ -1,0 +1,164 @@
+.deck-stage {
+  --foot: max(0px, var(--edge-hot-b) - var(--cbpin));
+}
+.deck-stage[data-kind='audio'] > .deck-screen {
+  display: none;
+}
+.deck-audio {
+  --cover: min(220px, 56cqw, 46cqh);
+  --gap: clamp(var(--cover) * 0.2, (100cqh - var(--cover) - 32px) / 5, var(--cover) * 0.45);
+  --say: clamp(14px, min(2cqw, 4cqh), 22px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(var(--sp-4), 5cqw, calc(2 * var(--sp-6)));
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: clamp(var(--sp-2), 7cqh, var(--sp-6)) clamp(var(--sp-3), 5cqw, var(--sp-6));
+  -webkit-user-select: none;
+  user-select: none;
+}
+.deck-audio.has-subs {
+  --cover: min(220px, 27cqw, 46cqh);
+}
+.deck-now {
+  display: grid;
+  flex: none;
+  grid-template: 1fr auto auto minmax(var(--foot, 0px), 1fr) / 100%;
+  justify-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: 100cqh;
+}
+.deck-cover {
+  position: relative;
+  grid-row: 2;
+  width: var(--cover);
+  aspect-ratio: 1;
+}
+.deck-cover > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--r-grp);
+}
+.deck-cover > :not(.deck-art) {
+  pointer-events: none;
+}
+.deck-cover > .deck-wave {
+  inset: -34%;
+  width: 168%;
+  height: 168%;
+}
+.deck-art {
+  cursor: pointer;
+}
+.deck-art.pending {
+  visibility: hidden;
+}
+.deck-name {
+  z-index: 1;
+  grid-row: 3;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin-top: var(--gap);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3);
+  gap: var(--sp-2);
+  border-radius: var(--r-grp);
+  background: rgb(0 0 0 / 20%);
+  backdrop-filter: blur(8px);
+  transition: background-color var(--dur-fast);
+}
+.deck-name:hover {
+  background: rgb(255 255 255 / 16%);
+}
+.has-subs .deck-name {
+  font-size: var(--fs-md);
+}
+.deck-lyrics {
+  display: none;
+}
+
+.has-subs > .deck-lyrics {
+  position: relative;
+  z-index: 1;
+  display: block;
+  flex: 0 1 440px;
+  min-width: 0;
+  height: min(100%, 15em);
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--say);
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  mask-image: linear-gradient(transparent, var(--black) 9%, var(--black) 80%, transparent);
+}
+.deck-lyrics::before,
+.deck-lyrics::after {
+  content: '';
+  display: block;
+  height: 10%;
+}
+.deck-lyrics::after {
+  height: 80%;
+}
+.deck-lyrics > p {
+  width: fit-content;
+  margin: 0;
+  padding-block: 0.35em;
+  cursor: pointer;
+  transition: color var(--dur);
+}
+.deck-lyrics > p:not(.on):hover {
+  color: var(--ink-2);
+}
+.deck-lyrics > .on {
+  color: color-mix(in srgb, var(--accent-hi) 72%, var(--white));
+}
+
+@container (min-aspect-ratio: 5 / 4) {
+  .has-subs > .deck-now {
+    width: calc(var(--cover) * 1.7);
+  }
+}
+@container (max-aspect-ratio: 5 / 4) and (min-height: 260px) {
+  .deck-audio.has-subs {
+    --cover: min(220px, 56cqw, 34cqh);
+    --gap: calc(var(--cover) * 0.2);
+    --say: clamp(14px, min(3.7cqw, 3.2cqh), 20px);
+    flex-direction: column;
+    gap: clamp(var(--sp-3), 4cqh, var(--sp-6));
+  }
+  .has-subs > .deck-now {
+    --foot: 0px;
+    height: auto;
+    padding-top: calc(var(--cover) * 0.26);
+  }
+  .has-subs > .deck-lyrics {
+    flex: 0 1 15em;
+    width: 100%;
+    min-height: 0;
+    text-align: center;
+  }
+  .deck-lyrics > p {
+    margin-inline: auto;
+  }
+}
+@container (max-height: 170px) {
+  .deck-audio > .deck-now > .deck-name {
+    display: none;
+  }
+}
+@container (max-width: 180px) or (max-height: 56px) {
+  .deck-now {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .deck-lyrics > p {
+    transition: none;
+  }
+}

@@ -1,16 +1,8 @@
 #deckLayer {
   position: fixed;
-  inset: var(--top, 0px) 0 0 0;
-  z-index: 6;
-  background: var(--bg);
+  inset: calc(var(--top, 0px) + var(--tpin)) var(--dock) var(--cbpin) var(--dockL);
+  z-index: var(--z-deck);
 }
 #deckLayer[hidden] {
   display: none;
-}
-#deckVeil {
-  position: fixed;
-  inset: var(--top, 0px) 0 0 0;
-  z-index: 6;
-  background: var(--bg);
-  pointer-events: none;
 }

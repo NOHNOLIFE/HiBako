@@ -1,7 +1,8 @@
+import type { OperationLease } from '../types/storage.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { WindowHost } from '../types/platform.ts';
 import { extend } from './lang.ts';
-import { get } from './prefs.ts';
+import { dropView, get } from './prefs.ts';
 import { emit } from './events.ts';
 import { storage } from './store.ts';
 extend({
@@ -13,7 +14,7 @@ extend({
   ],
   reloadedReset: [
     'Settings were restored to defaults in another window; reloaded',
-    '另一个窗口还原了默认设置，已重新载入',
+    '另一个窗口重置了设置，已重新载入',
     '別のウィンドウで既定の設定に戻したため、再読み込みしました',
     '다른 창에서 기본 설정으로 복원하여 다시 불러왔습니다',
   ],
@@ -36,25 +37,35 @@ extend({
     '다른 창에서 모든 데이터를 지워 다시 불러왔습니다',
   ],
   dbUpgraded: [
-    'MangaView was updated in another window. Reload to keep saving your progress.',
-    'MangaView 已在另一个窗口中更新，请重新载入以继续保存进度。',
-    '別のウィンドウで MangaView が更新されました。進行状況を保存し続けるには再読み込みしてください。',
-    '다른 창에서 MangaView가 업데이트되었습니다. 진행 상황을 계속 저장하려면 다시 불러오세요.',
+    'HiBako was updated in another window. Reload this window to keep saving your progress.',
+    '另一个窗口已将 HiBako 更新到新版本。请重新载入本窗口，才能继续保存阅读进度。',
+    '別のウィンドウで HiBako が新しいバージョンに更新されました。進行状況を保存し続けるには、このウィンドウを再読み込みしてください。',
+    '다른 창에서 HiBako가 새 버전으로 업데이트되었습니다. 진행 상황을 계속 저장하려면 이 창을 다시 불러오세요.',
+  ],
+  dbFailedTitle: [
+    "HiBako can't open its library",
+    'HiBako 打不开书库数据',
+    'HiBako のライブラリを開けません',
+    'HiBako 서재를 열 수 없습니다',
+  ],
+  dbFailed: [
+    'The browser could not open its storage. The disk may be full, or this may be a private window. Your files are not affected. Free up some space or close other windows, then reload.',
+    '浏览器没能打开本机存储，可能是磁盘已满，或正在使用无痕窗口。你的文件不受影响。请腾出空间或关闭其他窗口后重新载入。',
+    'ブラウザーのストレージを開けませんでした。ディスクの空き容量不足か、シークレットウィンドウの可能性があります。ファイルには影響ありません。空き容量を増やすか他のウィンドウを閉じてから、再読み込みしてください。',
+    '브라우저 저장소를 열지 못했습니다. 디스크가 가득 찼거나 시크릿 창일 수 있습니다. 파일에는 영향이 없습니다. 공간을 확보하거나 다른 창을 닫은 뒤 다시 불러오세요.',
   ],
   dbReload: ['Reload', '重新载入', '再読み込み', '다시 불러오기'],
   dbBlocked: [
-    'Close other MangaView windows to finish updating',
-    '请关闭其他 MangaView 窗口以完成更新',
-    '更新を完了するには他の MangaView ウィンドウを閉じてください',
-    '업데이트를 마치려면 다른 MangaView 창을 닫으세요',
+    'Close other HiBako windows to finish updating',
+    '请关闭其他 HiBako 窗口以完成更新',
+    '更新を完了するには他の HiBako ウィンドウを閉じてください',
+    '업데이트를 마치려면 다른 HiBako 창을 닫으세요',
   ],
 });
-const CHANNEL = 'mangaview',
-  LOCK = 'mangaview-disk',
+const CHANNEL = 'hibako',
+  LOCK = 'hibako-disk',
   RELOADED = 'mv-reloaded',
-  BATCH = 50,
-  HOLD = 150,
-  FAILSAFE = 30000;
+  BATCH = 50;
 const why: Record<string, string> = {
   reset: 'reloadedReset',
   merge: 'reloadedImport',
@@ -66,9 +77,9 @@ interface Message {
   type?: unknown;
   books?: string[];
   thumbs?: string[];
-  reason?: string;
+  seed?: number;
 }
-type WindowsCtx = Pick<Ctx, 'sayKey' | 'started' | 'hold' | 'reloadOthers' | 'disk'>;
+type WindowsCtx = Pick<Ctx, 'sayKey' | 'started' | 'hold' | 'reloadOthers' | 'broadcastHide' | 'disk'>;
 export function install(ctx: WindowsCtx, host: WindowHost) {
   const store = storage(),
     channel = host.channel(CHANNEL);
@@ -96,8 +107,19 @@ export function install(ctx: WindowsCtx, host: WindowHost) {
       post({ type: 'write', books: [...b.books], thumbs: [...b.thumbs] });
     }, BATCH);
   });
+  const waitingBooks = new Set<string>(),
+    waitingThumbs = new Set<string>();
+  store.onResume(() => {
+    received({ books: [...waitingBooks], thumbs: [...waitingThumbs] });
+    waitingBooks.clear();
+    waitingThumbs.clear();
+  });
   function received({ books = [], thumbs = [] }: Message) {
-    if (store.isFrozen()) return;
+    if (store.isFrozen()) {
+      for (const id of books) waitingBooks.add(id);
+      for (const key of thumbs) waitingThumbs.add(key);
+      return;
+    }
     if (thumbs.length) {
       emit('remoteWrite', thumbs);
       emit('thumbs', thumbs);
@@ -105,18 +127,24 @@ export function install(ctx: WindowsCtx, host: WindowHost) {
     if (books.length) emit('remoteBooks', books);
   }
 
-  let failsafe: ReturnType<typeof setTimeout> | undefined;
+  let lease: OperationLease | undefined;
   function reload(reason?: string) {
+    if (reason === 'reset') dropView();
     try {
       store.session.set(RELOADED, reason || 'merge');
     } catch {}
     host.reload();
   }
+  store.onReload(reload);
   ctx.hold = async () => {
-    post({ type: 'freeze' });
-    await new Promise((r) => setTimeout(r, HOLD));
+    lease = await store.hold(undefined, false);
   };
-  ctx.reloadOthers = (reason) => post({ type: 'reload', reason });
+  ctx.reloadOthers = (reason) => {
+    const held = lease;
+    lease = undefined;
+    if (held) void held.release(reason).catch(() => ctx.sayKey('storage'));
+  };
+  ctx.broadcastHide = (seed) => post({ type: 'quickHide', seed });
 
   const locks = host.locks,
     disk = { owner: !locks, checked: false };
@@ -131,7 +159,8 @@ export function install(ctx: WindowsCtx, host: WindowHost) {
   function gained() {
     disk.owner = true;
     wake();
-    if (ctx.started && !disk.checked && get('autoCheck')) emit('checkAll', () => disk.owner && !disk.checked);
+    if (ctx.started && !host.isHidden() && !disk.checked && get('autoCheck'))
+      emit('checkAll', () => disk.owner && !host.isHidden() && !disk.checked);
   }
   function wait() {
     if (!locks || disk.owner || pending) return;
@@ -191,13 +220,13 @@ export function install(ctx: WindowsCtx, host: WindowHost) {
       claim().then(() => {
         if (!disk.owner) post({ type: 'want' });
       });
-    }
+    } else gained();
     wake();
   });
   const ready = claim();
   ctx.disk = {
     get owner() {
-      return disk.owner;
+      return disk.owner && !host.isHidden();
     },
     turn: () =>
       new Promise<void>((r) => {
@@ -209,7 +238,7 @@ export function install(ctx: WindowsCtx, host: WindowHost) {
       }),
     check: async () => {
       await ready;
-      return disk.owner && !disk.checked;
+      return disk.owner && !host.isHidden() && !disk.checked;
     },
     done() {
       disk.checked = true;
@@ -224,14 +253,6 @@ export function install(ctx: WindowsCtx, host: WindowHost) {
       case 'write':
         received(m);
         break;
-      case 'freeze':
-        store.freeze();
-        clearTimeout(failsafe);
-        failsafe = setTimeout(() => reload(), FAILSAFE);
-        break;
-      case 'reload':
-        reload(m.reason);
-        break;
       case 'hello':
         if (disk.checked) post({ type: 'checked' });
         break;
@@ -240,6 +261,9 @@ export function install(ctx: WindowsCtx, host: WindowHost) {
         break;
       case 'want':
         if (disk.owner && host.isHidden()) handoff();
+        break;
+      case 'quickHide':
+        emit('quickHide', typeof m.seed === 'number' ? m.seed : 0);
         break;
     }
   });

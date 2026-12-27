@@ -1,8 +1,10 @@
 import type { StorageAdapter } from '../../types/storage.ts';
 import type { PlatformHost } from '../../types/platform.ts';
 import { createIdbStore } from './idbStore.ts';
-import { createLocalKv, createSessionKv } from './localKv.ts';
+import { coordinate } from './operation.ts';
+import { createSessionKv } from './localKv.ts';
 import { createWebHost } from './webHost.ts';
+import { createStatsDb } from './statsDb.ts';
 
 export { createIdbStore } from './idbStore.ts';
 export { createLocalKv, createSessionKv } from './localKv.ts';
@@ -16,7 +18,9 @@ export function createWebStorage(idb = createIdbStore()): StorageAdapter {
   return {
     books: idb.books,
     thumbs: idb.thumbs,
-    kv: createLocalKv(),
+    library: idb.library,
+    stats: createStatsDb(),
+    ...coordinate(idb),
     session: createSessionKv(),
     freeze: idb.freeze,
     isFrozen: idb.isFrozen,

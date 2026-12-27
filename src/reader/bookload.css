@@ -1,6 +1,6 @@
 .load-book {
   position: fixed;
-  inset: 0 var(--dock, 0px) var(--cbpin, 0px) var(--dockL, 0px);
+  inset: var(--tpin-y) var(--dock, 0px) var(--cbpin) var(--dockL, 0px);
   width: auto;
   height: auto;
   max-width: none;
@@ -10,29 +10,26 @@
   border: 0;
   overflow: hidden;
   color: var(--text);
-  background: rgb(0 0 0 / 0.55);
+  background: color-mix(in srgb, var(--black) 55%, transparent);
 }
 .load-book:popover-open {
   display: grid;
   place-items: center;
-  animation: lb-in 0.15s ease-out;
+  animation: lb-in var(--dur) ease-out;
 }
 .lb-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  max-width: min(420px, calc(100% - 32px));
-  padding: 20px 24px 16px;
-  border: 1px solid var(--line2);
-  border-radius: 12px;
-  background: var(--solid);
-  box-shadow: var(--shadow);
+  gap: var(--sp-3);
+  max-width: var(--dlg-sm);
+  padding: var(--pad-dlg);
+  box-shadow: var(--drop);
   text-align: center;
 }
 .lb-title {
   max-width: 100%;
-  font-size: 15px;
+  font-size: var(--fs-md);
   font-weight: 600;
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -45,10 +42,10 @@
   margin: 0;
   padding: 0;
   background: none;
-  color: var(--muted);
+  color: var(--ink-muted);
 }
 .lb-cancel {
-  min-width: 96px;
+  min-width: var(--btn-w);
 }
 @keyframes lb-in {
   from {

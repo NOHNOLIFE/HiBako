@@ -1,43 +1,44 @@
+import type { SettingContent } from '../types/runtime.ts';
 import { extend } from '../core/lang.ts';
 import { storage } from '../core/store.ts';
-import { build, parse, merge, replace, BackupError } from '../core/backup.ts';
+import { guardTask } from '../core/tasklock.ts';
+import { runRestore } from './restoreAction.ts';
+import { parse, BackupError } from '../core/backup.ts';
+import { exportBackup } from '../core/backupEncode.ts';
 import { withTimeout } from '../core/async.ts';
 import { dialogHeader, onClosed } from '../ui/dialog.ts';
-import { say, sayKey } from '../ui/dom.ts';
+import { say, sayKey, setLabel } from '../ui/dom.ts';
+import { moreTip } from '../ui/form.ts';
+import { settingAction } from './settingAction.ts';
+import { visibleRead } from './visibleRead.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { SessionSchema } from '../types/prefs.ts';
 import type { FileTypeFilter, QuotaInfo } from '../types/platform.ts';
-import type { BackupData, BackupEnv, ImageReader } from '../core/backup.ts';
+import type { BackupData } from '../core/backup.ts';
+import { checkedImages } from '../core/autobackupImages.ts';
 
 extend({
-  bakPackPass: [
-    'Passwords you chose to remember for archives are included in backups, unencrypted.',
-    '备份含已记住的压缩包密码（未加密）。',
-    '記憶した圧縮ファイルのパスワードもバックアップに含まれます（暗号化されません）。',
-    '기억한 압축 파일 비밀번호도 백업에 포함됩니다(암호화되지 않음).',
+  autoBakMissing: [
+    'Missing or unreadable pictures: {count}. Restore the rest?',
+    '有 {count} 张图缺失或无法读取，要恢复其余数据吗？',
+    '画像を {count} 件読み込めません。残りを復元しますか？',
+    '이미지 {count}개를 읽을 수 없습니다. 나머지를 복원할까요?',
   ],
   bakNote: [
-    'Backups include book records, tags, bookmarks, reading positions, settings and thumbnails, but not the original files or folder access. After importing on another computer or browser, reconnect each folder.',
-    '备份包含书目记录、标签、书签、阅读位置、设置和缩略图，不含原文件和文件夹访问权限。换电脑或换浏览器导入后，需要重新关联文件夹。',
-    'バックアップには本の記録・タグ・しおり・読書位置・設定・サムネイルが含まれますが、元のファイル本体とフォルダーへのアクセス権は含まれません。別の PC やブラウザーで読み込んだ後は、フォルダーを再度関連付けてください。',
-    '백업에는 책 기록, 태그, 책갈피, 읽기 위치, 설정, 썸네일이 포함되며 원본 파일과 폴더 접근 권한은 포함되지 않습니다. 다른 컴퓨터나 브라우저에서 가져온 뒤에는 폴더를 다시 연결하세요.',
+    'Included: book records, tags, bookmarks, reading positions, settings, thumbnails and usage statistics.\n\nNot included: the original files and folder access. After importing on another computer or browser, reconnect each folder.',
+    '包含：书目记录、标签、书签、阅读位置、设置、缩略图和使用统计。\n\n不含：原文件和文件夹访问权限。换电脑或换浏览器导入后，需要重新关联文件夹。',
+    '含むもの：本の記録・タグ・しおり・読書位置・設定・サムネイル・利用統計。\n\n含まないもの：元のファイルとフォルダーへのアクセス権。別の PC やブラウザーで読み込んだ後は、フォルダーを再度関連付けてください。',
+    '포함: 책 기록, 태그, 책갈피, 읽기 위치, 설정, 썸네일, 사용 통계.\n\n제외: 원본 파일과 폴더 접근 권한. 다른 컴퓨터나 브라우저에서 가져온 뒤에는 폴더를 다시 연결하세요.',
   ],
-  bakExport: ['Export data', '导出数据', 'データを書き出す', '데이터 내보내기'],
-  bakExportBtn: ['Export', '导出', '書き出す', '내보내기'],
-  bakExportHint: [
-    'Save a JSON backup file.',
-    '保存为 JSON 备份文件。',
-    'JSON バックアップファイルとして保存します。',
-    'JSON 백업 파일로 저장합니다.',
+  bakFile: ['Backup file', '备份文件', 'バックアップファイル', '백업 파일'],
+  bakExport: ['Export', '导出', '書き出す', '내보내기'],
+  bakFileMore: [
+    'Export: saves one JSON file, without the original files and folder access. Remembered archive passwords are included, unencrypted.\n\nImport: restores from a backup file, by merging or replacing.',
+    '导出：保存为一个 JSON 文件，不含原文件和文件夹访问权限；含已记住的压缩包密码（未加密）。\n\n导入：从备份文件恢复，可选择合并或替换。',
+    '書き出す：1 つの JSON に保存します。元のファイルとフォルダーへのアクセス権は含まず、記憶した圧縮ファイルのパスワードは含みます（暗号化されません）。\n\n読み込む：バックアップファイルから復元します。統合か置き換えを選べます。',
+    '내보내기: JSON 파일 하나로 저장합니다. 원본 파일과 폴더 접근 권한은 제외하고, 기억한 압축 파일 비밀번호는 포함합니다(암호화되지 않음).\n\n가져오기: 백업 파일에서 복원합니다. 병합 또는 바꾸기를 선택할 수 있습니다.',
   ],
-  bakImport: ['Import data', '导入数据', 'データを読み込む', '데이터 가져오기'],
-  bakImportBtn: ['Import', '导入', '読み込む', '가져오기'],
-  bakImportHint: [
-    'Restore from a backup file by merging or replacing.',
-    '从备份文件恢复，可选择合并或替换。',
-    'バックアップから復元します。統合か置き換えを選べます。',
-    '백업 파일에서 복원합니다. 병합 또는 바꾸기를 선택할 수 있습니다.',
-  ],
+  bakImport: ['Import', '导入', '読み込む', '가져오기'],
   bakStorage: ['Storage', '存储占用', 'ストレージ', '저장 공간'],
   bakCounts: [
     '{books} books · {thumbs} thumbnails',
@@ -74,32 +75,32 @@ extend({
     '파일이 손상되었거나 형식이 올바르지 않습니다. 아무것도 변경하지 않았습니다.',
   ],
   bakNotBackup: [
-    'This is not a MangaView backup file. Nothing was changed.',
-    '这不是 MangaView 备份文件，未做任何修改。',
-    'MangaView のバックアップファイルではありません。何も変更していません。',
-    'MangaView 백업 파일이 아닙니다. 아무것도 변경하지 않았습니다.',
+    'This is not a HiBako backup file. Nothing was changed.',
+    '这不是 HiBako 备份文件，未做任何修改。',
+    'HiBako のバックアップファイルではありません。何も変更していません。',
+    'HiBako 백업 파일이 아닙니다. 아무것도 변경하지 않았습니다.',
   ],
   bakNewer: [
-    'This backup comes from a newer version of MangaView. Update the app and try again.',
-    '该备份来自更新版本的 MangaView，请先更新应用再导入。',
-    '新しいバージョンの MangaView で作成されたバックアップです。アプリを更新してから読み込んでください。',
-    '더 새로운 버전의 MangaView에서 만든 백업입니다. 앱을 업데이트한 뒤 다시 시도하세요.',
+    'This backup comes from a newer version of HiBako. Update the app and try again.',
+    '该备份来自更新版本的 HiBako，请先更新应用再导入。',
+    '新しいバージョンの HiBako で作成されたバックアップです。アプリを更新してから読み込んでください。',
+    '더 새로운 버전의 HiBako에서 만든 백업입니다. 앱을 업데이트한 뒤 다시 시도하세요.',
   ],
   bakAskTitle: ['Import backup', '导入备份', 'バックアップを読み込む', '백업 가져오기'],
   bakSummary: [
-    '{books} books and {thumbs} thumbnails, exported {date}.',
-    '包含 {books} 本书、{thumbs} 张缩略图，导出于 {date}。',
-    '{books} 冊とサムネイル {thumbs} 枚（{date} に書き出し）。',
-    '책 {books}권, 썸네일 {thumbs}개 ({date} 내보냄).',
+    '{books} books · {thumbs} thumbnails · {date}',
+    '{books} 本书 · {thumbs} 张缩略图 · {date}',
+    '{books} 冊 · サムネイル {thumbs} 枚 · {date}',
+    '책 {books}권 · 썸네일 {thumbs}개 · {date}',
   ],
   bakMerge: ['Merge', '合并', '統合', '병합'],
   bakReplace: ['Replace', '替换', '置き換え', '바꾸기'],
   bakBack: ['Back', '返回', '戻る', '뒤로'],
   bakMergeHint: [
-    "Keep this device's books and reading positions and add the books that are only in the backup. Tags, bookmarks, presets and saved play lists are combined; settings are taken from the backup.",
-    '保留本机的书和已有的阅读位置，补上备份里多出来的书；标签、书签、预设和收藏的播放列表取并集；设置以备份为准。',
-    'この端末の本と読書位置を残し、バックアップにだけある本を追加します。タグ・しおり・プリセット・保存した再生リストは統合し、設定はバックアップのものになります。',
-    '이 기기의 책과 읽기 위치는 유지하고 백업에만 있는 책을 추가합니다. 태그, 책갈피, 프리셋, 저장한 재생 목록은 합치고 설정은 백업 내용을 따릅니다.',
+    "Books and reading positions: this device's are kept, and books only in the backup are added.\n\nTags, bookmarks, presets and saved play lists: combined.\n\nSettings: taken from the backup.",
+    '书和阅读位置：保留本机的，补上备份里多出来的书。\n\n标签、书签、预设和保存的播放列表：两边合在一起。\n\n设置：以备份为准。',
+    '本と読書位置：この端末のものを残し、バックアップにだけある本を追加します。\n\nタグ・しおり・プリセット・保存した再生リスト：統合します。\n\n設定：バックアップのものになります。',
+    '책과 읽기 위치: 이 기기의 것을 유지하고 백업에만 있는 책을 추가합니다.\n\n태그, 책갈피, 프리셋, 저장한 재생 목록: 합칩니다.\n\n설정: 백업 내용을 따릅니다.',
   ],
   bakReplaceHint: [
     'Delete all books, thumbnails and settings on this device, then restore the backup.',
@@ -140,7 +141,7 @@ extend({
   ],
 });
 const DONE = 'mv-backup-result' satisfies keyof SessionSchema;
-export const types: FileTypeFilter[] = [{ description: 'MangaView backup', accept: { 'application/json': ['.json'] } }];
+export const types: FileTypeFilter[] = [{ description: 'HiBako backup', accept: { 'application/json': ['.json'] } }];
 const size = (n: number | undefined): string =>
   typeof n !== 'number' || !Number.isFinite(n)
     ? '?'
@@ -151,19 +152,13 @@ const size = (n: number | undefined): string =>
         : n < 1073741824
           ? (n / 1048576).toFixed(1) + ' MB'
           : (n / 1073741824).toFixed(2) + ' GB';
-export const env = (ctx: Ctx): BackupEnv => ({
-  flush: ctx.flush,
-  books: ctx.books,
-  select: ctx.select,
-  storage: storage(),
-});
 async function exportData(ctx: Ctx): Promise<void> {
   const d = new Date(),
-    name = `mangaview-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
+    name = `hibako-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
   const target = await ctx.host.files.beginSave(name, types);
   if (!target) return;
   sayKey('bakExporting', 120000);
-  const out = await build(env(ctx));
+  const out = await exportBackup(storage().library);
   await target.write(out.blob);
   say(ctx.fmt('bakExported', { books: out.books, thumbs: out.thumbs }));
 }
@@ -190,7 +185,7 @@ function ask(ctx: Ctx, data: BackupData): Promise<ImportMode | null> {
     };
     function step(warn: boolean): void {
       const { head, sync } = dialogHeader({ id: 'bakAskTitle', onClose: () => d.close() }),
-        body = make('div', 'bak-body'),
+        body = make('div', 'bak-body scroll-grid'),
         acts = make('div', 'bak-actions');
       sync(t(warn ? 'bakReplaceTitle' : 'bakAskTitle'));
       if (warn) {
@@ -202,27 +197,23 @@ function ask(ctx: Ctx, data: BackupData): Promise<ImportMode | null> {
           button('bakReplaceNow', 'danger', () => done('replace')),
         );
       } else {
-        const choice = (key: string, hint: string) => {
-          const el = make('div', 'bak-choice');
-          el.append(make('strong', '', t(key)), make('span', '', t(hint)));
-          return el;
-        };
-        const note = make('p', 'bak-note');
-        note.append(ctx.icon('info'), make('span', '', t('bakNote')));
-        body.append(
-          make(
+        const sum = make(
             'p',
             'bak-summary',
             ctx.fmt('bakSummary', { books: data.books.length, thumbs: data.thumbs.length, date: when }),
           ),
-          choice('bakMerge', 'bakMergeHint'),
-          choice('bakReplace', 'bakReplaceHint'),
-          note,
-        );
+          note = moreTip(),
+          replace = button('bakReplace', 'danger', () => step(true)),
+          merge = button('bakMerge', 'primary', () => done('merge'));
+        setLabel(note, t('bakNote'));
+        sum.append(note);
+        body.append(sum);
+        replace.dataset.tip = t('bakReplaceHint');
+        merge.dataset.tip = t('bakMergeHint');
         acts.append(
           button('cancel', '', () => d.close()),
-          button('bakReplace', 'danger', () => step(true)),
-          button('bakMerge', 'primary', () => done('merge')),
+          replace,
+          merge,
         );
       }
       d.replaceChildren(head, body, acts);
@@ -237,16 +228,20 @@ function ask(ctx: Ctx, data: BackupData): Promise<ImportMode | null> {
   });
 }
 const READ = 5000;
-export function imageReader(ctx: Ctx): ImageReader {
+function imageReader(ctx: Ctx) {
   let dir: ReturnType<Ctx['host']['data']['images']> | null = null;
-  return async (name) => {
-    const imgs = await (dir ??= ctx.host.data.images().catch(() => null));
-    return imgs ? withTimeout(imgs.read(name), READ).catch(() => null) : null;
-  };
+  return checkedImages({
+    async read(name) {
+      const imgs = await (dir ??= withTimeout(ctx.host.data.images(), READ));
+      return imgs ? withTimeout(imgs.read(name), READ) : null;
+    },
+  });
 }
-export async function readBackup(file: File, image?: ImageReader): Promise<BackupData | null> {
+export async function readBackup(ctx: Ctx, file: File, images = imageReader(ctx)): Promise<BackupData | null> {
   try {
-    return await parse(file, image);
+    const data = await parse(file, images.read);
+    if (images.omitted && !(await ctx.confirm(ctx.fmt('autoBakMissing', { count: images.omitted })))) return null;
+    return data;
   } catch (e) {
     if (e instanceof BackupError) {
       sayKey(e.key, 8000);
@@ -257,29 +252,20 @@ export async function readBackup(file: File, image?: ImageReader): Promise<Backu
 }
 async function importData(ctx: Ctx): Promise<void> {
   const file = await ctx.host.files.openFile(types);
-  const data = file && (await readBackup(file, imageReader(ctx)));
+  const data = file && (await readBackup(ctx, file));
   if (data) await importBackup(ctx, data);
 }
 export async function importBackup(ctx: Ctx, data: BackupData): Promise<void> {
   const mode = await ask(ctx, data);
   if (!mode) return;
   sayKey('bakImporting', 120000);
-  await ctx.autoBackup.snapshot('restore');
-  let result: SessionSchema['mv-backup-result'];
-  await ctx.hold();
-  try {
-    if (mode === 'merge') {
-      const r = await merge(env(ctx), data);
-      result = ['bakMerged', r, r.added > 0];
-    } else {
-      await replace(env(ctx), data);
-      result = ['bakReplaced', { books: data.books.length }, data.books.length > 0];
-    }
-  } finally {
-    ctx.reloadOthers(mode);
-  }
-  storage().session.set(DONE, JSON.stringify(result));
-  ctx.host.windows.reload();
+  await runRestore(ctx, { mode, data }, ({ counts }) => {
+    const result: SessionSchema['mv-backup-result'] =
+      mode === 'merge'
+        ? ['bakMerged', counts, counts.added > 0]
+        : ['bakReplaced', { books: counts.added }, counts.added > 0];
+    storage().session.set(DONE, JSON.stringify(result));
+  });
 }
 
 const USAGE_TTL = 60000;
@@ -298,91 +284,68 @@ const readUsage = (ctx: Ctx): Promise<[number, QuotaInfo | null]> =>
           throw e;
         }),
       }).read;
-function usage(ctx: Ctx): DocumentFragment {
+export function storageUsage(ctx: Ctx, row: HTMLElement): SettingContent {
   const { make, t } = ctx,
     text = make('div', 'set-text'),
-    value = make('span', 'bak-usage', '…'),
-    out = document.createDocumentFragment();
-  const counts = make('small', '', ctx.fmt('bakCounts', { books: ctx.books.size, thumbs: '…' }));
-  text.append(make('span', 'set-label', t('bakStorage')), counts);
-  out.append(text, value);
-  readUsage(ctx)
-    .then(([n, est]) => {
-      counts.textContent = ctx.fmt('bakCounts', { books: ctx.books.size, thumbs: n });
+    value = make('span', 'bak-usage', '…');
+  const label = make('span', 'set-label'),
+    counts = make('small');
+  text.append(label, counts);
+  row.append(text, value);
+  return visibleRead(
+    () => readUsage(ctx),
+    (data, failed) => {
+      const [thumbs, est] = data ?? ['…', null];
+      label.textContent = t('bakStorage');
+      counts.textContent = ctx.fmt('bakCounts', { books: ctx.books.size, thumbs });
       value.textContent = est
         ? ctx.fmt('bakUsage', {
             used: size(est.usage),
             quota: size(est.quota),
             p: est.quota ? Math.round(((est.usage ?? NaN) / est.quota) * 100) : 0,
           })
-        : '';
-    })
-    .catch(() => {
-      value.textContent = '';
-    });
-  return out;
+        : data || failed
+          ? ''
+          : '…';
+    },
+  );
+}
+function fileRow(ctx: Ctx, row: HTMLElement): SettingContent {
+  const { make, t } = ctx,
+    text = make('div', 'set-text'),
+    name = make('span', 'set-label'),
+    more = moreTip(),
+    out = settingAction('bak-export', 'bakExport', 'upload', () => guardTask(ctx.host.windows.locks, exportData(ctx))),
+    into = settingAction('bak-import', 'bakImport', 'download', () => importData(ctx));
+  text.append(name, more);
+  row.append(text, out.el, into.el);
+  return {
+    sync() {
+      name.textContent = t('bakFile');
+      setLabel(more, t('bakFileMore'));
+      out.sync();
+      into.sync();
+    },
+  };
 }
 export function install(ctx: Ctx): void {
-  const done = storage().session.get(DONE);
-  storage().session.remove(DONE);
-  if (done)
-    try {
+  try {
+    const done = storage().session.get(DONE);
+    storage().session.remove(DONE);
+    if (done) {
       const [key, vars, relink] = JSON.parse(done);
       setTimeout(() => say(ctx.fmt(key, vars) + (relink ? ' ' + ctx.t('bakRelink') : ''), 8000), 300);
-    } catch {}
+    }
+  } catch {}
   ctx.settings.push(
-    {
-      id: 'bakNote',
-      group: 'stoMove',
-      panel: 'storage',
-      type: 'custom',
-      render() {
-        const p = ctx.make('p', 'bak-note');
-        p.append(ctx.icon('info'), ctx.make('span', '', ctx.t('bakNote')));
-        return p;
-      },
-    },
-    {
-      id: 'bakPackPass',
-      group: 'stoMove',
-      panel: 'storage',
-      type: 'custom',
-      render() {
-        const p = ctx.make('p', 'bak-note');
-        p.append(ctx.icon('lock'), ctx.make('span', '', ctx.t('bakPackPass')));
-        return p;
-      },
-    },
-    {
-      id: 'bakExport',
-      group: 'stoMove',
-      panel: 'storage',
-      type: 'button',
-      label: 'bakExport',
-      hint: 'bakExportHint',
-      action: 'bakExportBtn',
-      icon: 'download',
-      run: () => exportData(ctx),
-    },
-    {
-      id: 'bakImport',
-      group: 'stoMove',
-      panel: 'storage',
-      type: 'button',
-      label: 'bakImport',
-      hint: 'bakImportHint',
-      action: 'bakImportBtn',
-      icon: 'upload',
-      run: () => importData(ctx),
-    },
-    { id: 'bakStorage', group: 'stoLoc', panel: 'storage', type: 'custom', render: () => usage(ctx) },
+    { id: 'bakFile', group: 'stoAuto', panel: 'storage', type: 'custom', render: fileRow },
     {
       id: 'bakClear',
-      group: 'stoLoc',
+      group: 'stoClear',
       panel: 'storage',
       type: 'button',
       label: 'bakClear',
-      hint: 'bakClearHint',
+      more: 'bakClearHint',
       action: 'bakClearBtn',
       icon: 'trash',
       danger: true,

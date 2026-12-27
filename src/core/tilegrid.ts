@@ -13,6 +13,8 @@ export interface TileGridOptions extends ColumnOptions {
   pad?: readonly [top: number, right: number, bottom: number, left: number];
   head?: number | ((group: number) => number);
   space?: number;
+  h?: number;
+  flow?: boolean;
   masonry?: (k: number) => number | null | undefined;
 }
 export interface MasonryCoords {
@@ -29,7 +31,16 @@ export interface TileGroup {
   top: number;
   left: number;
 }
+export interface TileHead {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 export interface TileLayout {
+  rows: Float64Array | null;
+  flow: boolean;
+  heads: TileHead[] | null;
   n: number;
   w: number;
   h: number;
@@ -54,7 +65,7 @@ export interface TileRange {
 }
 
 export const CELL_MIN = 106,
-  SIDE_MIN = CELL_MIN + 5 + 11 + 1;
+  SIDE_MIN = 2 * CELL_MIN + 2 * 8 + 11 + 1;
 
 export function columns(width: number, { min = 0, cols = 0, gap = 0 }: ColumnOptions = {}): ColumnsResult {
   const n = cols > 0 ? cols : Math.max(1, Math.floor((width + gap) / (min + gap)));
@@ -67,7 +78,7 @@ export function layout(counts: readonly number[], o: TileGridOptions): TileLayou
     space = o.space ?? 0,
     full = Math.max(0, o.width - pl - pr),
     { n, w } = columns(full, o),
-    h = w * o.ratio,
+    h = o.h ?? w * o.ratio,
     total = counts.reduce((a, c) => a + c, 0),
     m: MasonryCoords | null = o.masonry
       ? {
@@ -77,7 +88,59 @@ export function layout(counts: readonly number[], o: TileGridOptions): TileLayou
           w: new Float64Array(total),
         }
       : null,
-    groups: TileGroup[] = [];
+    groups: TileGroup[] = [],
+    headOf = (g: number): number => (typeof o.head === 'function' ? o.head(g) : (o.head ?? 0)),
+    heads: TileHead[] = [];
+  if (o.flow) {
+    let start = 0,
+      bottom = pt,
+      rows: Float64Array | null = null;
+    if (m) {
+      const hs = new Float64Array(n).fill(pt);
+      counts.forEach((c, g) => {
+        for (let k = start; k < start + c; k++) {
+          let q0 = 0;
+          for (let q = 1; q < n; q++) if (hs[q] < hs[q0] - 0.5) q0 = q;
+          const top = k === start ? headOf(g) : 0,
+            x = q0 * (w + gap);
+          if (k === start) heads.push({ x: pl + x, y: hs[q0], w, h: top });
+          m.x[k] = x;
+          m.y[k] = hs[q0] + top;
+          m.w[k] = w;
+          m.h[k] = Math.round(w * (o.masonry!(k) || o.ratio));
+          hs[q0] = m.y[k] + m.h[k] + gap;
+          bottom = Math.max(bottom, hs[q0] - gap);
+        }
+        groups.push({ y: heads[g].y, h: 0, start, n: c, top: 0, left: pl });
+        start += c;
+      });
+    } else {
+      rows = new Float64Array(Math.ceil(total / n));
+      const headed = new Float64Array(rows.length);
+      counts.forEach((_c, g) => {
+        const r = Math.floor(start / n);
+        headed[r] = Math.max(headed[r], headOf(g));
+        start += counts[g];
+      });
+      let y = pt;
+      for (let r = 0; r < rows.length; r++) {
+        rows[r] = y + headed[r];
+        y = rows[r] + h + gap;
+        bottom = y - gap;
+      }
+      start = 0;
+      counts.forEach((c, g) => {
+        const r = Math.floor(start / n),
+          col = start % n,
+          top = headOf(g),
+          y = rows![r] - top;
+        heads.push({ x: pl + col * (w + gap), y, w: Math.min(n - col, c) * (w + gap) - gap, h: top });
+        groups.push({ y, h: rows![Math.floor((start + c - 1) / n)] + h - y, start, n: c, top: 0, left: pl });
+        start += c;
+      });
+    }
+    return { n, w, h, gap, m, groups, total, rows, flow: true, heads, height: total ? bottom + pb : 0 };
+  }
   let y = 0,
     start = 0;
   counts.forEach((c, g) => {
@@ -102,12 +165,25 @@ export function layout(counts: readonly number[], o: TileGridOptions): TileLayou
       const rows = Math.ceil(c / n);
       ih = rows * h + (rows - 1) * gap;
     }
-    const top = pt + (typeof o.head === 'function' ? o.head(g) : (o.head ?? 0));
+    const top = pt + headOf(g);
+    if (o.head) heads.push({ x: pl, y: y + pt, w: full, h: top - pt });
     groups.push({ y, h: top + ih + pb, start, n: c, top, left: pl });
     y += top + ih + pb + space;
     start += c;
   });
-  return { n, w, h, gap, m, groups, total, height: groups.length ? y - space : 0 };
+  return {
+    n,
+    w,
+    h,
+    gap,
+    m,
+    groups,
+    total,
+    rows: null,
+    flow: false,
+    heads: o.head ? heads : null,
+    height: groups.length ? y - space : 0,
+  };
 }
 
 export function groupOf(L: TileLayout, k: number): number {
@@ -124,6 +200,11 @@ export function groupOf(L: TileLayout, k: number): number {
 export function cell(L: TileLayout, k: number, g: number = groupOf(L, k)): TileCell {
   const G = L.groups[g],
     j = k - G.start;
+  if (L.flow) {
+    const y = L.m ? L.m.y[k] : L.rows![Math.floor(k / L.n)],
+      x = G.left + (L.m ? L.m.x[k] : (k % L.n) * (L.w + L.gap));
+    return { g, j, x, y, w: L.w, h: L.m ? L.m.h[k] : L.h, top: y };
+  }
   let x: number, y: number, w: number, h: number;
   if (L.m) {
     x = L.m.x[k];
@@ -142,6 +223,26 @@ export function cell(L: TileLayout, k: number, g: number = groupOf(L, k)): TileC
 export function range(L: TileLayout, lo: number, hi: number): TileRange {
   const groups: number[] = [],
     items: number[] = [];
+  if (L.flow) {
+    if (L.m) {
+      for (let k = 0; k < L.total; k++) if (L.m.y[k] + L.m.h[k] >= lo && L.m.y[k] <= hi) items.push(k);
+      L.heads!.forEach((H, g) => H.y + H.h >= lo && H.y <= hi && groups.push(g));
+      return { groups, items };
+    }
+    const rows = L.rows!;
+    let r = 0,
+      e = rows.length;
+    while (r < e) {
+      const mid = (r + e) >> 1;
+      if (rows[mid] + L.h < lo) r = mid + 1;
+      else e = mid;
+    }
+    for (; r < rows.length && rows[r] <= hi; r++)
+      for (let k = r * L.n; k < Math.min(L.total, (r + 1) * L.n); k++) items.push(k);
+    if (items.length)
+      for (let g = groupOf(L, items[0]); g < L.groups.length && L.groups[g].start <= items.at(-1)!; g++) groups.push(g);
+    return { groups, items };
+  }
   let a = 0,
     b = L.groups.length;
   while (a < b) {

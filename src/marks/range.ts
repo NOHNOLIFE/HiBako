@@ -4,22 +4,23 @@ import type { AddToItem, MarkPos, RangeFront } from './types.ts';
 import type { MediaPlayer } from './bookmarks.ts';
 import { extend } from '../core/lang.ts';
 import { rangeItems } from '../core/range.ts';
+import { showCue } from '../ui/cue.ts';
 import { say, sayKey } from '../ui/dom.ts';
-import { closePops } from './rangepop.ts';
+import { closeCollect } from './collect.ts';
 import { pageList } from '../core/model.ts';
 
 extend({
   rangeFront: [
-    'Range start set. Mark the end to add the range to a virtual book',
-    '已放下前置标记，再标记一次放下后置标记，即可把这段范围加入虚拟书',
-    '始点を置きました。もう一度マークすると範囲を仮想ブックに追加します',
-    '시작 표시를 했습니다. 한 번 더 표시하면 범위를 가상 책에 추가합니다',
+    'Start set. Press again at the end',
+    '已标记起点，到终点再按一次',
+    '始点を置きました。終点でもう一度押してください',
+    '시작점을 표시했습니다. 끝점에서 한 번 더 누르세요',
   ],
   rangeMoved: [
     'Range start moved to this book',
-    '前置标记已改放到这本书的当前位置',
+    '起点已改到这本书的当前位置',
     '始点をこの本の現在位置に移しました',
-    '시작 표시를 이 책의 현재 위치로 옮겼습니다',
+    '시작점을 이 책의 현재 위치로 옮겼습니다',
   ],
   rangeNone: [
     'Can’t mark here: centre an image on the screen, or pick a media file',
@@ -36,7 +37,7 @@ export function install(ctx: Ctx): void {
   const set = (v: RangeFront | null): void => {
     front = v;
     ctx.emit('range');
-    if (!v) closePops();
+    if (!v) closeCollect();
   };
   const durOf = (page: Page): Seconds | undefined => {
     const p = (ctx.player?.list() as MediaPlayer[] | undefined)?.find((x) => x.page === page);
@@ -44,12 +45,15 @@ export function install(ctx: Ctx): void {
   };
   const posOf = (x: RangeFront): MarkPos => (x.t != null ? { t: x.t } : { f: x.f ?? 0 });
   async function mark(player?: unknown): Promise<boolean> {
-    const book = ctx.current,
-      at = ctx.marks.target(player);
-    if (!book || !at) {
+    const p = (player as MediaPlayer | undefined) ?? undefined,
+      book = p ? p.book : ctx.current,
+      at = ctx.marks.target(p);
+    if (!book || ctx.books.get(book.id) !== book || !at) {
       sayKey('rangeNone');
       return false;
     }
+    const where = ctx.marks.spotHere(p);
+    if (where) showCue(where, { flash: true, tone: 'virt' });
     const pos: MarkPos = at.player ? { t: at.t } : { f: at.f },
       from = front && front.book === book ? pageList(book).indexOf(front.page) : -1;
     if (from < 0) {

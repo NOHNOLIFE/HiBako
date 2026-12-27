@@ -10,6 +10,8 @@ import { isLoose, isMerged } from './sources.ts';
 import { isVirtual } from './virtual.ts';
 import { packIdentity, samePack } from './match.ts';
 import { QUIET, SOON, LATE } from './autobackup.ts';
+import type { SourceState } from './status.ts';
+import { sourceState } from './status.ts';
 
 export type HibLevel = AutoLevel;
 
@@ -29,10 +31,18 @@ const isPackSource = (s: Source): boolean => isPackPlaced(s) && !!s.locator?.fin
 export function hibShape(book: Book): HibShape | null {
   if (isVirtual(book) || isLoose(book)) return null;
   const list = book.sources;
-  if (!list.length) return null;
   if (list.every(isPackSource)) {
     const pack = packIdentity(list[0].locator!.fingerprint!);
-    if (list.every((s) => samePack(s.locator!.fingerprint, pack))) return { at: 'pack', pack };
+    const first = list[0].locator!;
+    if (
+      list.length === 1 ||
+      (first.group &&
+        list.every(
+          ({ locator: l }) =>
+            l?.group === first.group && l?.generation === first.generation && samePack(l?.fingerprint, pack),
+        ))
+    )
+      return { at: 'pack', pack };
   }
   if (!isMerged(book) && list.length === 1)
     return isPackPlaced(list[0]) ? null : { at: 'folder', root: list[0].path ?? '' };
@@ -66,14 +76,53 @@ export function hibRoot(book: Book): HibRoot | null {
 }
 export const canHib = (book: Book): boolean => hibRoot(book) !== null;
 
+export interface SourceRow {
+  path: string;
+  pack: boolean;
+  state?: SourceState;
+  sources: Source[];
+}
+export function sourceRows(book: Book): SourceRow[] {
+  const rows = new Map<string, SourceRow>();
+  for (const s of book.sources) {
+    const pack = isPackPlaced(s),
+      path = pack ? joinDir(packHome(s), packFile(s)) : (s.path ?? s.title ?? s.key),
+      state = sourceState(book, s),
+      id = JSON.stringify([pack ? (s.locator?.group ?? path) : s.key, pack, state]),
+      row = rows.get(id);
+    if (row) row.sources.push(s);
+    else rows.set(id, { path, pack, state, sources: [s] });
+  }
+  const list = [...rows.values()],
+    alive = new Set(list.filter((r) => r.pack && !r.state).map((r) => r.path));
+  for (const r of list)
+    if (r.pack && r.state && alive.has(r.path)) r.path = joinDir(r.path, r.sources.map((s) => s.title).join(' · '));
+  return list;
+}
+const rootPath = (book: Book): string | null => {
+  const shape = hibShape(book);
+  return shape?.at === 'folder' ? shape.root || book.title || '' : null;
+};
+export function shownSources(book: Book): SourceRow[] {
+  const rows = sourceRows(book),
+    path = rootPath(book);
+  if (path === null) return rows;
+  const down = rows.filter((r) => r.state),
+    all = down.length === rows.length;
+  return [{ path, pack: false, sources: book.sources, state: all ? rows[0].state : undefined }, ...(all ? [] : down)];
+}
 export function fileSources(book: Book): string[] {
   if (isVirtual(book) || isLoose(book)) return [];
-  const shape = hibShape(book);
-  if (shape?.at === 'folder') return [shape.root || book.title || ''];
-  const out = new Set<string>();
-  for (const s of book.sources)
-    out.add(isPackPlaced(s) ? joinDir(packHome(s), packFile(s)) : (s.path ?? s.title ?? s.key));
-  return [...out];
+  const path = rootPath(book);
+  return path === null ? [...new Set(sourceRows(book).map((r) => r.path))] : [path];
+}
+export function rootDir(book: Book): { dir: DirRef; path: string } | undefined {
+  const s = book.sources[0];
+  if (isMerged(book)) {
+    const roots = 'roots' in book ? book.roots : undefined;
+    return book.path && roots?.length === 1 ? { dir: roots[0], path: book.path } : undefined;
+  }
+  return s?.dir && s.path ? { dir: s.dir, path: s.path } : undefined;
 }
 
 export function hibTarget(root: HibRoot): { dir: DirRef | null; name: string } {
@@ -106,10 +155,10 @@ export interface HibSigs {
   pos: string;
 }
 export function hibSigs(hib: HibFile): HibSigs {
-  const { mediaPos, ...rest } = hib.book;
+  const { mediaPos, docPos, ...rest } = hib.book;
   return {
     user: JSON.stringify([hib.id ?? null, rest, hib.pack ?? null, hib.packs ?? null]),
-    pos: JSON.stringify([hib.pos ?? null, mediaPos ?? null]),
+    pos: JSON.stringify([hib.pos ?? null, mediaPos ?? null, docPos ?? null]),
   };
 }
 export function levelOf(prev: HibSigs | null | undefined, next: HibSigs): HibLevel | null {
@@ -117,7 +166,7 @@ export function levelOf(prev: HibSigs | null | undefined, next: HibSigs): HibLev
   return prev.pos !== next.pos ? 'late' : null;
 }
 
-export type HibWrite = 'done' | 'wait' | 'skip';
+export type HibWrite = 'done' | 'wait' | 'newer' | 'skip';
 export interface HibSyncDeps {
   write(id: BookId): Promise<HibWrite>;
   unsaved?(ids: BookId[], failed: BookId[]): void;
@@ -170,7 +219,7 @@ export function createHibSync(deps: HibSyncDeps): HibSync {
       } catch {
         r = 'wait';
       }
-      if (r === 'wait') {
+      if (r === 'wait' || r === 'newer') {
         wait.add(id);
         failed.add(id);
       } else {
@@ -210,7 +259,10 @@ export function createHibSync(deps: HibSyncDeps): HibSync {
     },
     flush: () => run(true),
     async retry() {
-      await Promise.all([...wait].filter((id) => !dirty.has(id)).map(write));
+      const ids = [...wait];
+      for (const id of ids) dirty.delete(id);
+      schedule();
+      await Promise.all(ids.map(write));
     },
     waiting: () => [...failed],
     restore(ids, bad = []) {

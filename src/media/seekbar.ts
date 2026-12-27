@@ -3,6 +3,7 @@ import { clock } from '../core/model.ts';
 import { EMPTY, ownLine, length, toAxis, fromAxis, within } from '../core/timeline.ts';
 import type { AxisPoint, Timeline } from '../core/timeline.ts';
 import { setLabel } from '../ui/dom.ts';
+import { seekLine } from '../ui/seekline.ts';
 import { peek } from './peek.ts';
 import type { Book, Page, Seconds } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
@@ -39,17 +40,7 @@ export function install(ctx: Ctx, S: SeekbarShared): void {
   const { t, make } = ctx,
     { api } = S;
   function makeBar(get: () => MediaPlayer | null): SeekBarParts {
-    const bar = make('div', 'mv-bar'),
-      track = make('div', 'mv-track'),
-      fill = make('i', 'mv-fill'),
-      knob = make('i', 'mv-knob');
-    bar.dataset.nodrag = '';
-    bar.tabIndex = 0;
-    bar.setAttribute('role', 'slider');
-    bar.setAttribute('aria-label', t('mvSeek'));
-    bar.setAttribute('aria-valuemin', '0');
-    track.append(fill);
-    bar.append(track, make('div', 'mv-marks'), knob);
+    const { bar, fill, knob } = seekLine(t('mvSeek'));
     const parts: SeekBarParts = { bar, fill, knob, line: null, jump: null, hold: null };
     let scrub = false,
       away: AxisPoint | null = null;
@@ -98,28 +89,6 @@ export function install(ctx: Ctx, S: SeekbarShared): void {
       parts.hold = null;
       if (p && r) (parts.jump ?? ctx.media.merge.seek)(r.span, r.t);
     });
-    bar.addEventListener('keydown', (e) => {
-      const p = get(),
-        tl = p && lineFor(parts, p),
-        L = tl ? length(tl) : 0;
-      if (!p || !tl || !L) return;
-      const now = toAxis(tl, p.book, p.page, api.time(p)) ?? 0;
-      const k = e.key,
-        next =
-          k === 'ArrowLeft' || k === 'ArrowDown'
-            ? now - 5
-            : k === 'ArrowRight' || k === 'ArrowUp'
-              ? now + 5
-              : k === 'Home'
-                ? 0
-                : k === 'End'
-                  ? L
-                  : null;
-      if (next == null) return;
-      e.preventDefault();
-      e.stopPropagation();
-      aim(p, Math.min(L, Math.max(0, next)), true);
-    });
     peek(ctx, bar, () => {
       const p = get();
       return p ? { tl: lineFor(parts, p), player: p } : null;
@@ -151,6 +120,7 @@ export function install(ctx: Ctx, S: SeekbarShared): void {
       f = total ? Math.min(1, Math.max(0, now / total)) : 0,
       text = clock(now) + ' / ' + (total ? clock(total) : '-:--');
     parts.axis = tl;
+    parts.left = total ? Math.max(0, total - now) : null;
     parts.fill.style.transform = 'scaleX(' + f + ')';
     parts.knob.style.left = f * 100 + '%';
     parts.bar.setAttribute('aria-valuemax', String(Math.round(total || 0)));

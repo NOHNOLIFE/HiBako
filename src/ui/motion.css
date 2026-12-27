@@ -1,0 +1,210 @@
+:root {
+  --fx-y: 8px;
+  --fx-scale: 0.975;
+  --fx-pop: 4px;
+  --edge-dur: var(--dur);
+  --edge-ease: var(--ease);
+  --edge-shift: 32px;
+  --sb-thumb: rgba(255, 255, 255, 0.3);
+}
+
+dialog {
+  flex-direction: column;
+  opacity: 0;
+  translate: 0 var(--fx-y);
+  scale: var(--fx-scale);
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    translate var(--dur-fast) var(--ease),
+    scale var(--dur-fast) var(--ease),
+    overlay var(--dur-fast) allow-discrete,
+    display var(--dur-fast) allow-discrete;
+}
+dialog[open] {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  animation: none;
+  transition-duration: var(--dur);
+}
+@starting-style {
+  dialog[open] {
+    opacity: 0;
+    translate: 0 var(--fx-y);
+    scale: var(--fx-scale);
+  }
+}
+dialog::backdrop {
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    overlay var(--dur-fast) allow-discrete,
+    display var(--dur-fast) allow-discrete;
+}
+dialog[open]::backdrop {
+  opacity: 1;
+  transition-duration: var(--dur);
+}
+@starting-style {
+  dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+.confirm-box {
+  gap: var(--sp-4);
+}
+dialog#shelf,
+dialog.overview,
+dialog.qh-mask,
+dialog[data-mask],
+dialog.overview::backdrop,
+dialog.qh-mask::backdrop,
+dialog[data-mask]::backdrop {
+  opacity: 1;
+  translate: none;
+  scale: none;
+  transition: none;
+}
+
+:is(
+  .hover-pop,
+  .deck-menu,
+  .menu-pop,
+  .cycle-pop,
+  .range-pop,
+  .dr-filter,
+  .deck-pop,
+  .dial-pop,
+  .keys-more-pop,
+  .tb-c-pop,
+  .fc,
+  .bp
+) {
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    translate var(--dur) var(--ease);
+}
+@starting-style {
+  :is(
+    .hover-pop,
+    .deck-menu,
+    .menu-pop,
+    .cycle-pop,
+    .range-pop,
+    .dr-filter,
+    .deck-pop,
+    .dial-pop,
+    .keys-more-pop,
+    .tb-c-pop,
+    .fc,
+    .bp
+  ):popover-open {
+    opacity: 0;
+    translate: 0 var(--fx-pop);
+  }
+  :is([popover].below, .tb-c-pop):popover-open {
+    translate: 0 calc(var(--fx-pop) * -1);
+  }
+}
+[popover].leaving {
+  opacity: 0;
+  translate: 0 var(--fx-pop);
+  animation: none;
+  pointer-events: none;
+}
+[popover].leaving.below {
+  translate: 0 calc(var(--fx-pop) * -1);
+}
+
+.fx,
+.mv-hud {
+  transition:
+    opacity var(--dur) var(--ease),
+    translate var(--dur) var(--ease),
+    scale var(--dur) var(--ease),
+    display var(--dur) allow-discrete;
+}
+.fx[hidden],
+.mv-hud[hidden] {
+  opacity: 0;
+  translate: var(--leave-x, 0) var(--leave-y, var(--fx-pop));
+  transition-duration: var(--dur-fast);
+}
+@starting-style {
+  .fx:not([hidden]),
+  .mv-hud:not([hidden]) {
+    opacity: 0;
+    translate: var(--leave-x, 0) var(--leave-y, var(--fx-pop));
+  }
+}
+
+@property --edge-o {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+.edge-bar {
+  transition:
+    --edge-o var(--edge-dur) var(--edge-ease),
+    translate var(--edge-dur) var(--edge-ease),
+    display var(--edge-dur) allow-discrete;
+}
+.edge-bar[hidden] {
+  --edge-o: 0;
+  translate: var(--edge-x, 0) var(--edge-y, 0);
+}
+@starting-style {
+  .edge-bar:not([hidden]) {
+    --edge-o: 0;
+    translate: var(--edge-x, 0) var(--edge-y, 0);
+  }
+}
+.edge-bar[hidden],
+.edge-bar[hidden]::before,
+.edge-bar[hidden] * {
+  pointer-events: none !important;
+}
+.mv-topbar {
+  --edge-y: calc(-1 * var(--edge-shift));
+}
+.bar-panel {
+  --edge-y: var(--edge-shift);
+}
+.sm-dock {
+  --edge-x: calc(-1 * var(--edge-shift));
+}
+.mv-side-r {
+  --edge-x: var(--edge-shift);
+}
+.mv-side,
+.mv-topbar::before,
+.tb-a,
+.tb-c,
+.rt-rail::before,
+.rt-rail::after,
+.rt-rail > svg,
+.rt-btn,
+.bar-panel::before,
+.bar-body > * {
+  opacity: var(--edge-o);
+}
+
+.notice {
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    translate var(--dur-fast) var(--ease);
+}
+.notice.out {
+  opacity: 0;
+  translate: 0 var(--fx-pop);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  transition: scrollbar-color var(--dur) var(--ease);
+}
+*:hover,
+[data-sb] {
+  scrollbar-color: var(--sb-thumb) transparent;
+}

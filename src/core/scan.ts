@@ -9,10 +9,12 @@ import type {
   ScanSub,
   SkippedCounter,
 } from '../types/provider.ts';
-import { isContent, unplayable, extOf, nameOrder, isPbf, isSub } from './model.ts';
+import { isContent, unsupported, extOf, nameOrder, isPbf, isSub } from './model.ts';
 import { timed, errName, fsOf } from './handles.ts';
 import { live, pbfLive } from './live.ts';
 import { attachPbf, attachSubs, setSubs, addSubs, liveSubs, subOf, bindPbf } from './sidecars.ts';
+import type { ImportJob } from './importqueue.ts';
+import { isStopped } from './importqueue.ts';
 import type { OpenPack } from '../types/pack.ts';
 import type { HibFile } from './hib.ts';
 import { HIB_NAME, isHib, openHib } from './hib.ts';
@@ -21,7 +23,7 @@ import { packFile } from './hibpath.ts';
 
 export interface PackScanner {
   scanEntries(entries: ReadonlyArray<DirRef | FileRef>, opts?: ScanOptions): AsyncGenerator<ScanGroup>;
-  listSource(src: Source, ask: boolean): Promise<DirListing>;
+  listSource(src: Source, force?: boolean): Promise<DirListing | 'retry' | 'broken'>;
 }
 let packer: PackScanner | null = null,
   packName: (name: string) => boolean = () => false;
@@ -36,6 +38,7 @@ export function useHibOpen(open: OpenPack | null): void {
 export const packScanner = (): PackScanner | null => packer;
 export const isPackFile = (name: string): boolean => packName(name);
 export interface PackScan {
+  signal?: AbortSignal;
   issues: PackIssue[] | null;
 }
 export interface ScanRoot {
@@ -56,13 +59,17 @@ export const hibOf = (g: ScanGroup): ScanHib | undefined => {
   return isScanHib(u) ? u : undefined;
 };
 type HibRead = Pick<ScanHib, 'hib' | 'image'>;
-async function readHibRef(ref: FileRef, io?: FsDriver): Promise<HibRead | null> {
+async function readHibRef(ref: FileRef, io?: FsDriver, issues?: PackIssue[] | null): Promise<HibRead | null> {
   const open = hibOpen;
   if (!open) return null;
   try {
-    const f = await timed(ref, () => fsOf(io).getFile(ref));
-    return await timed(ref, () => openHib(open, f));
-  } catch {
+    const f = inputParts.get(ref) ?? (await timed(ref, () => fsOf(io).getFile(ref)));
+    const box = await timed(ref, () => openHib(open, f));
+    if (!box?.hib.newer) return box;
+    issues?.push({ name: ref.name, newer: true });
+    return null;
+  } catch (e) {
+    if (isStopped(e)) throw e;
     return null;
   }
 }
@@ -74,44 +81,81 @@ async function* packGroups(
   sides: readonly FileRef[] = [],
   io?: FsDriver,
   owner: ScanHib | null = null,
+  parent?: DirRef,
 ): AsyncGenerator<ScanGroup> {
   if (!files.length || !packer) return;
-  const low = (s: string) => s.toLowerCase(),
-    named = new Map(sides.map((h): [string, FileRef] => [low(h.name), h])),
-    present = new Set(files.map((f) => low(f.name))),
-    orphans = sides.filter((h) => !present.has(low(h.name.slice(0, -4)))),
-    read = new Map<FileRef, Promise<HibRead | null>>(),
-    hibAt = (h: FileRef) => read.get(h) ?? read.set(h, readHibRef(h, io)).get(h)!,
-    used = new Set<FileRef>();
-  async function besides(g: ScanGroup): Promise<ScanHib | null> {
-    const name = packFile(g),
-      root = rootOf(g),
-      mk = (box: HibRead, ref: FileRef): ScanHib => (used.add(ref), { ...box, at: 'pack', root, name }),
-      same = named.get(low(name + '.hib'));
-    if (same && !used.has(same)) {
-      const box = await hibAt(same);
-      if (box) return mk(box, same);
+  const pending = new Map<ScanRoot, ScanGroup[]>(),
+    low = (s: string) => s.toLowerCase();
+  let unit: ScanRoot | undefined, parts: FileRef[] | undefined;
+  for await (const g of packer.scanEntries(files, { odd, packIssues: packs.issues, signal: packs.signal })) {
+    packs.signal?.throwIfAborted();
+    const out = { ...g, ...(parent && { parent }), ...(prefix && g.path && { path: prefix + '/' + g.path }) };
+    if (!unit || parts !== g.file) {
+      parts = g.file;
+      unit = owner ?? {
+        at: 'pack',
+        root: (prefix ? prefix + '/' : '') + (g.path ?? '').split('/')[0],
+        name: packFile(g),
+      };
     }
-    for (const ref of orphans) {
-      if (used.has(ref)) continue;
-      const box = await hibAt(ref);
-      if (box && samePack(box.hib.pack, g.locator?.fingerprint)) return mk(box, ref);
+    if (!sides.length) {
+      units.set(out, unit);
+      yield out;
+    } else {
+      let batch = pending.get(unit);
+      if (!batch) pending.set(unit, (batch = []));
+      batch.push(out);
     }
-    return null;
+    if (g.packEnd) unit = undefined;
   }
-  const rootOf = (g: ScanGroup): string => (prefix ? prefix + '/' : '') + (g.path ?? '').split('/')[0];
-  let at: unknown = null,
-    unit: ScanRoot | null = null;
-  for await (const g of packer.scanEntries(files, { odd, packIssues: packs.issues })) {
-    const out = prefix && g.path ? { ...g, path: prefix + '/' + g.path } : g,
-      key = g.file?.[0] ?? g.locator?.fingerprint;
-    if (!unit || key !== at) {
-      at = key;
-      unit = owner ?? (sides.length ? await besides(g) : null) ?? { at: 'pack', root: rootOf(g), name: packFile(g) };
+  if (!pending.size) return;
+  const all = [...pending.keys()],
+    matches = new Map<ScanRoot, HibRead>(),
+    orphans: HibRead[] = [];
+  for (const ref of sides) {
+    packs.signal?.throwIfAborted();
+    const name = low(ref.name.slice(0, -4)),
+      named = all.filter((u) => low(u.name) === name);
+    if (named.length) {
+      if (named.length !== 1 || sides.filter((h) => low(h.name) === low(ref.name)).length !== 1) continue;
+      const box = await readHibRef(ref, io, packs.issues);
+      if (box) matches.set(named[0], box);
+    } else if (!files.some((x) => low(x.name) === name)) {
+      const box = await readHibRef(ref, io, packs.issues);
+      if (box?.hib.pack) orphans.push(box);
     }
-    units.set(out, unit);
-    yield out;
   }
+  const free = all.filter((u) => !matches.has(u));
+  for (const box of orphans) {
+    const hits = free.filter((u) => samePack(box.hib.pack, pending.get(u)![0].locator?.fingerprint));
+    if (hits.length === 1 && orphans.filter((x) => samePack(x.hib.pack, box.hib.pack)).length === 1)
+      matches.set(hits[0], box);
+  }
+  for (const [root, batch] of pending) {
+    const found = { ...root, ...matches.get(root) };
+    for (const g of batch) {
+      units.set(g, found);
+      yield g;
+    }
+  }
+}
+export const inputParts = new WeakMap<FileRef, File>();
+export async function* inputPacks(
+  files: readonly File[],
+  odd: SkippedCounter,
+  packs: PackScan,
+): AsyncGenerator<ScanGroup> {
+  const dirs = new Map<string, { volumes: FileRef[]; sides: FileRef[] }>();
+  for (const f of files) {
+    if (!packName(f.name) && !isHib(f.name)) continue;
+    const path = f.webkitRelativePath?.split('/').slice(0, -1).join('/') ?? '';
+    let d = dirs.get(path);
+    if (!d) dirs.set(path, (d = { volumes: [], sides: [] }));
+    const ref: FileRef = { kind: 'file', name: f.name, temporary: true };
+    inputParts.set(ref, f);
+    (isHib(f.name) ? d.sides : d.volumes).push(ref);
+  }
+  for (const [path, d] of dirs) yield* packGroups(d.volumes, path, odd, packs, d.sides);
 }
 function pageFor(file: File): FolderPage {
   const p: FolderPage = { name: file.name, lastModified: file.lastModified };
@@ -121,21 +165,84 @@ function pageFor(file: File): FolderPage {
 const ordered = <P extends Page>(pages: P[]): P[] => pages.sort(nameOrder());
 const loosePage = (path: string, file: string, extra?: Partial<LoosePage>): LoosePage =>
   path ? { name: path + '/' + file, path, file, ...extra } : { name: file, ...extra };
-export const skipped = (): SkippedCounter => ({ n: 0, exts: new Set<string>() });
-const skip = (odd: SkippedCounter | null | undefined, name: string): void => {
-  if (odd && unplayable(name)) {
+export const skipped = (): SkippedCounter => ({ n: 0, exts: new Set<string>(), all: {} });
+type Odd = Record<string, number>;
+const count = (to: Odd, name: string): void => {
+  const ext = extOf(name);
+  if (/^[a-z0-9]{1,10}$/.test(ext) && !/^(\.|thumbs\.db$|desktop\.ini$)/i.test(name)) to[ext] = (to[ext] ?? 0) + 1;
+};
+const skip = (odd: SkippedCounter | null | undefined, name: string, here?: Odd): void => {
+  if (here) count(here, name);
+  if (!odd) return;
+  count(odd.all, name);
+  if (unsupported(name)) {
     odd.n++;
     odd.exts.add(extOf(name));
   }
 };
-export function scan(
+const mostOdd = (odd: Odd): { odd?: Odd } => {
+  const list = Object.entries(odd).sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1));
+  return list.length ? { odd: Object.fromEntries(list.slice(0, 20)) } : {};
+};
+interface EndFolder {
+  end: ScanRoot;
+  failed: boolean;
+}
+type ScanEvent = ScanGroup | EndFolder;
+export type ScanUnit = { status: 'complete' | 'empty' | 'failed'; root?: ScanRoot; groups: ScanGroup[] };
+export const complete = (groups: ScanGroup[], root?: ScanRoot): ScanUnit => ({
+  groups,
+  root,
+  status: groups.length ? 'complete' : 'empty',
+});
+export function failedPack(x: PackIssue) {
+  return !!(x.error || x.missing?.length);
+}
+
+export async function* scanUnits(events: AsyncIterable<ScanEvent>, job: ImportJob): AsyncGenerator<ScanUnit> {
+  const it = events[Symbol.asyncIterator]();
+  let groups: ScanGroup[] = [],
+    root: ScanRoot | undefined;
+  try {
+    for (;;) {
+      job.check();
+      const item = await job.wait(it.next());
+      job.check();
+      if (item.done) break;
+      const g = item.value;
+      if ('end' in g) {
+        yield g.failed ? { status: 'failed', groups: [], root: g.end } : complete(groups, g.end);
+        groups = [];
+        root = undefined;
+        continue;
+      }
+      const u = unitOf(g);
+      if (root && root !== u) throw new Error('unclosed scan unit');
+      if (!u) {
+        yield complete([g]);
+        continue;
+      }
+      groups.push(g);
+      root = u;
+      if (u.at === 'pack' && g.packEnd) {
+        yield complete(groups, u);
+        groups = [];
+        root = undefined;
+      }
+    }
+    if (groups.length) throw new Error('incomplete scan unit');
+  } finally {
+    void it.return?.().catch(() => {});
+  }
+}
+export async function* scan(
   dir: DirRef,
   base = '',
   odd: SkippedCounter | null = null,
   io?: FsDriver,
   packs?: PackScan | null,
 ): AsyncGenerator<ScanGroup> {
-  return walk(dir, base, odd, io, packs, null, null);
+  for await (const g of walk(dir, base, odd, io, packs, null, null)) if (!('end' in g)) yield g;
 }
 async function* walk(
   dir: DirRef,
@@ -145,14 +252,16 @@ async function* walk(
   packs: PackScan | null | undefined,
   within: ScanHib | null,
   later: Array<[DirRef, string]> | null,
-): AsyncGenerator<ScanGroup> {
+): AsyncGenerator<ScanEvent> {
+  const initial = packs?.issues?.length ?? 0;
   const path = base ? base + '/' + dir.name : dir.name;
   const pages: FolderPage[] = [],
     children: DirRef[] = [],
     pbfs: string[] = [],
     subs: string[] = [],
     zips: FileRef[] = [],
-    sides: FileRef[] = [];
+    sides: FileRef[] = [],
+    rest: Odd = {};
   let mine: FileRef | null = null;
   for await (const h of fsOf(io).values(dir)) {
     if (h.kind === 'directory') children.push(h);
@@ -163,7 +272,7 @@ async function* walk(
     else if (packs && packName(h.name)) zips.push(h);
     else if (isPbf(h.name)) pbfs.push(h.name);
     else if (isSub(h.name)) subs.push(h.name);
-    else skip(odd, h.name);
+    else skip(odd, h.name, rest);
   }
   attachPbf(pages, pbfs, (p, f) => {
     p.pbf = { file: f };
@@ -172,21 +281,22 @@ async function* walk(
   let found = within,
     own = false;
   if (!found && mine) {
-    const box = await readHibRef(mine, io);
+    const box = await readHibRef(mine, io, packs?.issues);
     if (box) ((found = { ...box, at: 'folder', root: path, name: dir.name, dir }), (own = true));
   }
   if (pages.length) {
-    const g: ScanGroup = { title: dir.name, dir, path, pages: ordered(pages) };
+    const g: ScanGroup = { title: dir.name, dir, path, pages: ordered(pages), ...mostOdd(rest) };
     if (found) units.set(g, found);
     yield g;
   }
-  if (packs) yield* packGroups(zips, path, odd, packs, found ? [] : sides, io, found);
+  if (packs) yield* packGroups(zips, path, odd, packs, found ? [] : sides, io, found, dir);
   if (within && later) {
     for (const child of children) later.push([child, path]);
     return;
   }
   const after: Array<[DirRef, string]> = [];
   for (const child of children) yield* walk(child, path, odd, io, packs, own ? found : null, own ? after : null);
+  if (own && found) yield { end: found, failed: packs?.issues?.slice(initial).some(failedPack) ?? false };
   for (const [child, at] of after) yield* walk(child, at, odd, io, packs, null, null);
 }
 export async function shellRoot(dir: DirRef, io?: FsDriver): Promise<{ dir: DirRef; path: string }> {
@@ -219,6 +329,7 @@ export async function listDir(dir: DirRef, ask: boolean, io?: FsDriver): Promise
     const names: string[] = [],
       pbf: string[] = [],
       subs: string[] = [],
+      rest: Odd = {},
       it = d.values(dir);
     for (;;) {
       const r = await timed(dir, () => it.next());
@@ -227,17 +338,19 @@ export async function listDir(dir: DirRef, ask: boolean, io?: FsDriver): Promise
         if (isContent(r.value.name)) names.push(r.value.name);
         else if (isPbf(r.value.name)) pbf.push(r.value.name);
         else if (isSub(r.value.name)) subs.push(r.value.name);
+        else if (!isHib(r.value.name) && !packName(r.value.name)) count(rest, r.value.name);
       }
     }
-    return names.length ? { names, pbf, subs } : 'gone';
+    return names.length ? { names, pbf, subs, ...mostOdd(rest) } : 'gone';
   } catch (e) {
     const name = errName(e) ?? '';
-    if (['NotFoundError', 'TimeoutError'].includes(name)) return 'gone';
+    if (name === 'TimeoutError') return 'busy';
+    if (name === 'NotFoundError') return 'gone';
     if (['NotAllowedError', 'SecurityError'].includes(name)) return 'denied';
     throw e;
   }
 }
-const accepted = (f: File): boolean => isContent(f.name) || (!unplayable(f.name) && f.type.startsWith('image/'));
+const accepted = (f: File): boolean => isContent(f.name) || (!unsupported(f.name) && f.type.startsWith('image/'));
 export function fileGroups(files: Iterable<File>, odd: SkippedCounter | null = null): ScanGroup[] {
   const groups = new Map<string, FolderPage[]>(),
     pbfs = new Map<string, File[]>(),
@@ -277,13 +390,22 @@ export async function* handleGroups(
   io?: FsDriver,
   packs?: PackScan | null,
 ): AsyncGenerator<ScanGroup> {
+  for await (const g of handleEvents(handles, odd, io, packs)) if (!('end' in g)) yield g;
+}
+
+export async function* handleEvents(
+  handles: ReadonlyArray<DirRef | FileRef>,
+  odd: SkippedCounter | null = null,
+  io?: FsDriver,
+  packs?: PackScan | null,
+): AsyncGenerator<ScanEvent> {
   const loose: LoosePage[] = [],
     zips: FileRef[] = [],
     pbfs = handles.filter((h): h is FileRef => h.kind !== 'directory' && isPbf(h.name)),
     subs = handles.filter((h): h is FileRef => h.kind !== 'directory' && isSub(h.name)),
     sides = handles.filter((h): h is FileRef => h.kind !== 'directory' && isHib(h.name));
   for (const h of handles) {
-    if (h.kind === 'directory') yield* scan(h, '', odd, io, packs);
+    if (h.kind === 'directory') yield* walk(h, '', odd, io, packs, null, null);
     else if (isHib(h.name)) continue;
     else if (isContent(h.name)) loose.push({ name: h.name, handle: h });
     else if (packs && packName(h.name)) zips.push(h);

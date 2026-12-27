@@ -1,29 +1,40 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, DirRef, FileRef, Page, Source } from '../types/model.ts';
+import type { Book, DirRef, Source, FolderBook } from '../types/model.ts';
 import type { ShelfState } from './state.ts';
-import { isLoose, mergeKeys, down, sourceOf } from '../core/sources.ts';
-import { isStuck, requestAccess } from '../core/handles.ts';
-import { grade, assign } from '../core/match.ts';
+import { isLoose, down } from '../core/sources.ts';
+import { requestAccess } from '../core/handles.ts';
+import { assign } from '../core/match.ts';
 import { t, fmt } from '../core/locale.ts';
 import { emit } from '../core/events.ts';
 import { books } from '../core/books.ts';
-import { expired, looseLost } from '../core/status.ts';
+import { accessTarget, expired, looseLost } from '../core/status.ts';
 import { $ as byId, safe, say, sayKey } from '../ui/dom.ts';
-import type { RestoreSlot } from './pairing.ts';
-import { candidates, prepare, slotsOf, allSlots, pairs, apply, installSizes, packsBack, lostPacks } from './pairing.ts';
-import { planRestore } from './restoreplan.ts';
-import { relink, relinkAll, rebuild } from './relink.ts';
-import { relocate, pick } from './pick.ts';
-import { current, unavailablePage, reloadView } from '../reader/session.ts';
-import { staleCount } from '../reader/shell.ts';
+import type { MatchPair } from '../core/recoveryplan.ts';
+import { candidates, matchPair, slotsOf, allSlots, pairs, installSizes, collectPacks, lostPacks } from './pairing.ts';
+import { planRestore } from '../core/recoveryplan.ts';
+import { linkBatch, folder, saveDraft, isPackGroup, sourceMatches } from './relink.ts';
+import { bindingGuard } from '../core/importcommit.ts';
+import { planBookShape, materializeShape, bookDraft } from '../core/shape.ts';
+import { mergeKeys } from '../core/sources.ts';
+import { clearPageData } from '../core/virtual.ts';
+import { looseImages } from '../core/scan.ts';
+import { mediaSizes } from '../core/loose.ts';
+import { reconnect } from '../core/rebind.ts';
+import { syncTimes } from '../core/pagetimes.ts';
+import { pick } from './pick.ts';
+import { refreshGranted } from './refresh.ts';
 import { openRestore } from './restoredialog.ts';
 import { extend } from '../core/lang.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => byId(id) as T;
-const curBook = () => current as Book | null;
-const unavailable = () => unavailablePage as Page | null;
 
 extend({
+  accessDenied: [
+    'Access was refused. Allow it from the site settings in the address bar, or pick the folder again under “Sources”.',
+    '浏览器拒绝了访问。请在地址栏的网站设置里允许，或在「来源」里重新选择文件夹',
+    'アクセスが拒否されました。アドレスバーのサイト設定で許可するか、「ソース」でフォルダーを選び直してください',
+    '접근이 거부되었습니다. 주소창의 사이트 설정에서 허용하거나 「소스」에서 폴더를 다시 선택하세요',
+  ],
   reviewTitle: ['Confirm matches', '确认匹配结果', '一致の確認', '일치 항목 확인'],
   restoreSelected: ['Restore selected', '恢复所选', '選択を復元', '선택 항목 복원'],
   forceRestore: ['Restore anyway', '强制恢复', '強制的に復元', '강제로 복원'],
@@ -103,183 +114,186 @@ export function install(ctx: Ctx, S: ShelfState): void {
     if (bad) parts.push(bad);
     say(parts.join(' · ') || t('noMatch'), bad ? 8000 : undefined);
   }
-  const stillExpired = (slots: readonly Pick<RestoreSlot, 'book'>[]): number =>
-    [...new Set(slots.map((x) => x.book))].filter((b) => books.has(b.id) && expired(b)).length;
-  async function restoreBatch() {
-    const dir = await pickRoot();
-    if (!dir) return;
-    const slots = allSlots(),
+  async function restore(b?: Book) {
+    if (b && ctx.virtual.is(b)) return sayKey('virtualGone');
+    if (b && !ctx.host.files.canPickHandles) return pick('folder', b);
+    const selected = b && bindingGuard(b),
+      dir = await pickRoot();
+    if (!dir || (selected && !selected())) return;
+    const album = b && isLoose(b) ? b : [...books.values()].find(looseLost),
+      slots = allSlots(),
       packs = lostPacks(),
-      broken: string[] = [];
-    say(fmt('scanningN', { n: 0 }), 120000);
+      broken: string[] = [],
+      done = new Set<string>(),
+      targets = new Set([...slots, ...packs].map((x) => x.book));
+    if (b) targets.add(b);
+    if (album) targets.add(album);
+    const root = dir,
+      guard = new Map([...targets].map((x) => [x, bindingGuard(x)])),
+      valid = (x: Book) => !!guard.get(x)?.(),
+      left = () => [...targets].filter((x) => books.get(x.id) === x && expired(x)).length;
+    if (!b) say(fmt('scanningN', { n: 0 }), 120000);
     const cands = await candidates(dir, (n) => {
-      if (n % 25 === 0) say(fmt('scanningN', { n }), 120000);
-    });
-    const matched = assign(await pairs(slots, cands)),
-      sure = matched.filter((p) => p.level === 2),
-      maybe = matched.filter((p) => p.level === 1);
-    const done = (await apply(sure)) + (await looseBack(dir)) + (await packsBack(dir, broken)).size;
-    draw();
-    emit('books');
-    if (!maybe.length) return summary(done, 0, stillExpired([...slots, ...packs]), broken);
-    openRestore(ctx, {
-      title: t('reviewTitle'),
-      hint: t('reviewHint'),
-      go: t('restoreSelected'),
-      rows: maybe,
-      checks: true,
-      async onGo(chosen) {
-        const more = await apply(chosen);
-        draw();
-        summary(done + more, 0, stillExpired([...slots, ...packs]), broken);
-      },
-    });
-    summary(done, new Set(maybe.map((p) => p.book)).size, 0, broken);
-  }
-  async function looseBack(dir: DirRef): Promise<number> {
-    const lb = [...books.values()].find(looseLost);
-    return lb && (await relocate(lb, dir, true)) ? 1 : 0;
-  }
-  async function restoreOne(b: Book): Promise<void> {
-    if (ctx.virtual.is(b)) return sayKey('virtualGone');
-    const dir = await pickRoot();
-    if (!dir) return;
-    if (isLoose(b)) {
-      const n = (await relocate(b, dir, true)) ? 1 : 0,
-        more = await apply(assign(await pairs(allSlots(), await candidates(dir))).filter((p) => p.level === 2));
+        if (!b && n % 25 === 0) say(fmt('scanningN', { n }), 120000);
+      }),
+      batch = linkBatch();
+    await collectPacks(dir, batch, broken);
+    const loose = album && valid(album) ? (await looseImages([dir]))[0] : undefined;
+    if (loose && album) await mediaSizes(album, loose);
+    const other = assign(
+      await pairs(
+        slots.filter((x) => x.book !== b),
+        cands,
+      ),
+    );
+    const sure = other.filter((p) => p.level === 2),
+      maybe = b ? [] : other.filter((p) => p.level === 1);
+    const mine = b && !isLoose(b) ? slotsOf(b) : [];
+    if (b && !mine.length && !isLoose(b) && !packs.some((x) => x.book === b)) mine.push(...slotsOf(b, null, true));
+    const graded: MatchPair[] = [];
+    if (b && mine.length && !mine[0].merged) for (const c of cands) graded.push(await matchPair(mine[0], c));
+    const plan =
+      b && mine.length && valid(b)
+        ? planRestore({
+            book: b,
+            dir,
+            cands,
+            mine,
+            graded,
+            matched: mine[0].merged ? assign(await pairs(mine, cands)) : [],
+            expired: expired(b),
+            lost: b.sources.filter((s) => down(b, s)),
+          })
+        : undefined;
+    if (plan?.kind === 'sure') sure.push(plan.best);
+    if (plan?.kind === 'volumes') {
+      sure.push(...plan.sure);
+      maybe.push(...plan.maybe);
+    }
+    const show = (pending = 0) => {
+      for (const x of books.values()) if (x.virtual) syncTimes(x);
       draw();
       emit('books');
-      if (n + more) summary(n + more, 0, 0);
-      else sayKey('noMatch');
-      return;
+      if (!done.size && !pending && !broken.length && b) return sayKey(plan?.kind === 'none' ? plan.note : 'noMatch');
+      summary(done.size, pending, pending ? 0 : left(), broken);
+    };
+    async function apply(chosen: MatchPair[]) {
+      for (const p of chosen) if (valid(p.book)) batch.add(p.book, p.cand, p.source);
+      await batch.flush(done);
     }
-    const broken: string[] = [],
-      packed = await packsBack(dir, broken);
-    if (packed.has(b) && !b.sources.some((s: Source) => down(b, s))) {
-      await apply(assign(await pairs(allSlots(), await candidates(dir))).filter((p) => p.level === 2));
-      await looseBack(dir);
-      draw();
-      emit('books');
-      return summary(1, 0, 0, broken);
-    }
-    const cands = await candidates(dir);
-    let mine = slotsOf(b);
-    if (!mine.length) mine = slotsOf(b, null, true);
-    const others = allSlots().filter((x) => x.book !== b),
-      merged = !!mine[0]?.merged;
-    let graded, matched;
-    if (cands.length && mine.length) {
-      if (merged) matched = assign(await pairs(mine, cands));
-      else {
-        graded = [];
-        for (const c of cands) {
-          await prepare(c, b);
-          graded.push({ book: b, source: mine[0].source, merged: false, cand: c, ...grade(b, c) });
+    try {
+      await apply(sure);
+      if (album && loose && valid(album)) {
+        const draft = bookDraft(album);
+        if (reconnect(draft, loose)) {
+          await saveDraft(album, () => {
+            const next = bookDraft(album);
+            reconnect(next, loose);
+            return { book: next, thumbs: [] };
+          });
+          done.add(album.id);
         }
       }
+    } catch (e) {
+      show();
+      throw e;
     }
-    const plan = planRestore({
-      book: b,
-      dir,
-      cands,
-      mine,
-      graded,
-      matched,
-      expired: expired(b),
-      lost: b.sources.filter((s: Source) => down(b, s)),
-    });
-    if (plan.kind === 'none') {
-      const bad = brokenText(broken);
-      if (bad) return say(bad, 8000);
-      return sayKey(plan.note);
+    const pending = maybe.filter((p) => books.get(p.book.id) === p.book && p.book.sources.some((s) => s === p.source));
+    for (const p of pending) if (done.has(p.book.id)) guard.set(p.book, bindingGuard(p.book));
+    async function replace(
+      book: FolderBook,
+      groups: typeof cands,
+      pairs: Map<(typeof cands)[number], Source>,
+      volume = false,
+    ) {
+      if (!valid(book)) return sayKey('noMatch');
+      const { plan } = await saveDraft(book, () => {
+        const shape = planBookShape(
+            groups,
+            volume
+              ? { at: 'folder', root: book.path ?? '', title: book.title }
+              : { at: 'multiple', root: root.name, roots: [root], title: book.title },
+            book,
+            volume ? 'replaceVolume' : 'replace',
+            pairs,
+          ),
+          next = materializeShape(shape);
+        clearPageData(next, new Set(shape.removed.keys()));
+        return { book: next, thumbs: [], removed: shape.removed };
+      });
+      if (plan.removed?.size) ctx.media.queue.remap(book.id, plan.removed);
+      done.add(book.id);
+      show();
     }
-    const extra = async () => {
-      await apply(assign(await pairs(others, cands)).filter((p) => p.level === 2));
-      await looseBack(dir);
-      emit('books');
-    };
-    const finish = async () => {
-      await extra();
-      draw();
-      summary(1, 0, 0);
-    };
-    if (plan.kind === 'sure') {
-      await relink(b, plan.best.cand, plan.best.source);
-      return finish();
+    if (b && plan && valid(b)) {
+      if (plan.kind === 'force' || plan.kind === 'forceVolume') {
+        const one = plan.kind === 'force' ? plan.best : plan.row;
+        return openRestore(ctx, {
+          title: t('restoreTitle'),
+          hint: t(plan.kind === 'force' ? 'forceHint' : 'forceVolumeHint'),
+          go: t(plan.kind === 'force' ? (one.level ? 'restore' : 'forceRestore') : 'forceVolume'),
+          rows: [one],
+          async onGo() {
+            const book = folder(one.book);
+            if (!book || !valid(book) || !book.sources.includes(one.source)) return sayKey('noMatch');
+            await replace(book, [one.cand], new Map([[one.cand, one.source]]), true);
+          },
+        });
+      }
+      if (plan.kind === 'forceMerged') {
+        const book = folder(b);
+        if (book && !book.sources.some(isPackGroup))
+          return openRestore(ctx, {
+            title: t('restoreTitle'),
+            hint: t('forceMergedHint'),
+            go: t('forceRestore'),
+            rows: [plan.row],
+            async onGo() {
+              if (!valid(book)) return sayKey('noMatch');
+              const pairs = new Map<(typeof cands)[number], Source>(),
+                left = new Set(book.sources);
+              for (const g of cands)
+                for (const s of left)
+                  if (await sourceMatches(s, g)) {
+                    pairs.set(g, s);
+                    left.delete(s);
+                    break;
+                  }
+              for (const { group, key } of mergeKeys(cands)) {
+                if (pairs.has(group)) continue;
+                const match = [...left].find((s) => s.key === key);
+                if (match) {
+                  pairs.set(group, match);
+                  left.delete(match);
+                }
+              }
+              await replace(book, cands, pairs);
+            },
+          });
+      }
     }
-    if (plan.kind === 'force')
-      return openRestore(ctx, {
-        title: t('restoreTitle'),
-        hint: t('forceHint'),
-        go: t(plan.best.level ? 'restore' : 'forceRestore'),
-        rows: [plan.best],
-        async onGo() {
-          await relink(b, plan.best.cand, plan.best.source);
-          await finish();
+    if (pending.length)
+      openRestore(ctx, {
+        title: t('reviewTitle'),
+        hint: t('reviewHint'),
+        go: t('restoreSelected'),
+        rows: pending,
+        checks: true,
+        async onGo(chosen) {
+          await apply(chosen);
+          show();
         },
       });
-    if (plan.kind === 'forceMerged')
-      return openRestore(ctx, {
-        title: t('restoreTitle'),
-        hint: t('forceMergedHint'),
-        go: t('forceRestore'),
-        rows: [plan.row],
-        async onGo() {
-          await rebuild(b, mergeKeys(cands));
-          await finish();
-        },
-      });
-    if (plan.kind === 'forceVolume')
-      return openRestore(ctx, {
-        title: t('restoreTitle'),
-        hint: t('forceVolumeHint'),
-        go: t('forceVolume'),
-        rows: [plan.row],
-        async onGo() {
-          await relinkAll(b, [{ cand: plan.cand, source: plan.source }]);
-          await finish();
-        },
-      });
-    await apply(plan.sure);
-    await extra();
-    draw();
-    if (!plan.maybe.length) return summary(1, 0, 0);
-    openRestore(ctx, {
-      title: t('reviewTitle'),
-      hint: t('reviewHint'),
-      go: t('restoreSelected'),
-      rows: plan.maybe,
-      checks: true,
-      async onGo(chosen) {
-        await apply(chosen);
-        draw();
-        summary(1, 0, 0);
-      },
-    });
+    show(new Set(pending.map((p) => p.book)).size);
   }
-  ctx.actions.allow = async () => {
-    if (staleCount()) return restoreBatch();
-    const b = curBook();
-    if (!b) return;
-    const page = unavailable();
-    const src = page ? sourceOf(b, page) : undefined;
-    const h: (DirRef | FileRef) | undefined =
-      src?.dir ||
-      src?.file?.[0] ||
-      b.sources.find((s: Source) => s.dir)?.dir ||
-      b.sources.find((s: Source) => s.file?.length)?.file?.[0] ||
-      page?.handle;
-    if (!h || isStuck(h)) return ctx.actions.locate();
-    let ok = false;
-    for (const x of [...((b as { roots?: DirRef[] }).roots || []).filter((r: DirRef) => !isStuck(r)), h])
-      if ((await requestAccess(x)) === 'granted') ok = true;
-    if (ok && curBook() === b) reloadView();
+  ctx.regain = async (b) => {
+    const ref = accessTarget(b),
+      got = ref && (await requestAccess(ref));
+    if (got === 'granted') await refreshGranted();
+    else if (got === 'denied') sayKey('accessDenied');
+    return books.get(b.id) === b && !expired(b);
   };
-  ctx.actions.locate = () => {
-    const cur = curBook();
-    return cur && (ctx.host.files.canPickHandles ? restoreOne(cur) : pick('folder', cur));
-  };
-  $('restoreAllBtn').onclick = safe(() => restoreBatch());
+  const restoreOne = (b: Book): Promise<unknown> => (accessTarget(b) ? ctx.regain(b) : restore(b));
+  $('restoreAllBtn').onclick = safe(() => restore());
   S.restoreOne = restoreOne;
-  S.restoreBatch = restoreBatch;
 }

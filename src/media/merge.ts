@@ -5,6 +5,7 @@ import type { StitchSegment } from '../core/stitch.ts';
 import type { Segment } from '../core/mergerules.ts';
 import type { TimeRange } from '../core/timeline.ts';
 import type { MediaPlayer, MediaState, MergeNextTarget, MergedTimeline, MediaFileRef } from './types.ts';
+import { mediaSource } from '../core/mediasource.ts';
 import { pageKind } from '../core/model.ts';
 import { stitch, finder, mergeOf } from '../core/stitch.ts';
 import { clipOf } from '../core/timeline.ts';
@@ -68,7 +69,8 @@ export function install(ctx: Ctx, S: MediaState): void {
       if (c) return Number.isFinite(c.b) ? [c] : null;
       return d ? [{ a: 0, b: d }] : null;
     });
-    const segs = stitch(ranges, pref.minutes * unit.minute, { force: pref.force }),
+    const waiting = reading() ? (k: number) => D.wants(list[k]) : undefined;
+    const segs = stitch(ranges, pref.minutes * unit.minute, { force: pref.force, waiting }),
       at = new Map(list.map((e, k) => [e.page, k]));
     M = { list, ranges, segs, find: finder(segs), at, links: linksOf(segs as Segment[]), views: new Map() };
     return M;
@@ -138,27 +140,35 @@ export function install(ctx: Ctx, S: MediaState): void {
     } else if (k === 'time') tick();
   });
 
-  ctx.on('queue', (k) => k === 'list' && dirty());
+  ctx.on('queue', (k) => {
+    if (k !== 'list') return;
+    seen = null;
+    dirty();
+    if (warm && (warmSource !== mediaSource(warm.book, warm.page) || indexIn(model(), warm.book, warm.page) < 0))
+      dropWarm();
+  });
   const touches = (book: Book) => !!M?.list.some((e) => e.book === book) || (pref.on && !M);
   ctx.on('synced', (book, keys) => keys?.some?.((x) => x === 'pages') && touches(book) && dirty());
-  S.onDuration = () => pref.on && dirty(true);
+  S.onDuration = () => {
+    if (!pref.on) return;
+    dirty(true);
+    if (D.busy()) kickSoon();
+  };
 
   function apply(v: PlayMerge): void {
     if (v.on === pref.on && v.minutes === pref.minutes && v.force === pref.force) return;
     pref = v;
     ctx.put(KEY, v);
     M = null;
-    if (!v.on) {
-      D.stop();
-      dropWarm();
-    }
+    if (!v.on) D.stop();
+    dropWarm();
     seen = null;
     emit();
     kickSoon();
   }
 
   let seen: { p: MediaPlayer; n: number; t: Seconds } | null = null;
-  const loopFile = () => Q()?.scope === 'file';
+  const loopFile = () => Q()?.scope === 'file' && !S.watching(S.track);
   function after(m: MergeModel, n: number, k: number, wrap: boolean): MergeNextTarget | null {
     const s = nextSpan(m.segs[n] as Segment | undefined, k, wrap);
     return s && { book: m.list[s.index].book, page: m.list[s.index].page, time: s.a, same: s.same };
@@ -169,7 +179,7 @@ export function install(ctx: Ctx, S: MediaState): void {
     return !m || k < 0 ? null : after(m, m.find(k, Infinity), k, true);
   };
   function go(to: { book: Book; page: Page; time: Seconds }, p: MediaPlayer): void {
-    if (to.book === p.book && to.page === p.page) S.seek(p, to.time);
+    if (to.book === p.book && to.page === p.page) S.selfSeek(p, to.time);
     else S.playItem(to.book, to.page, { time: to.time, play: S.on(p), hop: true });
   }
   function tick(): void {
@@ -195,7 +205,7 @@ export function install(ctx: Ctx, S: MediaState): void {
       );
       if (first) {
         go({ book: m.list[first.index].book, page: m.list[first.index].page, time: first.a }, p);
-        seen = { p, n: seen.n, t: first.a };
+        if (seen?.p === p && S.track === p) seen = { p, n: seen.n, t: first.a };
         return;
       }
     }
@@ -207,11 +217,13 @@ export function install(ctx: Ctx, S: MediaState): void {
       if (to && !to.same) warmUp(to);
     }
   }
-  let warm: MediaPlayer | null = null;
+  let warm: MediaPlayer | null = null,
+    warmSource = '';
   function warmUp({ book, page, time }: { book: Book; page: Page; time: Seconds }): void {
     if (S.find(book, page) || (warm?.book === book && warm.page === page)) return;
     dropWarm();
     if (!S.playable(page)) return;
+    warmSource = mediaSource(book, page);
     warm = S.build(null, book, page, pageKind(page) as MediaKind);
     S.rest(page, time);
     S.load(warm);
@@ -222,12 +234,16 @@ export function install(ctx: Ctx, S: MediaState): void {
     if (w && w !== S.track) S.dispose(w);
   }
   S.takeWarm = (book, page) => {
-    if (!warm || warm.book !== book || warm.page !== page || warm.state === 'failed') return null;
+    if (!warm || warm.book !== book || warm.page !== page) return null;
+    if (warm.state === 'failed' || !S.playable(page) || warmSource !== mediaSource(book, page)) {
+      dropWarm();
+      return null;
+    }
     const w = warm;
     warm = null;
     w.el.volume = S.volume;
     w.el.muted = S.muted;
-    w.el.defaultPlaybackRate = w.el.playbackRate = ctx.transport.playRate;
+    w.el.defaultPlaybackRate = w.el.playbackRate = ctx.transport.speed(w.kind);
     return w;
   };
 
@@ -256,13 +272,16 @@ export function install(ctx: Ctx, S: MediaState): void {
     },
     watch() {
       watchers++;
+      M = null;
       kickSoon();
       let done = false;
       return () => {
         if (done) return;
         done = true;
         watchers--;
-        if (!reading()) D.stop();
+        if (reading()) return;
+        M = null;
+        D.stop();
       };
     },
     prepared: () => (warm ? { book: warm.book, page: warm.page } : null),

@@ -1,7 +1,7 @@
 import type { Seconds } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { MediaHud, MediaPlayer, MediaState, MediaTimeline } from './types.ts';
-import { clock, seekStep, nudge } from '../core/model.ts';
+import { clock, seekStep } from '../core/model.ts';
 import { volumeKey } from '../core/mediakeys.ts';
 import { spaceAction } from '../core/selection.ts';
 import { ownLine, toAxis, fromAxis, length, has, within, stepBy, atEdge } from '../core/timeline.ts';
@@ -15,6 +15,7 @@ interface HeldSeek {
   u: Seconds;
   L: Seconds;
   tracked: boolean;
+  focused: boolean;
   t0: number;
   frozen: MediaPlayer | null;
   waiting?: MediaPlayer;
@@ -44,7 +45,7 @@ export function install(ctx: Ctx, S: MediaState): void {
     if (!held) return;
     const was = held.frozen;
     if (was === p) return;
-    if (was) was.el.playbackRate = ctx.transport.playRate;
+    if (was) was.el.playbackRate = ctx.transport.speed(was.kind);
     if (p) p.el.playbackRate = 0;
     held.frozen = p;
   }
@@ -58,6 +59,7 @@ export function install(ctx: Ctx, S: MediaState): void {
     const h = held,
       track = S.track;
     if (!h) return;
+    if (h.focused && S.pick() !== h.p) return hold.stop();
     if (h.tracked && !h.pending && track !== h.p) {
       if (!track || !has(h.tl, track.book, track.page)) return hold.stop();
       freeze(null);
@@ -94,12 +96,23 @@ export function install(ctx: Ctx, S: MediaState): void {
     );
   }
   const hold = {
-    start(p: MediaPlayer | null | undefined, d: number, hud: MediaHud = S.hud): boolean {
+    start(p: MediaPlayer | null | undefined, d: number, hud: MediaHud = S.hud, focused = false): boolean {
       hold.stop();
       if (!p || p.state === 'failed' || (p.state !== 'ready' && p !== S.track)) return false;
-      const tl = axisOf(p),
+      const tl = focused ? ownLine(p.book, p.page, api.duration(p)) : axisOf(p),
         u = toAxis(tl, p.book, p.page, api.time(p)) ?? 0;
-      held = { p, d, hud, tl, u, L: length(tl), tracked: p === S.track, t0: performance.now(), frozen: null };
+      held = {
+        p,
+        d,
+        hud,
+        tl,
+        u,
+        L: length(tl),
+        focused,
+        tracked: !focused && p === S.track,
+        t0: performance.now(),
+        frozen: null,
+      };
       tick();
       if (held) held.timer = setInterval(() => held && tick(), 250);
       return !!held;
@@ -116,32 +129,30 @@ export function install(ctx: Ctx, S: MediaState): void {
   };
   S.hold = hold;
   ctx.pageHold = {
-    start: (d, p = S.current(), hud) => hold.start(p, d, hud),
+    start: (d, p, hud) => (p === undefined ? hold.start(S.pick(), d, S.hud, true) : hold.start(p, d, hud)),
     stop: () => hold.stop(),
   };
   function space(shift: boolean): void {
     const tr = ctx.transport,
       p = S.pick(),
-      act = spaceAction({ shift, running: tr.running, playable: !!p, track: !!S.track });
+      f = !p && ctx.current ? S.focusFile() : null,
+      act = spaceAction({ shift, running: tr.running, playable: !!p, doc: f?.kind === 'doc' });
     if (act === 'toggle') tr.toggle();
-    else if (act === 'focus' && p) S.press(p, 'bar');
-    else if (act === 'track' && S.track) S.press(S.track, 'bar');
+    else if (act === 'focus' && p) S.press(p, 'page');
+    else if (act === 'open' && f) ctx.doc.open(f.book, f.i, undefined, true);
     else tr.start();
   }
   ctx.keys.push({
     down(e) {
-      if (e.key === ' ' || e.code === 'Space') {
+      if (e.key === ' ' || e.code === 'Space' || e.key === 'Enter') {
         e.preventDefault();
         if (!e.repeat) space(e.shiftKey);
         return true;
       }
-      if (e.altKey) return false;
-      const d = volumeKey(e);
+      const d = !e.altKey && !e.shiftKey && volumeKey(e);
       if (!d) return false;
       e.preventDefault();
-      if (e.shiftKey) {
-        if (!e.repeat) ctx.media.queue.step(d);
-      } else S.setVolume(nudge(S.volume, d), true);
+      S.stepVolume(d, S.hud);
       return true;
     },
   });

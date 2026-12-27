@@ -1,70 +1,36 @@
 .fc {
   position: fixed;
   inset: auto;
-  width: 264px;
+  width: var(--pop-md);
   margin: 0;
-  padding: 9px 12px 8px;
+  padding: var(--sp-2) var(--sp-3);
   overflow: hidden;
-  border: 1px solid var(--line2);
-  border-radius: 12px;
-  background: rgba(22, 23, 27, 0.97);
-  box-shadow: var(--shadow);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 18px;
   pointer-events: none;
 }
-.fc-thumb {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 128px;
-  margin: -1px -4px 8px;
-  overflow: hidden;
-  border-radius: 8px;
-  background: #000;
-  color: var(--faint);
-}
-.fc-thumb > .i {
-  width: 28px;
-  height: 28px;
-}
-.fc-frame {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-.fc-art {
-  position: relative;
-  height: 100%;
-  aspect-ratio: 1;
-}
 .fc-name {
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   line-height: 18px;
 }
 .fc-name .i {
-  width: 15px;
-  height: 15px;
-  margin-right: 6px;
+  width: var(--ico-md);
+  height: var(--ico-md);
+  margin-right: var(--sp-1);
   color: var(--accent);
 }
 .fc .mv-bar:not([hidden]) {
   display: block;
   width: 100%;
   height: 34px;
-  margin-top: 2px;
+  margin-top: var(--sp-0);
   cursor: default;
 }
 .fc .mv-knob {
   opacity: 1;
-}
-.fc.playing .mv-fill {
-  background: var(--accent);
 }
 .fc-pin {
   position: absolute;
@@ -75,8 +41,7 @@
   margin-left: -6px;
   border: 6px solid transparent;
   border-bottom: 0;
-  border-top: 7px solid #fff;
-  filter: drop-shadow(0 0 3px var(--accent));
+  border-top: 7px solid var(--white);
 }
 .fc-pin[hidden] {
   display: none;
@@ -84,14 +49,14 @@
 .fc-mark:not([hidden]) {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--sp-1);
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 .fc-mark > .i {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: var(--ico-sm);
+  height: var(--ico-sm);
   color: var(--accent);
 }
 .fc-mark > span {

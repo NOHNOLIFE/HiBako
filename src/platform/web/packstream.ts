@@ -26,7 +26,7 @@ interface Entry {
   type: string;
   chunk: number;
   ms: number;
-  reads: Set<AbortController>;
+  requests: Set<() => void>;
 }
 
 export function parseRange(header: string | null, size: number): [number, number] | null | 'bad' {
@@ -46,53 +46,6 @@ export function parseRange(header: string | null, size: number): [number, number
 }
 
 class Timeout extends Error {}
-const progressed = <T>(p: Promise<T>, ms: number, moved: () => number, onTimeout: () => void): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    let last = moved(),
-      at = Date.now();
-    const timer = setInterval(
-      () => {
-        const now = moved();
-        if (now !== last) {
-          last = now;
-          at = Date.now();
-        } else if (Date.now() - at >= ms) {
-          clearInterval(timer);
-          onTimeout();
-          reject(new Timeout());
-        }
-      },
-      Math.min(1000, ms / 4),
-    );
-    p.then(
-      (v) => {
-        clearInterval(timer);
-        resolve(v);
-      },
-      (e) => {
-        clearInterval(timer);
-        reject(e);
-      },
-    );
-  });
-const timed = <T>(p: Promise<T>, ms: number, onTimeout: () => void): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      onTimeout();
-      reject(new Timeout());
-    }, ms);
-    p.then(
-      (v) => {
-        clearTimeout(timer);
-        resolve(v);
-      },
-      (e) => {
-        clearTimeout(timer);
-        reject(e);
-      },
-    );
-  });
-
 const tokens = new Map<string, Entry>();
 let listening = false,
   active = 0,
@@ -109,13 +62,34 @@ function track(delta: number): void {
 }
 
 function readChunk(e: Entry, pos: number, want: number, ctl: AbortController): Promise<Uint8Array> {
-  const { src } = e,
-    stop = () => ctl.abort();
-  e.reads.add(ctl);
-  const p = src.read(pos, pos + want, ctl.signal),
-    reached = src.reached?.bind(src),
-    run = reached ? progressed(p, e.ms, reached, stop) : timed(p, e.ms, stop);
-  return run.then((b) => b.slice()).finally(() => e.reads.delete(ctl));
+  const { src, ms } = e,
+    { signal } = ctl;
+  let timer: number, stop: () => void;
+  const run = new Promise<Uint8Array>((ok, no) => {
+    stop = () => no(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    let last = src.reached?.(),
+      at = Date.now();
+    const check = () => {
+      const now = src.reached?.();
+      if (now !== last) {
+        last = now;
+        at = Date.now();
+      } else if (Date.now() - at >= ms) return ctl.abort(new Timeout());
+      timer = setTimeout(check, Math.min(1000, ms / 4));
+    };
+    timer = setTimeout(check, src.reached ? Math.min(1000, ms / 4) : ms);
+    src.read(pos, pos + want, signal).then(ok, no);
+  });
+  return run
+    .then((b) => {
+      signal.throwIfAborted();
+      return b.slice();
+    })
+    .finally(() => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    });
 }
 
 const status = (err: unknown) => (err instanceof Timeout ? 504 : 500);
@@ -137,6 +111,7 @@ async function serve(token: string, range: string | null, port: MessagePort): Pr
   }
   let [pos, end] = r ?? [0, size],
     stopped = false,
+    sent = false,
     reading: AbortController | null = null;
   const headers: Record<string, string> = {
     'Content-Type': e.type,
@@ -149,15 +124,23 @@ async function serve(token: string, range: string | null, port: MessagePort): Pr
   const finish = () => {
     if (stopped) return;
     stopped = true;
+    e.requests.delete(release);
     reading?.abort();
     track(-1);
     port.close();
   };
+  const release = () => {
+    port.postMessage(sent ? { error: 500 } : { status: 500 });
+    finish();
+  };
+  e.requests.add(release);
   const next = async (): Promise<Uint8Array | null> => {
     if (pos >= end) return null;
     if (tokens.get(token) !== e) throw Error('released');
     reading = new AbortController();
     const b = await readChunk(e, pos, Math.min(e.chunk, end - pos), reading);
+    reading.signal.throwIfAborted();
+    if (tokens.get(token) !== e) throw Error('released');
     reading = null;
     if (!b.length) throw Error('short read');
     pos += b.length;
@@ -167,9 +150,11 @@ async function serve(token: string, range: string | null, port: MessagePort): Pr
   try {
     first = await next();
   } catch (err) {
-    port.postMessage({ status: status(err) });
+    if (!stopped) port.postMessage({ status: status(err) });
     return finish();
   }
+  if (stopped) return;
+  sent = true;
   port.postMessage({ status: r ? 206 : 200, headers, chunk: first }, first ? [first.buffer] : []);
   if (!first) return finish();
   port.onmessage = async ({ data }) => {
@@ -216,17 +201,16 @@ export function createStreamHost(opts: { chunk?: number; readMs?: number } = {})
         type: info.mime || TYPES[ext] || 'application/octet-stream',
         chunk: Math.max(1, opts.chunk ?? CHUNK),
         ms: opts.readMs ?? READ_MS,
-        reads: new Set(),
+        requests: new Set(),
       };
-      tokens.set(token, e);
       const url = new URL('__pack/' + token + '/' + encodeURIComponent(name), new URL('./', ctrl.scriptURL)).href;
+      tokens.set(token, e);
       const out: StreamUrl = {
         url,
         release() {
           if (tokens.get(token) !== e) return;
           tokens.delete(token);
-          for (const c of e.reads) c.abort();
-          e.reads.clear();
+          for (const release of e.requests) release();
         },
       };
       return out;

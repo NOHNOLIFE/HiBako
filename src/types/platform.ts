@@ -70,8 +70,15 @@ export interface WindowHost {
   onVisibility(fn: (hidden: boolean) => void): Unsubscribe;
   onPageHide(fn: () => void): Unsubscribe;
   readonly isAppWindow: boolean;
-  frame: { can(): boolean; rect(): FrameRect; apply(rect: FrameRect): void; resizeBy(dw: number, dh: number): void };
-  openCopy(opts?: { offset?: number }): void;
+  frame: {
+    can(): boolean;
+    rect(): FrameRect;
+    apply(rect: FrameRect): void;
+    resizeBy(dw: number, dh: number): void;
+    zoom(): number;
+    chrome(): { width: number; height: number };
+  };
+  openCopy(opts?: { offset?: number; query?: Record<string, string>; size?: { width: number; height: number } }): void;
   fullscreen: { active(): boolean; toggle(): Promise<void>; onChange(fn: () => void): Unsubscribe };
 }
 
@@ -88,12 +95,8 @@ export interface SystemHost {
   languages(): readonly string[];
   browserVersion(): string | null;
   platform(): HostPlatform;
-}
-
-export interface UpdateHost {
-  onUpdateReady(fn: (apply: () => void) => void): Unsubscribe;
-  check(): Promise<void>;
-  onOfflineReady(fn: () => void): Unsubscribe;
+  keepAwake(on: boolean): void;
+  onMediaStep(fn: (d: 1 | -1) => void): void;
 }
 
 export type DataDirState = 'none' | 'granted' | 'prompt' | 'opfs';
@@ -105,9 +108,17 @@ export interface DataDirHost {
   reset(): Promise<void>;
   label(): string | null;
   dir(path: readonly string[]): Promise<DirRef | null>;
-  backups(): Promise<BackupFolder | null>;
-  images(): Promise<BackupFolder | null>;
+  backupSession(write: boolean): Promise<BackupLocationSession | null>;
+  images(): Promise<Pick<BackupFolder, 'read'> | null>;
   onChange(fn: () => void): Unsubscribe;
+}
+export interface BackupLocationSession {
+  readonly root: DirRef;
+  readonly readOnly: boolean;
+  readonly auto: BackupFolder;
+  readonly images: Pick<BackupFolder, 'read' | 'write'> | null;
+  recorded(): Promise<string | null>;
+  record(snapshot: string): Promise<void>;
 }
 export interface BackupFolder {
   list(): Promise<Array<{ name: string; size: number; modified: number }>>;
@@ -122,5 +133,4 @@ export interface PlatformHost {
   readonly data: DataDirHost;
   readonly windows: WindowHost;
   readonly system: SystemHost;
-  readonly updater: UpdateHost;
 }

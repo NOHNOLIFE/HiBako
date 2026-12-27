@@ -1,150 +1,230 @@
+import { setLabel } from '../ui/dom.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, BookId, Place, ShelfSet } from '../types/model.ts';
+import type { BookId, NamedShelf } from '../types/model.ts';
+import type { TempShelfInfo } from '../core/types.ts';
 import type { ShelfState } from './state.ts';
 import { extend } from '../core/lang.ts';
 import { $ as byId, say } from '../ui/dom.ts';
-import { presetMenu } from '../ui/presetmenu.ts';
-import { presetStore } from './presetstore.ts';
-import { cleanSets, shelfIds, plan, sameShelf, sameOrder, savedAs } from './setlogic.ts';
+import { onNewWindow } from '../ui/newwin.ts';
+import { presetMenu, tempHistory } from '../ui/presetmenu.ts';
+import type { PresetMenuHandle } from '../ui/presetmenu.ts';
+import { tabMenu } from './tabmenu.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => byId(id) as T;
 
 extend({
-  sets: ['Shelf presets', '书架预设', '本棚プリセット', '책장 프리셋'],
-  setNow: ['Shelf preset: {s}', '书架预设：{s}', '本棚プリセット：{s}', '책장 프리셋: {s}'],
-  setSave: [
-    'Save the books on the shelf as a preset',
-    '将当前书架保存为预设',
-    '本棚の本をプリセットに保存',
-    '현재 책장을 프리셋으로 저장',
-  ],
+  setTempNow: ['Shelf: temporary shelf', '书架：临时书架', '本棚：一時的な本棚', '책장: 임시 책장'],
+  setNow: ['Shelf: {s}', '书架：{s}', '本棚：{s}', '책장: {s}'],
+  setSave: ['Save as shelf', '另存为书架', '本棚として保存', '책장으로 저장'],
   setEmpty: [
-    'No shelf presets yet. Save the books on the shelf here, then switch between presets.',
-    '还没有书架预设。可以把当前书架里的书保存为预设，之后在这里切换。',
-    '本棚プリセットはまだありません。本棚の本をここで保存すると、プリセットを切り替えられます。',
-    '아직 책장 프리셋이 없습니다. 현재 책장의 책을 여기에 저장한 뒤 프리셋을 전환하세요.',
+    'No named shelves yet. Use + on the temporary shelf to save it as a new shelf.',
+    '还没有命名书架。点「临时书架」一行的 + 把它另存为新书架。',
+    '名前付きの本棚はまだありません。「一時的な本棚」の行の + で新しい本棚として保存できます。',
+    '아직 이름 붙인 책장이 없습니다. 「임시 책장」 줄의 + 로 새 책장으로 저장하세요.',
   ],
-  setUpdate: ['Update with the current shelf', '用当前书架更新', '現在の本棚で更新', '현재 책장으로 업데이트'],
+  setUpdate: ['Update', '更新', '更新', '업데이트'],
   setBooks: ['{n} books', '{n} 本', '{n} 冊', '{n}권'],
   setDefault: ['Shelf {n}', '书架 {n}', '本棚 {n}', '책장 {n}'],
-  setApplied: [
-    'Switched to shelf preset: {s}',
-    '已切换到书架预设：{s}',
-    '本棚プリセットに切り替えました：{s}',
-    '책장 프리셋으로 전환했습니다: {s}',
+  setApplied: ['Switched to shelf: {s}', '已切换到书架：{s}', '本棚を切り替えました：{s}', '책장을 전환했습니다: {s}'],
+  setClear: ['Clear shelf', '清空书架', '本棚を空にする', '책장 비우기'],
+  setTemp: ['Temporary shelf', '临时书架', '一時的な本棚', '임시 책장'],
+  setHere: ['this window', '本窗口', 'このウィンドウ', '이 창'],
+  setBusy: ['in use in another window', '其他窗口在用', '別のウィンドウで使用中', '다른 창에서 사용 중'],
+  setNoBook: ['(empty)', '（空）', '（空）', '(비어 있음)'],
+  setCopy: ['Copy to a new temporary shelf', '复制到临时书架', '一時的な本棚にコピー', '임시 책장으로 복사'],
+  setRemove: ['Delete shelf', '删除书架', '本棚を削除', '책장 삭제'],
+  setName: ['Shelf name', '书架名称', '本棚の名前', '책장 이름'],
+  setSaved: ['Shelf saved', '已保存书架', '本棚を保存しました', '책장을 저장했습니다'],
+  setCopied: [
+    'Copied to a new temporary shelf',
+    '已复制到临时书架',
+    '一時的な本棚にコピーしました',
+    '임시 책장으로 복사했습니다',
   ],
-  setConfirm: [
-    'Switching to “{s}” moves these {n} books from the shelf to the library (no record is deleted):\n{list}',
-    '切换到「{s}」会把书架上这 {n} 本书移到书库（记录不会删除）：\n{list}',
-    '「{s}」に切り替えると、本棚のこの {n} 冊がライブラリへ移動します（記録は削除されません）：\n{list}',
-    '“{s}”(으)로 전환하면 책장의 이 {n}권이 서고로 이동합니다(기록은 삭제되지 않음):\n{list}',
+  setForked: [
+    'That shelf is in use in another window, so a copy of it was opened',
+    '那份书架正在其他窗口使用，已复制一份打开',
+    'その本棚は別のウィンドウで使用中のため、コピーを開きました',
+    '그 책장은 다른 창에서 사용 중이라 복사본을 열었습니다',
   ],
-  setMore: ['…and {n} more', '……等另外 {n} 本', '…ほか {n} 冊', '…외 {n}권'],
-  setSwitch: ['Switch', '切换', '切り替え', '전환'],
-  setBlankHint: [
-    'Move every book on the shelf to the library and leave the shelf preset; no book is deleted',
-    '书架里的书全部移到书库并退出书架预设，不删除任何书',
-    '本棚の本をすべてライブラリへ移し、本棚プリセットを終了します（本は削除されません）',
-    '책장의 책을 모두 서고로 옮기고 책장 프리셋에서 나갑니다 (책은 삭제되지 않음)',
+  setCleared: [
+    'Shelf cleared. The previous one stays in the recent temporary shelves.',
+    '已清空书架，原来那份留在最近的临时书架里',
+    '本棚を空にしました。前の本棚は最近の一時的な本棚に残っています',
+    '책장을 비웠습니다. 이전 책장은 최근 임시 책장에 남아 있습니다',
   ],
-  setLeaveHint: [
-    'Leave the shelf preset; no books are moved',
-    '退出书架预设，书架保持现状，不移动任何书',
-    '本棚プリセットを終了します（本は移動しません）',
-    '책장 프리셋에서 나갑니다 (책을 옮기지 않음)',
+  confirmClearNamed: [
+    'Clear the named shelf “{s}”? It is cleared in every window that uses it and cannot be brought back. No book is deleted.',
+    '清空命名书架「{s}」？所有使用它的窗口会一起清空，且无法找回；不会删除任何书。',
+    '名前付きの本棚「{s}」を空にしますか？ 使用中のすべてのウィンドウで空になり、元に戻せません。本は削除されません。',
+    '이름 붙인 책장 「{s}」을(를) 비울까요? 사용 중인 모든 창에서 함께 비워지며 되돌릴 수 없습니다. 책은 삭제되지 않습니다.',
+  ],
+  confirmRemoveNamed: [
+    'Delete the named shelf “{s}”? Windows using it go back to their temporary shelf. No book is deleted.',
+    '删除命名书架「{s}」？正在使用它的窗口会回到临时书架；不会删除任何书。',
+    '名前付きの本棚「{s}」を削除しますか？ 使用中のウィンドウは一時的な本棚に戻ります。本は削除されません。',
+    '이름 붙인 책장 「{s}」을(를) 삭제할까요? 사용 중인 창은 임시 책장으로 돌아갑니다. 책은 삭제되지 않습니다.',
+  ],
+  setGone: [
+    'The named shelf “{s}” was deleted in another window. Back to the temporary shelf.',
+    '命名书架「{s}」已在其他窗口删除，已回到临时书架',
+    '名前付きの本棚「{s}」は別のウィンドウで削除されたため、一時的な本棚に戻りました',
+    '이름 붙인 책장 「{s}」이(가) 다른 창에서 삭제되어 임시 책장으로 돌아왔습니다',
   ],
 });
 export function install(ctx: Ctx, S: ShelfState): void {
-  const { books, t, fmt } = ctx;
-  ctx.prefs.add('shelfSet');
-  const store = presetStore(ctx, { key: 'shelfSets', currentKey: 'shelfSet', clean: cleanSets }),
-    setCurrent = store.setCurrent;
-  const list = (): Array<{ id: BookId; place: Place | undefined; expired: boolean }> =>
-    ctx.orderBooks([...books.values()]).map((b) => ({ id: b.id, place: b.place, expired: ctx.expired(b) }));
-  const modified = (p: ShelfSet): boolean => {
-    const all = list();
-    return !sameShelf(all, p.ids) || !sameOrder(all, p.ids);
+  const { books, t, fmt, iconButton } = ctx,
+    shelves = ctx.shelves,
+    pop = $('setPop');
+  const live = (ids: readonly BookId[]): BookId[] => ids.filter((id) => books.has(id));
+  const size = (ids: readonly BookId[]): string => fmt('setBooks', { n: live(ids).length });
+  const firstTitle = (ids: readonly BookId[]): string => {
+    const id = live(ids)[0],
+      b = id ? books.get(id) : undefined;
+    return b ? ctx.title(b) : t('setNoBook');
   };
-  const edit = (p: ShelfSet, change: (x: ShelfSet) => void) =>
-    store.save((sets) => {
-      const x = sets.find((s) => s.id === p.id);
-      if (x) change(x);
+  const done = (text?: string): void => {
+    pop.hidePopover();
+    if (text) say(text);
+  };
+  const hist = tempHistory<TempShelfInfo>(ctx, {
+    pop,
+    menu: (): PresetMenuHandle => menu,
+    icon: 'layers',
+    name: () => t('setTemp'),
+    sub: () => size(shelves.temp()),
+    tip: () => t('setTemp') + ' · ' + size(shelves.temp()) + ' · ' + firstTitle(shelves.temp()),
+    on: () => shelves.current() === null,
+    saveLabel: () => t('setSave'),
+    acts: () => (shelves.temp().length ? [clearButton(null)] : []),
+    hereLabel: () => t('setHere'),
+    busyLabel: () => t('setBusy'),
+    load: () => shelves.history(),
+    itemName: (s) => firstTitle(s.ids),
+    itemExtra: (s) => size(s.ids),
+    apply() {
+      const on = shelves.current() === null;
+      if (!on) shelves.use(null);
+      ctx.shelfGo('shelf');
+      done(on ? '' : fmt('setApplied', { s: t('setTemp') }));
+    },
+    async open(s) {
+      const on = shelves.current() === null;
+      ctx.shelfGo('shelf');
+      if (s.mine) {
+        shelves.use(null);
+        return done(on ? '' : fmt('setApplied', { s: t('setTemp') }));
+      }
+      const copied = await shelves.openTemp(s.id);
+      if (copied === null) return;
+      done(copied ? t('setForked') : fmt('setApplied', { s: t('setTemp') }));
+    },
+  });
+  async function clearShelf(): Promise<void> {
+    if (!shelves.ids().length) return;
+    const target = shelves.captureTarget(),
+      p = target.expected;
+    if (
+      p &&
+      !(await ctx.confirm(fmt('confirmClearNamed', { s: p.name }), {
+        ok: t('setClear'),
+        danger: true,
+      }))
+    )
+      return;
+    const n = live(shelves.ids()).length;
+    if (!shelves.matches(target) || (await shelves.clear(target)) !== 'saved') return;
+    say(p ? fmt('offShelfN', { n }) : t('setCleared'));
+  }
+  const clearButton = (id: string | null): HTMLButtonElement =>
+    iconButton('blank', t('setClear'), async () => {
+      shelves.use(id);
+      ctx.shelfGo('shelf');
+      done();
+      await clearShelf();
     });
-  const size = (p: ShelfSet): number => {
-    const ids = new Set(p.ids);
-    return list().filter((b) => !b.expired && ids.has(b.id)).length;
-  };
-  async function apply(p: ShelfSet): Promise<void> {
-    const all = list(),
-      { toShelf, toLibrary } = plan(all, p.ids);
-    if (toLibrary.length && !savedAs(all, store.items())) {
-      const names = toLibrary.slice(0, 12).map((id) => '· ' + ctx.title(books.get(id) as Book));
-      if (toLibrary.length > 12) names.push(fmt('setMore', { n: toLibrary.length - 12 }));
-      const ok = await ctx.confirm(fmt('setConfirm', { s: p.name, n: toLibrary.length, list: names.join('\n') }), {
-        ok: t('setSwitch'),
-      });
-      if (!ok) return;
-    }
-    S.clearPicks();
-    setCurrent(p.id);
-    const pick = (ids: readonly BookId[]): Book[] => ids.map((id) => books.get(id)).filter((b): b is Book => !!b),
-      out = pick(toLibrary),
-      into = pick(toShelf),
-      changed = new Set([...out, ...into]);
-    for (const b of out) b.place = 'library';
-    for (const b of into) b.place = 'shelf';
-    for (const b of S.lift(out)) changed.add(b);
-    const kept = S.arrangeAs(pick(p.ids).filter((b) => !ctx.expired(b)));
-    for (const b of kept) changed.add(b);
-    await S.saveAll([...changed], ['place', 'rank']);
-    say(fmt('setApplied', { s: p.name }));
-    S.changed();
-  }
-  async function blank(): Promise<void> {
-    const out = shelfIds(list())
-      .map((id) => books.get(id))
-      .filter((b): b is Book => !!b);
-    S.clearPicks();
-    setCurrent(null);
-    if (out.length) {
-      for (const b of out) b.place = 'library';
-      await S.saveAll([...new Set([...out, ...S.lift(out)])], ['place', 'rank']);
-      say(fmt('movedLibraryN', { n: out.length }));
-    }
-    S.changed();
-  }
-  const menu = presetMenu(ctx, $('setBtn'), $('setPop'), {
-    items: store.items,
-    current: store.current,
-    modified,
-    sub: (p: ShelfSet) => fmt('setBooks', { n: size(p) }),
-    addLabel: () => t('setSave'),
-    addDisabled: () => false,
-    defaultName: () => fmt('setDefault', { n: store.items().length + 1 }),
-    create(name: string) {
-      const p: ShelfSet = { id: crypto.randomUUID(), name, ids: shelfIds(list()) };
-      store.save((sets) => sets.push(p));
-      setCurrent(p.id);
+  const tab = $('shelfTab'),
+    label = $('shelfName');
+  const menu: PresetMenuHandle = presetMenu(ctx, tab, pop, {
+    items: shelves.named,
+    current: shelves.current,
+    modified: () => false,
+    sub: (p: NamedShelf) => size(p.ids),
+    defaultName: () => fmt('setDefault', { n: shelves.named().length + 1 }),
+    create: (name: string) => {
+      shelves.saveAs(name, shelves.temp());
     },
-    apply,
-    update: (p: ShelfSet) => edit(p, (x) => (x.ids = shelfIds(list()))),
-    rename: (p: ShelfSet, name: string) => edit(p, (x) => (x.name = name)),
-    remove(p: ShelfSet) {
-      store.save((sets) => sets.splice(0, sets.length, ...sets.filter((s) => s.id !== p.id)));
-      if (store.current() === p.id) setCurrent(null);
+    apply(p: NamedShelf) {
+      shelves.use(p.id);
+      ctx.shelfGo('shelf');
+      say(fmt('setApplied', { s: p.name }));
     },
-    leave: () => setCurrent(null),
-    leaveHint: 'setLeaveHint',
-    blank,
-    blankDisabled: () => !shelfIds(list()).length,
-    blankHint: 'setBlankHint',
+    update() {},
+    rename: (p: NamedShelf, name: string) => shelves.rename(p.id, name),
+    async remove(p: NamedShelf) {
+      if (
+        p.ids.length &&
+        !(await ctx.confirm(fmt('confirmRemoveNamed', { s: p.name }), { ok: t('setRemove'), danger: true }))
+      )
+        return;
+      await shelves.remove(p.id, p);
+    },
+    deleteLabel: 'setRemove',
+    nameHint: 'setName',
+    saved: 'setSaved',
     icon: 'layers',
     changed: () => {},
     empty: 'setEmpty',
     updateLabel: 'setUpdate',
-    idle: 'sets',
+    idle: 'setTempNow',
     now: 'setNow',
+    pinned: hist.rows,
+    mark(p) {
+      label.textContent = p ? p.name : t('setTemp');
+      setLabel(tab, p ? fmt('setNow', { s: p.name }) : t('setTempNow'));
+    },
+    extra: (p: NamedShelf) => [
+      iconButton('copy', t('setCopy'), () => {
+        shelves.copyToTemp(p.id);
+        done(t('setCopied'));
+      }),
+      ...(p.ids.length ? [clearButton(p.id)] : []),
+    ],
   });
-  store.watch(() => menu.sync());
+  ctx.on('shelves', () => {
+    menu.sync();
+    hist.reload();
+  });
+  ctx.on('shelfGone', (name) => say(fmt('setGone', { s: name }), 8000));
   S.drawSets = () => menu.sync();
+  ctx.on('lang', () => menu.sync());
+  S.toggleSets = tabMenu(tab, pop);
+  onNewWindow((target) => {
+    if (!pop.contains(target)) return null;
+    const histBtn = target.closest<HTMLElement>('.pp-hist-item[data-temp-id]');
+    if (histBtn) {
+      const id = histBtn.dataset.tempId!,
+        entry = hist.cached()?.find((x) => x.id === id);
+      if (!entry) return null;
+      return {
+        el: histBtn,
+        kind: 'window',
+        run: () =>
+          ctx.openWindow({
+            ids: entry.ids,
+            ...(entry.mine ? { shelf: null } : { tempId: entry.id }),
+            openShelf: { view: 'shelf' },
+          }),
+      };
+    }
+    const apply = target.closest<HTMLElement>('.pp-apply');
+    if (!apply) return null;
+    const row = apply.closest<HTMLElement>('.pp-row');
+    if (row?.classList.contains('pp-temp'))
+      return { el: row, kind: 'window', run: () => ctx.openWindow({ shelf: null, openShelf: { view: 'shelf' } }) };
+    const id = row?.dataset.presetId;
+    if (row && id && shelves.named().some((s) => s.id === id))
+      return { el: row, kind: 'window', run: () => ctx.openWindow({ shelf: id, openShelf: { view: 'shelf' } }) };
+    return null;
+  });
 }

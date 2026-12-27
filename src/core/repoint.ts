@@ -1,25 +1,15 @@
-import type {
-  Book,
-  BookId,
-  DirRef,
-  FolderBook,
-  FolderPage,
-  Page,
-  PageName,
-  ReadingAnchor,
-  Source,
-  VirtualBook,
-} from '../types/model.ts';
+import type { Book, BookId, DirRef, Page, PageName, ReadingAnchor, VirtualBook } from '../types/model.ts';
+import type { VirtualEdit } from './sequence.ts';
 import type { ScanGroup } from '../types/provider.ts';
 import type { ExportOutcome } from './exportrun.ts';
 import type { BookPlan } from './exportplan.ts';
 import type { HibFile, HibPath } from './hib.ts';
 import { applyHib, pathMap } from './hibapply.ts';
-import { folderSource, newBook } from './normalize.ts';
-import { allPages, isLoose, isMerged, mergeKeys } from './sources.ts';
+import { materializeShape, planBookShape } from './shape.ts';
+import { allPages, isLoose, isMerged } from './sources.ts';
 import { isVirtual } from './virtual.ts';
 import { pageKind } from './model.ts';
-import { hibDir } from './hibpath.ts';
+import { hibDir, under } from './hibpath.ts';
 
 export type PageTable = Map<PageName, PageName | null>;
 
@@ -36,20 +26,6 @@ export interface RepointRoot {
   title: string;
   dir?: DirRef;
   parent?: DirRef;
-}
-
-export function volumeKeys(
-  groups: readonly ScanGroup[],
-  root: Pick<RepointRoot, 'at' | 'root'>,
-): Array<{ group: ScanGroup; key: string }> {
-  const seen = new Set<string>();
-  return mergeKeys(groups).map(({ group, key }) => {
-    const base = hibDir(group, root) || key;
-    let k = base;
-    for (let n = 2; seen.has(k); n++) k = base + ' (' + n + ')';
-    seen.add(k);
-    return { group, key: k };
-  });
 }
 
 export function pageTable(
@@ -70,7 +46,7 @@ export interface Rebuilt {
   table: PageTable;
   pos: ReadingAnchor | null;
 }
-const KEEP = ['schemaVersion', 'added', 'updatedAt', 'place', 'rank', 'hibSync', 'coverRatio'] as const;
+const KEEP = ['schemaVersion', 'added', 'updatedAt', 'archived', 'rank', 'hibSync', 'coverRatio'] as const;
 
 export function rebuildRecord(
   old: Book,
@@ -79,38 +55,8 @@ export function rebuildRecord(
   plan: Pick<BookPlan, 'pathOf'>,
   hib: HibFile,
 ): Rebuilt {
-  if (!groups.length) throw new RangeError('no groups');
-  const single = groups.length === 1 && !hibDir(groups[0], root);
-  let book: FolderBook;
-  if (single) {
-    const g = groups[0];
-    book = newBook({
-      id: old.id,
-      title: g.title ?? root.title,
-      ...(g.path && { path: g.path }),
-      sources: [folderSource(g)],
-      pages: g.pages as FolderPage[],
-    }) as FolderBook;
-  } else {
-    const order = volumeKeys(groups, root),
-      pages = order.flatMap(({ group, key }) =>
-        group.pages.map((p) => {
-          const fp = p as FolderPage;
-          fp.src = key;
-          fp.name = key + '/' + fp.name;
-          return fp;
-        }),
-      );
-    book = newBook({
-      id: old.id,
-      title: root.title,
-      ...(root.root && { path: root.root }),
-      ...(root.dir && { roots: [root.dir] }),
-      sources: order.map(({ group, key }) => folderSource(group, key)) as [Source, ...Source[]],
-      pages,
-    }) as FolderBook;
-  }
-  if (root.parent) for (const s of book.sources) s.parent = root.parent;
+  const book = materializeShape(planBookShape(groups, root, undefined, 'replace'));
+  book.id = old.id;
   const at = book as unknown as Record<string, unknown>,
     was = old as unknown as Record<string, unknown>;
   for (const k of KEEP) if (was[k] !== undefined) at[k] = was[k];
@@ -140,23 +86,21 @@ export function rebuildRecord(
 
 export function remapAnchor(at: ReadingAnchor | null | undefined, table: PageTable): ReadingAnchor | null {
   const name = at ? table.get(at.name) : null;
-  return at && name != null ? { name, f: at.f } : null;
+  return at && name != null ? { ...at, name } : null;
 }
 
-export function remapRefs(list: readonly VirtualBook[], id: BookId, table: PageTable): VirtualBook[] {
-  const out: VirtualBook[] = [];
-  for (const v of list) {
-    let hit = false;
-    for (const p of [...v.pages, ...(v.parked ?? [])]) {
-      if (p.ref.book !== id) continue;
+export function remapRefs(list: readonly VirtualBook[], id: BookId, table: PageTable): Map<VirtualBook, VirtualEdit> {
+  const edits = new Map<VirtualBook, VirtualEdit>();
+  for (const book of list) {
+    const edit: VirtualEdit = { kind: 'remap', refs: [] };
+    for (const p of allPages(book)) {
+      if (p.ref?.book !== id) continue;
       const name = table.get(p.ref.page);
-      if (name == null || name === p.ref.page) continue;
-      p.ref = { book: id, page: name };
-      hit = true;
+      if (name != null && name !== p.ref.page) edit.refs.push([p.name, { book: id, page: name }]);
     }
-    if (hit) out.push(v);
+    if (edit.refs.length) edits.set(book, edit);
   }
-  return out;
+  return edits;
 }
 
 export function frameMoves(
@@ -182,7 +126,7 @@ export function placesOf(book: Book): string[] {
     merged = isMerged(book);
   for (const s of book.sources) {
     if (s.locator?.provider === 'pack') out.add(s.file?.[0]?.name ?? s.title ?? '');
-    else out.add(merged && book.path ? book.path : (s.path ?? s.title ?? ''));
+    else out.add(merged && book.path && under(s.path ?? '', book.path) != null ? book.path : (s.path ?? s.title ?? ''));
   }
   out.delete('');
   return [...out];

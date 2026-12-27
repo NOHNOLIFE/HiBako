@@ -34,6 +34,13 @@ export function lift<T extends Rankable>(
   const top = Math.max(now, max + list.length);
   return list.map((b, i): [T, number] => [b, top - i]);
 }
+export function sink<T extends Rankable>(list: readonly T[], all: Iterable<Rankable>): Array<[T, number]> {
+  const moving = new Set<Rankable>(list);
+  let min = Infinity;
+  for (const b of all) if (!moving.has(b)) min = Math.min(min, rankOf(b));
+  if (min === Infinity || list.every((b, i) => rankOf(b) < min && (!i || rankOf(b) < rankOf(list[i - 1])))) return [];
+  return list.map((b, i): [T, number] => [b, min - 1 - i]);
+}
 export function sorter<T extends Rankable>(
   kind: ShelfSortKind,
   name: (a: T, b: T) => number = () => 0,

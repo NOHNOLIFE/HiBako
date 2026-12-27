@@ -1,9 +1,8 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { LoopMode, PlayMode } from '../types/prefs.ts';
 import type { TransportDriver } from './types.ts';
-import { modeOf, rateOf, loopOf } from '../core/control.ts';
+import { BOOST, boosted, modeOf, rateOf, loopOf } from '../core/control.ts';
 import { install as folding } from './fold.ts';
-import { say } from '../ui/dom.ts';
 
 interface TransportState {
   mode: PlayMode;
@@ -21,7 +20,7 @@ const FIELDS: FieldMap = {
   mode: ['playMode', modeOf],
   scrollRate: ['scrollRate', (v) => rateOf(v, 'scroll')],
   playRate: ['playRate', (v) => rateOf(v, 'play')],
-  single: ['singleFile', (v) => v === true],
+  single: ['singleFile', (v) => v !== false],
   loop: ['loopMode', loopOf],
 };
 
@@ -32,7 +31,7 @@ export function install(ctx: Ctx): void {
     mode: 'mixed',
     scrollRate: 1,
     playRate: 1,
-    single: false,
+    single: true,
     loop: 'book',
     running: false,
   };
@@ -42,12 +41,14 @@ export function install(ctx: Ctx): void {
     (state as Record<SettingField, TransportState[SettingField]>)[field] = norm(get(key));
   }
   const drivers = new Map<PlayMode, TransportDriver>();
-  let active: PlayMode | null = null;
+  let active: PlayMode | null = null,
+    boost = 1;
   const effective = (): PlayMode => (drivers.has(state.mode) ? state.mode : 'media');
   function running(on: boolean): void {
     if (!on) active = null;
     if (state.running === on) return;
     state.running = on;
+    ctx.host.system.keepAwake(on);
     ctx.emit('transport', 'running');
   }
   function set<K extends SettingField>(field: K, value: unknown): void {
@@ -66,7 +67,7 @@ export function install(ctx: Ctx): void {
     if (book && ctx.fold.on && !ctx.fold.fits(book)) {
       const to = ctx.fold.next(1, book);
       if (!to) {
-        say(ctx.fold.text('none'));
+        ctx.fold.none();
         return false;
       }
       ctx.select(to, { auto: true });
@@ -99,6 +100,17 @@ export function install(ctx: Ctx): void {
     },
     get running() {
       return state.running;
+    },
+    get boost() {
+      return boost;
+    },
+    setBoost(on) {
+      boost = on ? BOOST : 1;
+      ctx.emit('transport', 'boost');
+    },
+    speed(kind) {
+      const rate = kind === 'scroll' ? state.scrollRate : state.playRate;
+      return boost > 1 ? boosted(kind, rate) : rate;
     },
     setMode: (m) => set('mode', m),
     setScrollRate: (x) => set('scrollRate', x),

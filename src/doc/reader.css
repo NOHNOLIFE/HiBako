@@ -1,0 +1,116 @@
+.dr {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-deck);
+  color: var(--text);
+  --doc-bg: #17181c;
+  --doc-pad: rgb(12 14 18 / 62%);
+  --doc-fg: #d5d2cc;
+  --doc-link: #8ab4ff;
+  --doc-scheme: dark;
+}
+.dr[data-theme='light'] {
+  --doc-bg: #fbfaf7;
+  --doc-pad: var(--doc-bg);
+  --doc-fg: #22211f;
+  --doc-link: #0b57c9;
+  --doc-scheme: light;
+}
+.dr-view {
+  position: absolute;
+  inset: calc(var(--top) + var(--tpin)) var(--dock) var(--cbpin) var(--dockL);
+}
+.dr-stage,
+.dr-scroll,
+.dr-state {
+  position: absolute;
+  inset: 0;
+}
+.dr-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  outline: none;
+}
+.dr:not(.selecting) .dr-scroll,
+.dr:not(.selecting) .dr-scroll *:not(a) {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+.dr .pdf-page + .pdf-page {
+  box-shadow: 0 -5px 0 -4px color-mix(in srgb, var(--ink-muted) 30%, transparent);
+}
+.dr-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding: var(--sp-5);
+  text-align: center;
+}
+.dr-state:has(> .mv-spin) {
+  animation: dr-wait var(--dur-fast) 0.2s backwards;
+}
+@keyframes dr-wait {
+  from {
+    opacity: 0;
+  }
+}
+.dr-state p {
+  max-width: 32rem;
+  margin: 0;
+}
+
+.dr-pos {
+  flex: none;
+  min-width: calc(var(--ctl) * 1.6);
+  height: var(--ctl);
+  padding: 0 var(--sp-2);
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+input.dr-jump {
+  flex: none;
+  width: calc(var(--ctl) * 2);
+  height: var(--ctl);
+  padding-inline: var(--sp-2);
+}
+#docbar .dr-bm,
+#docbar .dr-bm:not(:disabled):hover,
+#docbar .dr-bm:not(:disabled):active {
+  position: absolute;
+  top: 50%;
+  width: var(--sp-4);
+  height: var(--sp-5);
+  margin: calc(var(--sp-5) / -2) 0 0 calc(var(--sp-4) / -2);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transform: none;
+  pointer-events: auto;
+}
+.dr-bm::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--sp-2);
+  height: var(--sp-2);
+  margin: calc(var(--sp-2) / -2) 0 0 calc(var(--sp-2) / -2);
+  border-radius: var(--r-pill);
+  background: var(--mark);
+  box-shadow: 0 0 0 2px var(--shade);
+  transition: transform var(--dur-fast) var(--ease);
+}
+.dr-bm:hover::before {
+  transform: scale(1.6);
+}
+.dr-encoding .dropdown-menu {
+  max-height: min(26rem, 50dvh - var(--ctl) / 2 - var(--sp-3));
+}

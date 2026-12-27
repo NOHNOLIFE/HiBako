@@ -1,6 +1,13 @@
 import { step } from '../core/cycle.ts';
+import { extend } from '../core/lang.ts';
+import { fmt } from '../core/locale.ts';
+import type { Why } from './form.ts';
 import { hoverPop } from './hoverpop.ts';
-import { make, icon, setLabel } from './dom.ts';
+import { make, icon, say, setLabel } from './dom.ts';
+
+extend({
+  cyOf: ['{k}: {m}', '{k}：{m}', '{k}：{m}', '{k}: {m}'],
+});
 
 export interface CycleState<T extends string = string> {
   value: T;
@@ -12,6 +19,8 @@ export interface CycleOptions<T extends string = string> {
   get(): T;
   set(value: T): void;
   label(value: T): string;
+  title(): string;
+  why?: Why;
   cls?: string;
   popCls?: string;
   button?: HTMLButtonElement | null;
@@ -29,6 +38,8 @@ export function cycle<T extends string>({
   get,
   set,
   label,
+  title,
+  why,
   cls = '',
   popCls = '',
   button = null,
@@ -49,7 +60,7 @@ export function cycle<T extends string>({
   pop.dataset.for = id;
   pop.setAttribute('role', 'group');
   const items = states.map((s) => {
-    const b = make('button', 'cycle-item');
+    const b = make('button', 'icon-btn cycle-item');
     b.dataset.id = id + '-' + s.value;
     b.dataset.value = s.value;
     b.append(icon(s.icon));
@@ -64,35 +75,32 @@ export function cycle<T extends string>({
     if (btn.isConnected && !pop.isConnected) btn.after(pop);
   };
   btn.addEventListener('pointerenter', place);
-  btn.addEventListener('focus', place);
-  const h = hoverPop(btn, pop, () => sync());
+  const h = hoverPop(btn, pop, () => sync(), title);
   pop.addEventListener('toggle', (e) => btn.setAttribute('aria-expanded', String(e.newState === 'open')));
-  btn.addEventListener('click', () => {
-    set(step(values, get(), 1));
-    sync();
-  });
-  btn.addEventListener('keydown', (e) => {
-    const d = ({ ArrowRight: 1, ArrowLeft: -1 } as Record<string, number | undefined>)[e.key];
-    if (d == null) return;
-    e.preventDefault();
-    e.stopPropagation();
+  const turn = (d: 1 | -1): void => {
+    const reason = why?.();
+    if (reason) return say(reason);
     set(step(values, get(), d));
     sync();
-  });
+  };
+  btn.addEventListener('click', () => turn(1));
   function sync(): void {
     const v = get(),
-      text = label(v);
+      reason = why?.() || '',
+      name = (value: T): string => fmt('cyOf', { k: title(), m: label(value) });
     const use = btn.querySelector('use'),
       href = '#i-' + (iconOf.get(v) ?? states[0].icon);
     if (use && use.getAttribute('href') !== href) use.setAttribute('href', href);
-    setLabel(btn, text);
+    setLabel(btn, name(v));
+    if (reason) btn.dataset.tip = title() + ' · ' + reason;
+    btn.setAttribute('aria-disabled', String(!!reason));
     btn.dataset.value = v;
     for (const b of items) {
       const val = b.dataset.value as T;
-      setLabel(b, label(val));
+      setLabel(b, name(val));
       b.setAttribute('aria-pressed', String(val === v));
     }
-    if (btn.disabled) h.hide();
+    if (btn.disabled || reason) h.hide();
   }
   sync();
   return { button: btn, pop, sync, hide: h.hide };

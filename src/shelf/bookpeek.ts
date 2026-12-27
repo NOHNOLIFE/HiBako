@@ -1,45 +1,33 @@
+import { leavePopover } from '../ui/dom.ts';
+import { hoverGate } from '../ui/hoverintent.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, PageKind } from '../types/model.ts';
-import type { BookPeekAttachOptions, BookPeekInfo, BookPeekTarget } from './types.ts';
-import { pageKind, kindIcon } from '../core/model.ts';
-import { hue } from '../core/match.ts';
-import { ratingOf, rateText, rateColor, tagsOf, KIND_LABEL } from './criteria.ts';
-import { COVER_RATIO } from './bookcover.ts';
+import type { Book } from '../types/model.ts';
+import type { BookPeekInfo, BookPeekTarget } from './types.ts';
+import { isLost } from '../core/status.ts';
+import { bookStats } from '../core/bookstats.ts';
+import { tagsOf } from './criteria.ts';
+import { contentFacts, rateFact, tagChips } from './bookfacts.ts';
 import { readRatio } from '../reader/session.ts';
 import { extend } from '../core/lang.ts';
 import { virtMark, bookName } from '../ui/virtmark.ts';
 import { isVirtual } from '../core/virtual.ts';
-import { fileSources } from '../core/bookhib.ts';
 
 extend({
-  bpSource: ['File source: {path}', '文件源：{path}', 'ファイルソース：{path}', '파일 소스: {path}'],
-  bpSources: [
-    'File sources ({n}): {list}',
-    '文件源（{n}）：{list}',
-    'ファイルソース（{n}）：{list}',
-    '파일 소스({n}): {list}',
-  ],
   bpVirtual: [
-    'Virtual book · from {n} book(s)',
-    '虚拟书 · 来自 {n} 本书',
-    '仮想ブック · {n} 冊から',
-    '가상 책 · {n}권에서',
+    'Collection · from {n} book(s)',
+    '收藏夹 · 来自 {n} 本书',
+    'コレクション · {n} 冊から',
+    '컬렉션 · {n}권에서',
   ],
 });
 
-const DWELL = 320,
+const SLOWER = 200,
   GAP = 10,
   EDGE = 6,
-  INNER = 196,
+  INNER = 216,
   COVER_MIN = 120,
   COVER_MAX = 240;
-function counts(book: Book): Record<PageKind, number> {
-  const n: Record<PageKind, number> = { image: 0, video: 0, audio: 0 };
-  for (const p of book.pages) n[pageKind(p)]++;
-  return n;
-}
-const originCount = (book: Book): number =>
-  new Set([...book.pages, ...(book.parked ?? [])].map((p) => p.ref?.book).filter(Boolean)).size;
+
 interface PeekCurrent {
   el: Element;
   book: Book;
@@ -48,21 +36,19 @@ interface PeekCurrent {
   box: Element | null;
 }
 export function install(ctx: Ctx): void {
-  const { t, fmt, make, icon, title } = ctx;
+  const { fmt, make, title } = ctx;
   let card: HTMLDivElement | null = null,
     cover!: HTMLDivElement,
     name!: HTMLDivElement,
     virt!: HTMLDivElement,
-    src!: HTMLDivElement,
     fill!: HTMLSpanElement,
     pct!: HTMLSpanElement,
     stats!: HTMLDivElement,
     tags!: HTMLDivElement,
     note!: HTMLDivElement,
-    cur: PeekCurrent | null = null,
-    timer: ReturnType<typeof setTimeout> | number = 0;
+    cur: PeekCurrent | null = null;
   function build(): void {
-    card = make('div', 'bp');
+    card = make('div', 'bp surf');
     card.popover = 'manual';
     card.inert = true;
     card.setAttribute('aria-hidden', 'true');
@@ -70,7 +56,6 @@ export function install(ctx: Ctx): void {
     name = make('div', 'bp-name');
     virt = make('div', 'bp-virt');
     virt.append(virtMark(), make('span'));
-    src = make('div', 'bp-src');
     const prog = make('div', 'bp-prog'),
       bar = make('span', 'bp-bar');
     fill = make('span', 'bp-fill');
@@ -80,7 +65,7 @@ export function install(ctx: Ctx): void {
     stats = make('div', 'bp-stats');
     tags = make('div', 'bp-tags');
     note = make('div', 'bp-note');
-    card.append(cover, name, virt, src, prog, stats, tags, note);
+    card.append(cover, name, virt, prog, stats, tags, note);
     document.body.append(card);
   }
   const same = (a: PeekCurrent, b: PeekCurrent): boolean => a.el === b.el && a.book === b.book && a.note === b.note;
@@ -97,84 +82,43 @@ export function install(ctx: Ctx): void {
     }
     if (!card) build();
     const elCard = card!;
-    clearTimeout(timer);
     cur = next;
     render();
     if (elCard.matches(':popover-open')) elCard.hidePopover();
+    elCard.classList.remove('leaving');
     elCard.showPopover();
     place();
   }
   function hide(): void {
-    clearTimeout(timer);
-    timer = 0;
     cur = null;
-    if (card?.matches(':popover-open')) card.hidePopover();
+    if (card) leavePopover(card);
   }
   function render(): void {
     if (!cur) return;
     const { book } = cur,
-      ratio = book.customCover?.r || book.coverRatio || COVER_RATIO,
-      ex = ctx.expired(book),
-      p = ex ? 0 : (readRatio(book) as number),
-      n = counts(book),
-      r = ratingOf(book),
-      tg = tagsOf(book);
+      ratio = ctx.pic.ratio(book),
+      ex = isLost(book),
+      virtual = isVirtual(book),
+      p = ex ? 0 : readRatio(book),
+      { originBooks } = bookStats(book),
+      more = tagsOf(book).length - 3;
     const h = Math.min(COVER_MAX, Math.max(COVER_MIN, INNER * ratio));
     cover.style.height = Math.round(h) + 'px';
     cover.style.width = Math.round(Math.min(INNER, h / ratio)) + 'px';
-    cover.classList.remove('has-cover');
-    cover.style.removeProperty('--cover');
-    const plain = make('span');
-    bookName(plain, title(book), isVirtual(book));
-    cover.replaceChildren(plain);
-    ctx.coverBg(cover, book);
-    bookName(name, title(book), isVirtual(book));
-    virt.hidden = !isVirtual(book);
-    if (!virt.hidden) virt.lastChild!.textContent = fmt('bpVirtual', { n: originCount(book) });
-    const from = fileSources(book);
-    src.textContent =
-      from.length > 1
-        ? fmt('bpSources', {
-            n: from.length,
-            list: from.slice(0, 2).join(t('packImportSep')) + (from.length > 2 ? '…' : ''),
-          })
-        : from.length
-          ? fmt('bpSource', { path: from[0] })
-          : '';
-    src.hidden = !from.length;
+    ctx.pic.show(cover, book);
+    bookName(name, title(book), virtual);
+    virt.hidden = !virtual;
+    if (virtual) virt.lastChild!.textContent = fmt('bpVirtual', { n: originBooks });
     fill.style.width = Math.round(p * 100) + '%';
     pct.textContent = Math.round(p * 100) + '%';
-    const parts: HTMLSpanElement[] = [];
-    for (const kind of ['image', 'video', 'audio'] as const)
-      if (n[kind]) parts.push(stat(kindIcon(kind), n[kind], t(KIND_LABEL[kind])));
-    if (book.bookmarks.length)
-      parts.push(stat('bookmark', book.bookmarks.length, fmt('bmCount', { n: book.bookmarks.length })));
-    if (r != null) {
-      const s = stat('star', rateText(r), fmt('rateSet', { n: rateText(r) }));
-      s.classList.add('bp-rate');
-      (s.firstChild as SVGElement).style.color = rateColor(r);
-      parts.push(s);
-    }
+    const parts = [...contentFacts(book), rateFact(book) ?? []].flat();
     stats.replaceChildren(...parts);
     stats.hidden = !parts.length;
-    tags.replaceChildren(
-      ...tg.slice(0, 3).map((x) => {
-        const c = make('span', 'tag', x);
-        c.style.setProperty('--h', String(hue(x)));
-        return c;
-      }),
-      ...(tg.length > 3 ? [make('span', 'bp-more', '+' + (tg.length - 3))] : []),
-    );
-    tags.hidden = !tg.length;
+    tags.replaceChildren(...tagChips(book, 3), ...(more > 0 ? [make('span', 'bp-more', '+' + more)] : []));
+    tags.hidden = !tags.firstChild;
     note.textContent = cur.note;
     note.hidden = !cur.note;
   }
-  const stat = (iconName: string, value: string | number, label: string): HTMLSpanElement => {
-    const s = make('span', 'bp-stat');
-    s.append(icon(iconName), String(value));
-    s.setAttribute('aria-label', label);
-    return s;
-  };
   function place(): void {
     if (!cur || !card) return;
     const r = cur.el.getBoundingClientRect(),
@@ -189,65 +133,25 @@ export function install(ctx: Ctx): void {
     card.style.left = Math.round(Math.min(W - w - EDGE, Math.max(EDGE, r.left + r.width / 2 - w / 2))) + 'px';
     card.style.top = Math.round(Math.min(H - h - EDGE, Math.max(EDGE, y))) + 'px';
   }
-  function attach(
-    box: Element,
-    resolve: (target: Element) => BookPeekTarget | null | undefined,
-    { ready = null }: BookPeekAttachOptions = {},
-  ): void {
-    let over: Element | null = null,
-      inside: Element | null = null;
-    const info = (target: EventTarget | null) =>
-      target instanceof Element && (!ready || ready()) ? resolve(target) : null;
-    const pick = (target: EventTarget | null) => {
-      const i = info(target);
-      if (i?.el) show(i.el, i, box);
-      else if (cur?.box === box) hide();
-    };
-    box.addEventListener('pointerover', (e) => {
-      const pe = e as PointerEvent;
-      if (pe.pointerType === 'touch') return;
-      over = pe.target instanceof Element ? pe.target : null;
-      const i = info(over);
-      if (!i?.el) {
-        clearTimeout(timer);
+  function attach(box: Element, resolve: (target: Element) => BookPeekTarget | null | undefined): void {
+    let aim: BookPeekTarget | null | undefined = null;
+    const gate = hoverGate(() => aim && show(aim.el, aim, box)),
+      away = (): void => {
+        gate.stop();
         if (cur?.box === box) hide();
-      } else if (cur?.box === box)
-        pick(over);
-      else if (!timer || cur?.el !== i.el) {
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-          timer = 0;
-          if (!over?.isConnected) over = [...box.querySelectorAll(':hover')].at(-1) ?? null;
-          if (over?.isConnected && box.contains(over)) pick(over);
-        }, DWELL);
-      }
-    });
-    box.addEventListener('pointerleave', () => {
-      over = null;
-      clearTimeout(timer);
-      timer = 0;
-      if (cur?.box === box) hide();
-    });
-    box.addEventListener('focusin', (e) => {
-      const target = e.target;
-      if (!(target instanceof Element) || !target.matches(':focus-visible')) return;
-      inside = target;
-      pick(inside);
-    });
-    box.addEventListener('focusout', (e) => {
-      const fe = e as FocusEvent;
-      if (fe.relatedTarget instanceof Node && box.contains(fe.relatedTarget)) return;
-      inside = null;
-      if (cur?.box === box) hide();
-    });
-    if (ready) {
-      const settle = (e: Event) => {
-        if (cur?.box === box || !(e.target instanceof Element) || !e.target.contains(box)) return;
-        const target = over?.isConnected && box.contains(over) ? over : inside?.isConnected ? inside : null;
-        if (target) pick(target);
       };
-      for (const type of ['animationend', 'transitionend'] as const) document.addEventListener(type, settle, true);
-    }
+    box.addEventListener('pointerover', (e) => {
+      if ((e as PointerEvent).pointerType === 'touch') return;
+      aim = e.target instanceof Element ? resolve(e.target) : null;
+      if (!aim?.el) away();
+      else if (cur?.box === box) show(aim.el, aim, box);
+      else gate.arm(aim.el, { extra: SLOWER });
+    });
+    box.addEventListener('pointerleave', (e) => (e as PointerEvent).pointerType !== 'touch' && away());
+    box.addEventListener('presshold', (e) => {
+      const to = (e as PointerEvent).pointerType === 'touch' && e.target instanceof Element ? resolve(e.target) : null;
+      if (to) show(to.el, to, box);
+    });
   }
   document.addEventListener('pointerdown', hide, true);
   document.addEventListener('scroll', hide, { capture: true, passive: true });

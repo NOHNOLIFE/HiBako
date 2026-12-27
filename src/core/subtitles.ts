@@ -5,31 +5,10 @@ export interface Cue {
   text: string;
 }
 import { norm } from './match.ts';
+import { decodeText } from './textdecode.ts';
 
-const LEGACY: Record<string, string[]> = {
-  zh: ['gb18030', 'big5', 'shift_jis', 'euc-kr'],
-  ja: ['shift_jis', 'gb18030', 'big5', 'euc-kr'],
-  ko: ['euc-kr', 'gb18030', 'big5', 'shift_jis'],
-};
-export function encodings(lang = 'en', locales: readonly string[] = []): string[] {
-  const list = [...(LEGACY[lang] ?? LEGACY.zh)];
-  if (lang === 'zh' && locales.some((l) => /^zh-(tw|hk|mo|hant)/i.test(l))) {
-    list.splice(list.indexOf('big5'), 1);
-    list.unshift('big5');
-  }
-  return ['utf-8', ...list];
-}
 export function decodeSubs(buf: ArrayBuffer | Uint8Array, lang?: string, locales?: readonly string[]): string {
-  const a = buf instanceof Uint8Array ? buf : new Uint8Array(buf),
-    dec = (enc: string, from = 0, fatal = false): string => new TextDecoder(enc, { fatal }).decode(a.subarray(from));
-  if (a[0] === 0xef && a[1] === 0xbb && a[2] === 0xbf) return dec('utf-8', 3);
-  if (a[0] === 0xff && a[1] === 0xfe) return dec('utf-16le', 2);
-  if (a[0] === 0xfe && a[1] === 0xff) return dec('utf-16be', 2);
-  for (const enc of encodings(lang, locales))
-    try {
-      return dec(enc, 0, true);
-    } catch {}
-  return dec('utf-8');
+  return decodeText(buf instanceof Uint8Array ? buf : new Uint8Array(buf), { lang, locales }).text;
 }
 
 export function clockOf(s: string | null | undefined): number {
@@ -234,6 +213,24 @@ function lastStarted(cues: readonly Cue[], t: number): number {
     else hi = mid;
   }
   return lo - 1;
+}
+
+const HOLD = 3;
+const flat = (c: Cue): string => c.text.replace(/\n/g, '　');
+export function cueLine(cues: readonly Cue[], t: number): (Cue & { hold: boolean }) | null {
+  const shown = cuesAt(cues, t);
+  if (shown.length)
+    return {
+      start: shown[0].start,
+      end: Math.max(...shown.map((c) => c.end)),
+      text: shown.map(flat).join('　'),
+      hold: false,
+    };
+  const i = lastStarted(cues, t),
+    end = reachOf.get(cues)?.[i];
+  if (end == null || !((cues[i + 1]?.start ?? Infinity) - end <= HOLD)) return null;
+  const last = cues.slice(0, i + 1).findLast((c) => c.end === end)!;
+  return { ...last, text: flat(last), hold: true };
 }
 
 export function cueIndex(cues: readonly Cue[] | null | undefined, t: number): number {

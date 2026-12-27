@@ -4,36 +4,32 @@ import type { AddItem, AddItemType } from './addlist.ts';
 import type { ImportHow } from './import.ts';
 import { extend } from '../core/lang.ts';
 import { t, fmt } from '../core/locale.ts';
-import { skipped } from '../core/scan.ts';
+import { vgrid } from '../ui/vgrid.ts';
+import type { VGridHandle } from '../ui/vgrid.ts';
+import { layout, cell } from '../core/tilegrid.ts';
 import { $, make, icon, safe, setLabel } from '../ui/dom.ts';
 import { onClosed, modal } from '../ui/dialog.ts';
-import { importAs, importPlace } from './import.ts';
+import { importAs, importTarget, showImportTarget } from './import.ts';
 import { choose } from './pick.ts';
-import { append, typeOf, hasFolder, hasFiles, dragCounter, itemsOfDrop } from './addlist.ts';
+import { selection, typeOf, hasFolder, hasFiles, dragCounter, itemsOfDrop } from './addlist.ts';
 
 let files: FileHost;
 
 modal({
   id: 'addDialog',
   titleId: 'addTitle',
-  html: `<p id="addHint" class="hint"></p><div class="add-box"><ul id="addList" class="add-list"></ul><p id="addEmpty" class="add-empty" hidden></p></div><div class="add-more"><button type="button" id="addFolder"><svg class="i" aria-hidden="true"><use href="#i-folder-plus"/></svg><span></span></button><button type="button" id="addFiles"><svg class="i" aria-hidden="true"><use href="#i-file-plus"/></svg><span></span></button></div><footer><button type="button" id="addOne"></button><button type="button" id="addMany" class="primary"></button><button type="button" id="addLoose" class="primary" data-t="dropLoose" hidden></button></footer>`,
+  html: `<div id="addTarget" class="import-target"></div><div class="add-box"><ul id="addList" class="add-list"></ul><p id="addEmpty" class="add-empty" hidden></p></div><div class="add-more"><button type="button" id="addFolder"><svg class="i" aria-hidden="true"><use href="#i-folder-plus"/></svg><span></span></button><button type="button" id="addFiles"><svg class="i" aria-hidden="true"><use href="#i-file-plus"/></svg><span></span></button></div><footer><button type="button" id="addOne"></button><button type="button" id="addMany" class="primary"></button><button type="button" id="addLoose" class="primary" data-t="dropLoose" hidden></button></footer>`,
 });
 
 extend({
-  addHint: [
-    'Add more folders or files, or drop them here.',
-    '可以继续添加文件夹或文件，也可以直接拖进来。',
-    'フォルダーやファイルを続けて追加するか、ここにドロップしてください。',
-    '폴더나 파일을 계속 추가하거나 여기에 끌어다 놓으세요.',
-  ],
   addEmpty: [
-    'Nothing to add yet. Drop folders or files here.',
-    '还没有要添加的内容，可以把文件夹或文件拖到这里。',
-    '追加するものがありません。フォルダーやファイルをここにドロップしてください。',
-    '추가할 항목이 없습니다. 폴더나 파일을 여기에 끌어다 놓으세요.',
+    'Drop folders or files here',
+    '拖入文件夹或文件',
+    'フォルダーやファイルをドロップ',
+    '폴더나 파일을 끌어다 놓으세요',
   ],
   addFolder: ['Folder', '文件夹', 'フォルダー', '폴더'],
-  addMany: ['Add as separate books', '添加为多个作品', '別々の作品として追加', '여러 작품으로 추가'],
+  addMany: ['Separate books', '分为多本', '別々の本にする', '여러 권으로 나누기'],
   addOneHint: [
     'Join all the folders into one book',
     '把所有文件夹合成一本书',
@@ -54,6 +50,7 @@ const TYPE_ICON: Record<AddItemType, string> = {
     image: 'photo',
     video: 'film',
     audio: 'music',
+    doc: 'doc',
     file: 'file',
   },
   TYPE_LABEL: Record<AddItemType, string> = {
@@ -61,82 +58,112 @@ const TYPE_ICON: Record<AddItemType, string> = {
     image: 'kindImage',
     video: 'kindVideo',
     audio: 'kindAudio',
+    doc: 'kindDoc',
     file: 'addTypeFile',
   };
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => $(id) as T;
-let dlg: HTMLDialogElement,
-  list: AddItem[] = [],
-  busy = false;
+let dlg: HTMLDialogElement, grid: VGridHandle;
 const drag = dragCounter();
-const rows = new WeakMap<AddItem, HTMLLIElement>();
-function draw(): void {
-  const ul = byId<HTMLUListElement>('addList');
-  ul.replaceChildren(
-    ...list.map((it, i) => {
-      const li = make('li', 'add-item', undefined) as HTMLLIElement,
-        type = typeOf(it),
-        mark = make('span', 'add-type ' + type, undefined) as HTMLSpanElement,
-        name = make('span', 'add-name', it.name) as HTMLSpanElement,
-        x = make('button', 'icon-btn add-x', undefined) as HTMLButtonElement;
-      setLabel(mark, t(TYPE_LABEL[type]));
-      mark.setAttribute('role', 'img');
-      mark.append(icon(TYPE_ICON[type]));
-      name.title = it.name;
-      setLabel(x, fmt('addRemove', { name: it.name }));
-      x.append(icon('close'));
-      x.onclick = () => removeAt(i);
-      li.append(mark, name, x);
-      rows.set(it, li);
-      return li;
-    }),
+const ids = new WeakMap<AddItem, string>();
+let seq = 0;
+function session() {
+  return {
+    target: importTarget(),
+    items: selection(),
+    tail: Promise.resolve(),
+    picking: false,
+    closed: false,
+    shown: false,
+  };
+}
+let active: ReturnType<typeof session> | undefined;
+const list = () => active?.items.list ?? [];
+function row(i: number) {
+  const it = list()[i];
+  const li = make('li', 'add-item', undefined) as HTMLLIElement,
+    type = typeOf(it),
+    mark = make('span', 'add-type ' + type, undefined) as HTMLSpanElement,
+    name = make('span', 'add-name', it.name) as HTMLSpanElement,
+    x = make('button', 'icon-btn add-x', undefined) as HTMLButtonElement;
+  setLabel(mark, t(TYPE_LABEL[type]));
+  mark.setAttribute('role', 'img');
+  mark.append(icon(TYPE_ICON[type]));
+  name.dataset.tip = it.name;
+  setLabel(x, fmt('addRemove', { name: it.name }));
+  x.append(icon('close'));
+  x.onclick = () => removeItem(it);
+  li.append(mark, name, x);
+  return li;
+}
+function draw(focus?: AddItem) {
+  const items = list(),
+    space = byId('addList'),
+    scroller = space.parentElement!;
+  const h = parseFloat(getComputedStyle(space).getPropertyValue('--item'));
+  grid.lay((width) =>
+    layout([items.length], { width, cols: 1, pad: [8, 8, 8, 8], gap: 2, ratio: h / Math.max(1, width - 16) }),
   );
-  byId('addEmpty').hidden = list.length > 0;
-  const folder = hasFolder(list);
-  byId<HTMLButtonElement>('addMany').disabled = byId<HTMLButtonElement>('addLoose').disabled = !list.length;
+  const i = focus ? items.indexOf(focus) : -1;
+  if (i >= 0 && grid.layout) {
+    const { y, h } = cell(grid.layout, i),
+      top = scroller.scrollTop;
+    if (y < top) scroller.scrollTop = y;
+    else if (y + h > top + scroller.clientHeight) scroller.scrollTop = y + h - scroller.clientHeight;
+  }
+  grid.paint();
+  byId('addEmpty').hidden = items.length > 0;
+  const folder = hasFolder(items);
+  byId<HTMLButtonElement>('addMany').disabled = byId<HTMLButtonElement>('addLoose').disabled = !items.length;
   byId<HTMLButtonElement>('addOne').disabled = !folder;
-  byId<HTMLButtonElement>('addOne').title = t(folder ? 'addOneHint' : 'addOneNoFolder');
+  byId('addOne').dataset.tip = t(folder ? 'addOneHint' : 'addOneNoFolder');
 }
-function removeAt(i: number): void {
-  list.splice(i, 1);
-  draw();
-  const xs = byId('addList').querySelectorAll<HTMLButtonElement>('.add-x');
-  (xs[i] ?? xs[i - 1] ?? byId<HTMLButtonElement>('addFolder')).focus();
+function removeItem(it: AddItem) {
+  if (!active) return;
+  const i = active.items.remove(it);
+  if (i < 0) return;
+  const next = list()[i] ?? list()[i - 1];
+  draw(next);
+  (grid.node(list().indexOf(next))?.querySelector<HTMLButtonElement>('.add-x') ?? byId('addFolder')).focus();
 }
-function flash(items: readonly AddItem[]): void {
-  for (const it of items) {
-    const li = rows.get(it);
-    if (!li) continue;
-    li.classList.remove('dup');
-    void li.offsetWidth;
-    li.classList.add('dup');
-    li.scrollIntoView({ block: 'nearest' });
-  }
+function take(got: Promise<AddItem[]>) {
+  const s = active;
+  if (!s) return;
+  got.catch(() => {});
+  const run = s.tail.then(async () => {
+    const items = await got;
+    if (s.closed) return;
+    const { added, dups } = await s.items.append(items);
+    if (active !== s || !dlg.open) return;
+    draw(dups[0] ?? added.at(-1));
+    const flash = new Set(dups.map((x) => ids.get(x)));
+    grid.each((el, key) => {
+      el.classList.toggle('dup', flash.has(key));
+      if (flash.has(key)) for (const a of el.getAnimations({ subtree: true })) a.currentTime = 0;
+    });
+  });
+  s.tail = run.catch(() => {});
+  return run;
 }
-async function take(items: Iterable<AddItem>): Promise<void> {
-  const { added, dups } = await append(list, items);
-  if (!dlg.open && !list.length) return;
-  draw();
-  flash(dups);
-  const last = added.at(-1);
-  if (last) rows.get(last)?.scrollIntoView({ block: 'nearest' });
-}
-async function more(kind: 'folder' | 'file'): Promise<void> {
-  if (busy) return;
-  busy = true;
+async function more(kind: 'folder' | 'file') {
+  const s = active;
+  if (!s || s.picking) return;
+  s.picking = true;
   try {
-    await take(await choose(kind));
+    await take(choose(kind));
   } finally {
-    busy = false;
+    s.picking = false;
   }
 }
-async function confirm(how: ImportHow): Promise<void> {
-  if (!list.length || (how === 'one' && !hasFolder(list))) return;
-  const items = list,
-    place = importPlace(),
-    odd = skipped();
-  list = [];
+async function confirm(how: ImportHow) {
+  const s = active;
+  if (!s || !list().length || (how === 'one' && !hasFolder(list()))) return;
+  active = undefined;
   dlg.close();
-  await importAs(how, items, place, odd);
+  await importAs(
+    how,
+    s.tail.then(() => s.items.list.slice()),
+    s.target,
+  );
 }
 function dropping(): void {
   dlg.addEventListener('dragenter', (e) => {
@@ -162,8 +189,8 @@ function dropping(): void {
     dlg.classList.remove('over');
     if (!hasFiles(e)) return;
     e.preventDefault();
-    const got = itemsOfDrop(e, files);
-    safe(async () => take(await got))();
+    const pending = take(itemsOfDrop(e, files));
+    safe(() => pending)();
   });
 }
 function setup(): void {
@@ -174,11 +201,33 @@ function setup(): void {
   byId<HTMLButtonElement>('addMany').onclick = safe(() => confirm('many'));
   byId<HTMLButtonElement>('addOne').onclick = safe(() => confirm('one'));
   byId<HTMLButtonElement>('addLoose').onclick = safe(() => confirm('loose'));
+  const space = byId('addList'),
+    scroller = space.parentElement!;
+  grid = vgrid({
+    space,
+    scroller,
+    sized: true,
+    item: row,
+    ikey: (i) => {
+      const x = list()[i];
+      if (!x) return;
+      let id = ids.get(x);
+      if (!id) ids.set(x, (id = String(++seq)));
+      return id;
+    },
+  });
+  new ResizeObserver(() => {
+    if (dlg.open && active) draw();
+  }).observe(scroller);
   onClosed(dlg, () => {
-    list = [];
+    if (dlg.open) return;
+    if (active?.shown) {
+      active.closed = true;
+      active = undefined;
+    }
     drag.reset();
     dlg.classList.remove('over');
-    byId('addList').replaceChildren();
+    grid.clear();
   });
   dropping();
 }
@@ -189,28 +238,29 @@ export function install(ctx: Ctx): void {
 }
 export async function openAdd(how: 'add' | 'loose'): Promise<void> {
   setup();
-  if (dlg.open || busy) return;
-  busy = true;
+  if (dlg.open || (active && !active.shown)) return;
+  if (active) active.closed = true;
+  const s = (active = session());
   try {
-    list = [];
-    const got = await choose(how === 'loose' ? 'file' : 'folder');
-    await append(list, got);
-    if (!list.length) return;
+    await s.items.append(await choose(how === 'loose' ? 'file' : 'folder'));
+    if (!s.items.list.length) return;
   } finally {
-    busy = false;
+    if (!s.items.list.length) active = undefined;
   }
   const loose = how === 'loose';
   byId('addTitle').textContent = t(loose ? 'dropLoose' : 'add');
-  byId('addHint').textContent = t('addHint');
+  showImportTarget(byId('addTarget'), s.target);
   byId('addEmpty').textContent = t('addEmpty');
   byId('addFolder').lastChild!.textContent = t('addFolder');
   byId('addFiles').lastChild!.textContent = t('addTypeFile');
+  byId('addLoose').dataset.tip = t('dropLooseHint');
   byId('addOne').textContent = t('dropMerge');
   byId('addMany').textContent = t('addMany');
   dlg.classList.toggle('loose', loose);
   byId('addMany').hidden = byId('addOne').hidden = loose;
   byId('addLoose').hidden = !loose;
-  draw();
+  s.shown = true;
   dlg.showModal();
+  draw();
   byId(loose ? 'addLoose' : 'addMany').focus();
 }

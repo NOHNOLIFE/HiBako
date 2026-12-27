@@ -47,13 +47,13 @@ export function clipOf(
     pb = page?.b,
     hasB = pb != null && pb > a && Number.isFinite(pb);
   if (!a && !hasB) return null;
-  if (dur && a >= dur - EPS) return null;
+  if (dur && a >= dur) return null;
   const b = hasB ? (dur ? Math.min(pb!, dur) : pb!) : dur || Infinity;
-  if (!(b > a) || (!a && dur && b >= dur - EPS)) return null;
+  if (!(b > a) || (!a && dur && b >= dur)) return null;
   return { a, b };
 }
 export const startIn = (clip: TimeRange | null | undefined, t: Seconds): Seconds =>
-  !clip || (t >= clip.a - EPS && t < clip.b - EPS) ? t : clip.a;
+  !clip || (t >= clip.a - EPS && t < clip.b - Math.min(EPS, (clip.b - clip.a) / 2)) ? t : clip.a;
 export const ofRanges = (book: Book | null | undefined, page: Page, rs: readonly TimeRange[]): Timeline => ({
   spans: rs.map((r) => ({ book, page, a: r.a, b: r.b })),
 });
@@ -147,9 +147,16 @@ export function seps(tl: Timeline | null | undefined): TimelineSep[] {
   return out;
 }
 export function files(tl: Timeline | null | undefined): TimelineFile[] {
-  const out: TimelineFile[] = [];
-  for (const s of tl?.spans ?? [])
-    if (!out.some((f) => of(s, f.book, f.page))) out.push({ book: s.book, page: s.page });
+  const out: TimelineFile[] = [],
+    seen = new Map<Page, TimelineFile[]>();
+  for (const s of tl?.spans ?? []) {
+    let same = seen.get(s.page);
+    if (!same) seen.set(s.page, (same = []));
+    if (same.some((f) => of(s, f.book, f.page))) continue;
+    const f = { book: s.book, page: s.page };
+    same.push(f);
+    out.push(f);
+  }
   return out;
 }
 export const sig = (tl: Timeline | null | undefined): string =>

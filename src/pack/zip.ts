@@ -1,4 +1,5 @@
 import type { ByteSource, OpenPack, PackAccess, PackEntry, PackIndex, PackReader } from '../types/pack.ts';
+import { digestHead } from '../core/match.ts';
 import { aesDerive, crc32, ZipCrypto } from './crypto.ts';
 import { missingVolumes, notFound, notReadable, passwordError, errName } from './errors.ts';
 import { ctrStream, directSource, inflate, seekableSource, streamSource, zipCryptoStream } from './source.ts';
@@ -123,10 +124,8 @@ const unsupported = (r: Raw): boolean => {
   return !!(r.flags & 0x40) || (method !== 0 && method !== 8) || (r.method === 99 && !r.aes);
 };
 
-export const openZip: OpenPack = async (parts, opts) => {
-  if (!parts.length) throw notFound('no pack file');
-  const all = parts.length === 1 ? parts[0] : new Blob([...parts]),
-    total = all.size;
+async function endRecord(all: Blob) {
+  const total = all.size;
   const tailAt = Math.max(0, total - (22 + 65535 + 20)),
     tail = await bytes(all, tailAt, total);
   let e = -1;
@@ -136,13 +135,26 @@ export const openZip: OpenPack = async (parts, opts) => {
       break;
     }
   if (e < 0) throw notReadable('not a zip file');
-  let thisDisk = u16(tail, e + 4),
-    cdDisk = u16(tail, e + 6),
+  let thisDisk = u16(tail, e + 4);
+  const cdDisk = u16(tail, e + 6),
     count = u16(tail, e + 10),
     cdSize = u32(tail, e + 12),
     cdOff = u32(tail, e + 16);
   const loc64 = e >= 20 && u32(tail, e - 20) === SIG_LOC64;
   if (loc64) thisDisk = Math.max(0, u32(tail, e - 20 + 16) - 1);
+  return { thisDisk, cdDisk, count, cdSize, cdOff, tailAt, e, tail, loc64 };
+}
+
+export async function zipVolumes(last: Blob): Promise<number> {
+  return (await endRecord(last)).thisDisk + 1;
+}
+
+export const openZip: OpenPack = async (parts, opts) => {
+  if (!parts.length) throw notFound('no pack file');
+  const all = parts.length === 1 ? parts[0] : new Blob([...parts]),
+    total = all.size;
+  const { thisDisk, tailAt, e, tail, loc64, ...central } = await endRecord(all);
+  let { cdDisk, count, cdSize, cdOff } = central;
   const spanned = thisDisk > 0;
   if (spanned && parts.length !== thisDisk + 1) throw missingVolumes(thisDisk + 1, parts.length);
   const base: number[] = [0];
@@ -275,6 +287,8 @@ export const openZip: OpenPack = async (parts, opts) => {
   }
   const index: PackIndex = {
     format: 'zip',
+    volumes: thisDisk + 1,
+    directoryHash: await digestHead(cd.buffer as ArrayBuffer, cd.byteLength),
     entries,
     encrypted: entries.some((x) => x.encrypted),
     encryptedNames: false,

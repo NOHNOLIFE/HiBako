@@ -1,4 +1,4 @@
-import type { BookId } from '../types/model.ts';
+import type { BookId, PageName } from '../types/model.ts';
 import type { ShelfView } from '../types/prefs.ts';
 
 export type NavView = ShelfView | 'expired';
@@ -6,6 +6,7 @@ export interface NavState {
   book: BookId | null;
   view: NavView | null;
   deck: boolean;
+  doc?: { book: BookId; page: PageName } | null;
 }
 export interface NavStack {
   list: NavState[];
@@ -14,9 +15,15 @@ export interface NavStack {
 
 export const LIMIT = 50;
 export const create = (): NavStack => ({ list: [], at: -1 });
-export const same = (a: NavState, b: NavState): boolean => a.book === b.book && a.view === b.view && a.deck === b.deck;
+export const same = (a: NavState, b: NavState): boolean =>
+  a.book === b.book &&
+  a.view === b.view &&
+  a.deck === b.deck &&
+  a.doc?.book === b.doc?.book &&
+  a.doc?.page === b.doc?.page;
 export function note(s: NavStack, st: NavState, auto = false): void {
   const now: NavState = { book: st.book, view: st.view, deck: st.deck };
+  if (st.doc) now.doc = st.doc;
   if (s.at < 0) {
     s.list = [now];
     s.at = 0;

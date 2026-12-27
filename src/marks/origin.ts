@@ -40,11 +40,16 @@ export function install(ctx: Ctx, S: MarksShared): void {
       say(t('originGone'));
       return false;
     }
+    const to = pageList(o.book).indexOf(o.page);
+    if (ctx.fold.hidden(to, o.book)) {
+      ctx.fold.guard(o.book, to, () => void showOrigin(book, page, player));
+      return false;
+    }
     let pos: MarkPos;
     if (isAv(pageKind(page))) pos = { t: timeOf(book, page, player) };
     else {
       const at = book === ctx.current ? S.here() : null;
-      pos = { f: at?.page === page.name ? at.f : 0.5 };
+      pos = at?.page === page.name ? { f: at.f, x: at.x } : { f: 0.5 };
     }
     if (o.book !== ctx.current) ctx.select(o.book);
     const i = ctx.current === o.book ? pageList(o.book).indexOf(o.page) : -1;

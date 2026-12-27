@@ -1,125 +1,27 @@
 import type { Book, MediaKind, Page, PageKind, Seconds } from '../types/model.ts';
-import type { Ctx } from '../types/ctx.ts';
-import { norm } from '../core/match.ts';
-import { shownName, clock } from '../core/model.ts';
+import { clock, docLabel, kindIcon, pageKind } from '../core/model.ts';
 import { origin } from '../core/virtual.ts';
-import { slot, chip, nameBar } from '../ui/tilekit.ts';
-
-export interface ArtLook {
-  h: number;
-  d: number;
-  a: number;
-}
+import { chip } from '../ui/tilekit.ts';
 
 export const artBook = (book: Book | null | undefined, page: Page | null | undefined): Book | null =>
   page?.ref ? (origin(page)?.book ?? null) : (book ?? null);
 
-function hash(page: Page): number {
-  const full = shownName(page);
-  let h = 0x811c9dc5;
-  for (const ch of norm(full.slice(full.lastIndexOf('/') + 1))) h = Math.imul(h ^ (ch.codePointAt(0) ?? 0), 0x01000193);
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-  return (h ^ (h >>> 16)) >>> 0;
+const real = (page: Page): Page | undefined => (page.ref ? origin(page)?.page : page);
+export function artKey(book: Book, page: Page): string {
+  const o = page.ref ? origin(page) : { book, page };
+  return o ? o.book.id + ':art:' + o.page.name : '';
 }
-export function artLook(page: Page): ArtLook {
-  const x = hash(page),
-    y = Math.floor(x / 360);
-  return { h: x % 360, d: (y & 1 ? 1 : -1) * (24 + ((y >>> 1) % 37)), a: [45, 135, 225, 315][(y >>> 7) & 3] };
+export function artWidth(page: Page): number | undefined {
+  const w = /@(\d+)$/.exec(real(page)?.art ?? '')?.[1];
+  return w == null ? undefined : +w;
 }
-export const artHue = (page: Page): number => artLook(page).h;
-const NS = 'http://www.w3.org/2000/svg',
-  NOTE = 'M9 17.2V5.6l11-2.4v11.6';
-export function audioArt<T extends HTMLElement>(
-  ctx: Pick<Ctx, 'coverBg'>,
-  el: T,
-  book: Book | null | undefined,
-  page: Page,
-): T {
-  el.classList.add('mv-art');
-  const { h, d, a } = artLook(page);
-  el.style.setProperty('--art-h', String(h));
-  el.style.setProperty('--art-d', String(d));
-  el.style.setProperty('--art-a', a + 'deg');
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('class', 'mv-note');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  const stem = document.createElementNS(NS, 'path');
-  stem.setAttribute('d', NOTE);
-  svg.append(stem);
-  for (const [cx, cy] of [
-    [6.2, 17.4],
-    [17.2, 15],
-  ]) {
-    const head = document.createElementNS(NS, 'ellipse');
-    head.setAttribute('cx', String(cx));
-    head.setAttribute('cy', String(cy));
-    head.setAttribute('rx', '3.1');
-    head.setAttribute('ry', '2.6');
-    svg.append(head);
-  }
-  el.prepend(svg);
-  const from = book && artBook(book, page);
-  if (from) ctx.coverBg?.(el, from);
-  return el;
-}
+export const hasArt = (page: Page): boolean => !!artWidth(page);
 
-export function typeChip(kind: MediaKind | PageKind, s?: Seconds | null): HTMLSpanElement {
-  const el = chip(
-    kind === 'audio' ? 'music' : 'film',
-    typeof s === 'number' && Number.isFinite(s) ? clock(s) : null,
-  ) as HTMLSpanElement;
-  el.classList.add('t-type');
+export function typeChip(kind: MediaKind | PageKind, s?: Seconds | string | null): HTMLSpanElement {
+  const el = chip(kindIcon(kind), typeof s === 'number' ? (Number.isFinite(s) ? clock(s) : null) : s);
+  el.classList.add('t-type', kind);
   el.setAttribute('aria-hidden', 'true');
   return el;
 }
-export const ART_RATIO = 1;
-const RATIO_MIN = 0.4,
-  RATIO_MAX = 2.5,
-  byUrl = new Map<string, Promise<number>>(),
-  byBook = new Map<string, number>();
-function ratioOf(url: string): Promise<number> {
-  let p = byUrl.get(url);
-  if (p) return p;
-  const img = new Image();
-  img.src = url;
-  p = img.decode().then(
-    () =>
-      img.naturalWidth && img.naturalHeight
-        ? Math.min(RATIO_MAX, Math.max(RATIO_MIN, img.naturalHeight / img.naturalWidth))
-        : ART_RATIO,
-    () => ART_RATIO,
-  );
-  if (byUrl.size >= 64) {
-    const first = byUrl.keys().next().value;
-    if (first !== undefined) byUrl.delete(first);
-  }
-  byUrl.set(url, p);
-  return p;
-}
-export async function artRatio(ctx: Pick<Ctx, 'bookCover'>, book: Book | null | undefined): Promise<number> {
-  const url = book && ctx.bookCover ? await (ctx.bookCover(book) as Promise<string | null>).catch(() => null) : null,
-    r = url ? await ratioOf(url) : ART_RATIO;
-  if (book) byBook.set(book.id, r);
-  return r;
-}
-export const knownRatio = (book: Book | null | undefined): number | undefined =>
-  book ? byBook.get(book.id) : undefined;
-
-export function mediaTile(
-  ctx: Pick<Ctx, 't' | 'make' | 'icon' | 'coverBg'>,
-  page: Page,
-  kind: MediaKind | PageKind,
-  book: Book | null | undefined,
-  name?: string | Node | null,
-): HTMLDivElement {
-  const { t, make, icon } = ctx,
-    el = make('div', 'mv-tile ' + kind);
-  el.setAttribute('aria-label', t(kind === 'video' ? 'kindVideo' : 'kindAudio') + ' · ' + shownName(page));
-  if (kind === 'audio') audioArt(ctx, el, book, page);
-  else el.append(icon('film'));
-  slot(el, 'br').append(typeChip(kind, page.d || undefined));
-  nameBar(el, { main: typeof name === 'string' ? name : (name?.textContent ?? ''), mid: true, when: 'on' });
-  return el;
-}
+export const fileChip = (page: Page): HTMLSpanElement =>
+  pageKind(page) === 'doc' ? typeChip('doc', docLabel(page)) : typeChip(pageKind(page), page.d || null);

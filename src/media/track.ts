@@ -1,21 +1,23 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { MediaPlayer, MediaSelectEvent, MediaState, ReadFocus } from './types.ts';
-import { selectAfter, fileTarget, markTarget } from '../core/selection.ts';
-import { pageList } from '../core/model.ts';
+import type { MediaPlayer, MediaSelectEvent, MediaState } from './types.ts';
+import { selectAfter } from '../core/selection.ts';
 
 export function install(ctx: Ctx, S: MediaState): void {
   const { main } = ctx;
   const viewOf = (): Ctx['view'] => ctx.view;
-  function setTrack(p: MediaPlayer | null | undefined, stay = false, page = false): void {
+  function setTrack(p: MediaPlayer | null | undefined, stay = false): void {
     const old = S.track;
     const next = p ?? null;
     if (next === old) return;
-    old?.node.classList.remove('selected');
+    if (old) {
+      old.wantPlay = false;
+      if (!old.el.paused) old.el.pause();
+      old.node.classList.remove('selected');
+    }
     S.track = next;
     next?.node.classList.add('selected');
     const wasOut = S.stage.where() === 'out';
-    if (!stay) S.chooseStage(next, page);
-    S.follow(old, next);
+    if (!stay) S.chooseStage();
     if (old) {
       S.seat(old);
       if (!S.hosted(old)) S.dispose(old);
@@ -26,11 +28,8 @@ export function install(ctx: Ctx, S: MediaState): void {
     ctx.emit('media', 'track');
     if (wasOut || S.stage.where() === 'out') S.stageChanged();
   }
-  const select = (
-    p: MediaPlayer | null,
-    type = 'press',
-    { stay = false, page = false }: { stay?: boolean; page?: boolean } = {},
-  ): void => setTrack(selectAfter(S.track, { type, player: p }), stay, page);
+  const select = (p: MediaPlayer | null, type = 'press', { stay = false }: { stay?: boolean } = {}): void =>
+    setTrack(selectAfter(S.track, { type, player: p }), stay);
   const release = (p: MediaPlayer): void => setTrack(selectAfter(S.track, { type: 'gone', player: p }), true);
   const after = (e: MediaSelectEvent): void =>
     setTrack(selectAfter(S.track, { auto: S.track?.by === 'auto' || S.track?.by === 'walk', ...e }), true);
@@ -41,23 +40,13 @@ export function install(ctx: Ctx, S: MediaState): void {
       top = viewOf().top;
     return y >= top && y <= top + main.clientHeight;
   };
-  function target(): ReadFocus | null {
-    const tr = S.track,
-      own: ReadFocus | null = tr
-        ? { book: tr.book, page: tr.page, i: pageList(tr.book).indexOf(tr.page), kind: tr.kind, player: tr }
-        : null;
-    return fileTarget(own, own || !ctx.current ? null : S.focusFile());
-  }
-  const usable = (p: MediaPlayer | null | undefined): MediaPlayer | null => (p && p.state !== 'failed' ? p : null);
-  const current = (): MediaPlayer | null => usable(target()?.player);
   function here(): MediaPlayer | null {
-    const tr = S.track,
-      own = !!tr && tr.book === ctx.current && inView(tr);
-    return usable(markTarget(tr, { inBook: own, inView: own }, own || !ctx.current ? null : S.focusFile()?.player));
+    const p = S.focusFile()?.player;
+    return p && p.state !== 'failed' ? p : null;
   }
   const pick = (): MediaPlayer | null => {
-    const f = ctx.current ? S.focusFile() : null;
-    return f?.player && f.player.state !== 'failed' && S.playable(f.page) ? f.player : null;
+    const p = here();
+    return p && S.playable(p.page) ? p : null;
   };
   Object.assign(S, {
     select,
@@ -65,8 +54,6 @@ export function install(ctx: Ctx, S: MediaState): void {
     after,
     stop: () => setTrack(null, true),
     inView,
-    target,
-    current,
     here,
     pick,
   });

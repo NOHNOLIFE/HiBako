@@ -1,3 +1,5 @@
+import type { LibrarySnapshot } from '../types/storage.ts';
+import type { BackupOutcome } from '../types/autobackup.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { SettingItem } from '../types/runtime.ts';
 import type { SyncPrefKey, SyncPrefs } from '../types/prefs.ts';
@@ -8,7 +10,7 @@ export interface ToggleOptions {
   id: ToggleKey;
   group: string;
   label: string;
-  hint?: string;
+  more?: string;
   panel?: 'storage';
   def?: boolean;
   apply?: (on: boolean) => void;
@@ -20,9 +22,10 @@ export interface DataDirCtx {
 }
 
 export interface AutoBackupCtx {
-  snapshot(kind: 'restore' | 'clear'): Promise<void>;
+  snapshot(kind: 'restore' | 'clear', snapshot: LibrarySnapshot, token: string): Promise<BackupOutcome>;
   offer(): Promise<void>;
-  run(): Promise<boolean>;
+  run(): Promise<BackupOutcome>;
+  restore(): Promise<void>;
 }
 
 export interface PanelsCtx {

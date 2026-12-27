@@ -16,6 +16,8 @@ export interface PackEntry {
 
 export interface PackIndex {
   readonly format: PackFormat;
+  readonly directoryHash?: string;
+  readonly volumes?: number;
   readonly entries: readonly PackEntry[];
   readonly encrypted: boolean;
   readonly encryptedNames: boolean;

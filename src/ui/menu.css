@@ -1,0 +1,44 @@
+.menu-pop {
+  width: max-content;
+  min-width: var(--pop-md);
+  max-width: min(26rem, 100vw - 2 * var(--sp-2));
+  max-height: var(--pop-space, 100dvh);
+  padding: var(--pad-menu);
+  overflow: auto;
+}
+.menu-pop.hover-pop::after {
+  content: none;
+}
+.menu-pop:popover-open {
+  display: grid;
+  gap: var(--sp-0);
+}
+.menu-pop button:not(.icon-btn):not(.primary) {
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: var(--item);
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  background: none;
+  text-align: start;
+  white-space: normal;
+}
+.menu-pop button:not(.icon-btn):not(.primary):not(:disabled):hover {
+  background: var(--fill);
+}
+.preset-pop,
+.deck-menu {
+  max-height: calc(
+    round(down, var(--pop-space, 100dvh) - var(--pad-menu) - var(--pop-head, var(--pad-menu)), var(--row)) +
+      var(--pad-menu) + var(--pop-head, var(--pad-menu))
+  );
+}
+.cm-item .i {
+  width: var(--ico-md);
+  height: var(--ico-md);
+  color: var(--ink-muted);
+}
+.cm-item.danger .i {
+  color: inherit;
+}

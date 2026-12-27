@@ -1,169 +1,173 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, BookId, DefaultSort, Page, ReadingAnchor } from '../types/model.ts';
-import type { ReadingPosKey } from '../types/prefs.ts';
+import type { Book, ReadingAnchor } from '../types/model.ts';
+import { readingPositions } from '../core/readingPositions.ts';
+import { flushProgress, installProgress, moved, onSample, pendingPosition } from './progress.ts';
 import type { SelectOptions } from './types.ts';
 import { Reader } from './view.ts';
-import { needsSort } from '../core/model.ts';
 import { t } from '../core/locale.ts';
 import { emit } from '../core/events.ts';
 import { get, put, prefs } from '../core/prefs.ts';
-import { books, persist } from '../core/books.ts';
-import { expired } from '../core/status.ts';
-import { listOf, inList, stepBook, successor, around } from '../core/reading.ts';
-import { $, main, nav, shelf, safe } from '../ui/dom.ts';
-import { accessState as syncAccessState, toolsState, updateProgress } from './shell.ts';
-import { arrange as arrangeBook, defaultSort } from './sort.ts';
+import { books, background, onBookFlush } from '../core/books.ts';
+import { stepBook, successor } from '../core/reading.ts';
+import { main, make, shelf, sayKey } from '../ui/dom.ts';
+import { showExpired } from './access.ts';
 import { extend } from '../core/lang.ts';
 import { install as bookLoad, opening, pageSpinner } from './bookload.ts';
 
-const byId = <T extends HTMLElement = HTMLElement>(id: string): T => $(id) as T;
-const mainEl = main as HTMLElement,
-  navEl = nav as HTMLElement,
-  shelfEl = shelf as HTMLDialogElement;
-const getPos = (id: BookId): ReadingAnchor | null => (get as (key: ReadingPosKey) => ReadingAnchor | null)(`pos:${id}`);
-const putPos = (id: BookId, pos: ReadingAnchor | null): void =>
-  (put as (key: ReadingPosKey, value: ReadingAnchor | null) => void)(`pos:${id}`, pos);
+interface SessionHooks {
+  updateProgress(flash?: boolean): void;
+  toolsState(): void;
+  sortIfNeeded(book: Book): void;
+}
+let hooks: SessionHooks;
+
+function getPos(book: Book): ReadingAnchor | null {
+  const pending = pendingPosition(book, 'reader');
+  return typeof pending === 'object' ? pending : readingPositions.get(book.id);
+}
 
 extend({
-  invalid: ['Cannot display image', '图片无法显示', '画像を表示できません', '이미지를 표시할 수 없음'],
+  invalid: [
+    'Unsupported or damaged image',
+    '图片格式不支持或文件已损坏',
+    '対応していない形式か、破損した画像です',
+    '지원하지 않는 형식이거나 손상된 이미지입니다',
+  ],
+  unreadable: ['Cannot read the file', '暂时读不到文件', 'ファイルを読み取れません', '파일을 읽을 수 없습니다'],
+  readAgain: ['Try again', '重试', '再試行', '다시 시도'],
 });
 let ctx: Ctx;
 export let current: Book | null = null;
-export let unavailablePage: Page | null = null;
 export function setCurrent(book: Book | null): void {
   current = book;
 }
-const POS_QUIET = 400,
-  POS_MAX = 5000;
-let posTimer = 0,
-  posSince = 0,
-  dimTimer = 0,
+let dimTimer = 0,
   dirty: Book | null = null,
   hudFrame = 0;
 const held = (): ReadingAnchor | null => {
   const cur = current,
-    pos = cur && getPos(cur.id);
+    pos = cur && getPos(cur);
   return cur && pos && cur.parked?.some((p) => p.name === pos.name) ? pos : null;
 };
 export const here = (): ReadingAnchor | null => view.anchor() ?? held();
 export function savePos(): void {
-  clearTimeout(posTimer);
-  posTimer = posSince = 0;
-  if (!current) return;
-  const pos = view.anchor();
-  if (pos || !held()) putPos(current.id, pos);
+  flushProgress();
 }
 function saveDims(): void {
   clearTimeout(dimTimer);
   if (dirty) {
-    persist(dirty);
+    void background([dirty], ['pages']);
     dirty = null;
   }
 }
 export function flush(): void {
   savePos();
   saveDims();
+  ctx.shelves.flush();
 }
 export let view: Reader;
-export function createView(): Reader {
-  view = new Reader(mainEl, navEl, {
-    image: (book, page, opts) => ctx.resolver.openImage(book, page, opts),
-    invalid: () => t('invalid'),
-    spin: pageSpinner,
-    error(e, page) {
-      if ((e as { pack?: unknown } | null)?.pack) return;
-      if ((e as { name?: string } | null)?.name !== 'EncodingError') {
-        unavailablePage = page;
-        syncAccessState();
-        byId('access').hidden = false;
-      }
+export function createView(callbacks: SessionHooks): Reader {
+  hooks = callbacks;
+  view = new Reader(
+    main,
+    {
+      image: (book, page, opts) => ctx.resolver.openImage(book, page, opts),
+      failed(e, again) {
+        const retry = make('button', '', t('readAgain'));
+        retry.dataset.nodrag = '';
+        retry.addEventListener('click', again);
+        return [t((e as Error | null)?.name === 'EncodingError' ? 'invalid' : 'unreadable'), retry];
+      },
+      spin: pageSpinner,
+      progress() {
+        if (!hudFrame)
+          hudFrame = requestAnimationFrame(() => {
+            hudFrame = 0;
+            hooks.updateProgress(true);
+          });
+      },
+      measured() {
+        dirty = current;
+        clearTimeout(dimTimer);
+        dimTimer = setTimeout(saveDims, 800);
+      },
+      laid() {
+        emit('layout');
+      },
     },
-    progress() {
-      const now = performance.now();
-      posSince ||= now;
-      if (now - posSince >= POS_MAX) savePos();
-      else {
-        clearTimeout(posTimer);
-        posTimer = setTimeout(savePos, POS_QUIET);
-      }
-      if (!hudFrame)
-        hudFrame = requestAnimationFrame(() => {
-          hudFrame = 0;
-          updateProgress(true);
-        });
+    (book, value, source) => {
+      if (book !== current || ctx.doc.on || (!value && held())) return;
+      moved(book, { kind: 'reader', page: '', value, source });
     },
-    measured() {
-      dirty = current;
-      clearTimeout(dimTimer);
-      dimTimer = setTimeout(saveDims, 800);
-    },
-    laid() {
-      emit('layout');
-    },
-  });
-  prefs.add('fit', true);
+  );
+  prefs.add('fit', 'auto');
+  prefs.add('multiImage', true);
+  prefs.add('rtl', false);
+  view.rtl = get('rtl');
+  view.multiImage = get('multiImage');
   view.fit = get('fit');
   return view;
 }
 export function readRatio(book: Book): number {
-  const pos = book === current ? view.anchor() : getPos(book.id),
+  const pos = book === current && !ctx.doc.on ? view.anchor() : getPos(book),
     n = book.pages.length;
   if (!pos || !n) return 0;
   const i = book.pages.findIndex((p) => p.name === pos.name);
   return i < 0 ? 0 : Math.min(1, (i + pos.f) / n);
 }
 export function select(book: Book | null, opts?: SelectOptions): void {
+  if (book && ctx.expired(book)) return showExpired(ctx, book, () => select(book, opts));
   if (ctx.packPass.gate(book, () => select(book, opts), opts?.quiet)) return;
+  ctx.doc.leaving(book, opts);
   flush();
   const prev = current;
   current = book || null;
   const auto = !!opts?.auto;
+  if (book && !auto && !opts?.keep && !ctx.shelves.has(book.id)) ctx.shelves.front([book]);
   queueMicrotask(() => emit('select', current, auto));
-  put('last', current?.id ?? null);
-  byId('access').hidden = true;
+  if (!ctx.doc.on && !ctx.deck.on) put('last', current?.id ?? null);
   opening(current, prev);
-  view.show(current, current ? getPos(current.id) : null);
-  toolsState();
-  if (book && needsSort(book, defaultSort as DefaultSort)) safe(arrangeBook)(book);
+  view.show(current, current ? getPos(current) : null);
+  hooks.toolsState();
+  if (book) hooks.sortIfNeeded(book);
 }
 export function reloadView(anchor: ReadingAnchor | null = here()): void {
-  if (!current) return;
-  byId('access').hidden = true;
+  if (!current || ctx.expired(current)) return;
   view.show(current, anchor);
-  updateProgress();
+  hooks.updateProgress();
 }
 export function readingList(_book?: Book | null): Book[] {
-  const list = ctx.listView?.() ?? listOf(undefined);
-  return ctx.orderBooks([...books.values()].filter((b) => inList(b, list) && !expired(b) && ctx.matchFilter(b)));
+  return ctx.shelves.list().filter(ctx.matchFilter);
 }
+const order = (list: Book[]): Book[] => ctx.shelves.order(list);
 export function neighbor(d: number): Book | null {
   if (!current) return null;
-  const next = ctx.fold.on ? ctx.fold.next(d) : stepBook(readingList(), current, d, ctx.orderBooks);
+  const next = ctx.fold.on ? ctx.fold.next(d) : stepBook(readingList(), current, d, order);
   return next && next !== current ? next : null;
 }
-export function neighbors(n: number): { prev: Book[]; next: Book[] } {
-  return around(readingList(), current, n, ctx.fold.on ? ctx.fold.fits : undefined, ctx.orderBooks);
-}
-export async function step(d: number): Promise<void> {
+export function step(d: number): void {
   if (ctx.fold.on) {
     const next = ctx.fold.next(d);
     if (next) select(next);
-    else if (await ctx.confirm(ctx.fold.text('others'), { ok: ctx.fold.text('exit') })) ctx.fold.exit();
+    else ctx.fold.none();
     return;
   }
-  const next = stepBook(readingList(), current, d, ctx.orderBooks);
+  const next = stepBook(readingList(), current, d, order);
   if (next) select(next);
 }
 export const successorOf = (book: Book, gone?: ReadonlySet<Book>): Book | null =>
-  successor(readingList(), book, ctx.orderBooks, gone);
+  successor(readingList(), book, order, gone);
 export function leave(next: Book | null | undefined): void {
   setCurrent(null);
   select(next ?? null, { auto: true });
-  if (!next && books.size && !shelfEl.open) ctx.actions.shelf();
+  if (!next && books.size && !shelf.open) ctx.actions.shelf();
 }
 
 export function install(c: Ctx): void {
   ctx = c;
+  installProgress(() => sayKey('storage'));
+  onSample(() => view.sample());
+  onBookFlush(saveDims);
   window.addEventListener('pagehide', flush);
   bookLoad(view, (prev) => leave(prev && books.get(prev.id) === prev ? prev : null));
 }

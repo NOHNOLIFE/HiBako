@@ -5,10 +5,10 @@ export type Seconds = number;
 
 export type SchemaVersion = 1;
 
-export type Place = 'shelf' | 'library';
 export type SortMode = 'nameAsc' | 'nameDesc' | 'timeAsc' | 'timeDesc' | 'shuffle';
 export type Ordered = SortMode | 'manual';
-export type PageKind = 'image' | 'video' | 'audio';
+export type PageKind = 'image' | 'video' | 'audio' | 'doc';
+export type DocKind = 'pdf' | 'text';
 export type MediaKind = 'video' | 'audio';
 
 export type ProviderKind = 'fsa' | 'file-input' | 'pack' | 'tauri-fs' | 'tauri-archive' | 'http' | 'webdav';
@@ -17,6 +17,9 @@ export interface SourceLocator {
   provider: ProviderKind;
   uri: string;
   fingerprint?: string;
+  group?: string;
+  generation?: number;
+  version?: string;
 }
 
 export interface DirRef {
@@ -24,6 +27,7 @@ export interface DirRef {
   readonly name: string;
 }
 export interface FileRef {
+  readonly temporary?: true;
   readonly kind: 'file';
   readonly name: string;
 }
@@ -45,6 +49,7 @@ export interface Source {
   parent?: DirRef;
   pass?: string;
   enc?: true;
+  odd?: Record<string, number>;
   missing?: true;
 }
 
@@ -70,6 +75,7 @@ export interface PageBase {
   bad?: string;
   vfail?: string;
   ac?: string;
+  art?: string;
   a?: Seconds;
   b?: Seconds;
   pbf?: PagePbf;
@@ -110,9 +116,11 @@ interface BookmarkBase {
 }
 export interface ImageBookmark extends BookmarkBase {
   f: number;
+  x?: number;
   name?: string;
   named?: true;
   t?: undefined;
+  at?: undefined;
 }
 export interface MediaBookmark extends BookmarkBase {
   t: Seconds;
@@ -121,11 +129,28 @@ export interface MediaBookmark extends BookmarkBase {
   pbfName?: string;
   from?: 'pbf';
   f?: undefined;
+  at?: undefined;
 }
-export type Bookmark = ImageBookmark | MediaBookmark;
+export interface DocBookmark extends BookmarkBase {
+  at: number;
+  name: string;
+  named?: true;
+  t?: undefined;
+  f?: undefined;
+}
+export type Bookmark = ImageBookmark | MediaBookmark | DocBookmark;
 export interface MediaPosEntry {
   page: PageName;
   t: Seconds;
+}
+export interface DocPosEntry {
+  page: PageName;
+  at: number;
+  text?: string;
+}
+export interface EncPickEntry {
+  page: PageName;
+  enc: string;
 }
 export interface SubPickEntry {
   page: PageName;
@@ -150,7 +175,7 @@ export interface BookBase {
   id: BookId;
   added: EpochMs;
   updatedAt?: EpochMs;
-  place: Place;
+  archived?: true;
   rank?: number;
   title: string | null;
   name?: string;
@@ -160,6 +185,8 @@ export interface BookBase {
   bookmarks: Bookmark[];
   mediaPos: MediaPosEntry[];
   subPick: SubPickEntry[];
+  docPos?: DocPosEntry[];
+  encPick?: EncPickEntry[];
   sort: SortMode | null;
   ordered?: Ordered;
   shuffleRevision?: number | string;
@@ -216,11 +243,26 @@ export interface SearchPreset {
   f: ShelfFilter;
   updatedAt?: EpochMs;
 }
-export interface ShelfSet {
+export interface SearchHandoff {
+  f: ShelfFilter;
+  temp: ShelfFilter;
+  preset: string | null;
+}
+export interface TempSearch {
+  id: string;
+  f: ShelfFilter;
+  updatedAt: EpochMs;
+}
+export interface NamedShelf {
   id: string;
   name: string;
   ids: BookId[];
   updatedAt?: EpochMs;
+}
+export interface TempShelf {
+  id: string;
+  ids: BookId[];
+  updatedAt: EpochMs;
 }
 export interface PlaylistRun {
   book: BookId;
@@ -232,9 +274,15 @@ export interface FavoritePlaylist {
   runs: PlaylistRun[];
   updatedAt?: EpochMs;
 }
+export interface TempPlaylist {
+  id: string;
+  runs: PlaylistRun[];
+  updatedAt: EpochMs;
+}
 export interface ReadingAnchor {
   name: PageName;
   f: number;
+  x?: number;
 }
 export interface DefaultSort {
   mode: SortMode;
@@ -245,9 +293,7 @@ export interface ThumbRecord {
   blob: Blob;
   w: number;
   h: number;
-  stamp?: string;
   src?: string;
-  t?: Seconds;
   at?: EpochMs;
 }
 
@@ -266,8 +312,8 @@ export interface BackupImageEntry {
   type: string;
 }
 export interface BackupFile {
-  app: 'MangaView';
-  format: 2;
+  app: 'HiBako';
+  format: 1;
   schemaVersion?: SchemaVersion;
   exported: string;
   version?: string;

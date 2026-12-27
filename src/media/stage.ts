@@ -1,13 +1,14 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { MediaPlayer, MediaState, PageNode, StageWhere } from './types.ts';
-import { artBook } from './art.ts';
 
 interface MoveBeforeNode extends Node {
   moveBefore?(child: Node, before: Node | null): void;
 }
 
+export const faceOf = (p: MediaPlayer): HTMLElement => (p.screen?.contains(p.el) ? p.screen : p.node);
+
 export function install(ctx: Ctx, S: MediaState): void {
-  const { main, make } = ctx,
+  const { make } = ctx,
     { players } = S;
   const park = make('div');
   park.id = 'mv-park';
@@ -16,8 +17,8 @@ export function install(ctx: Ctx, S: MediaState): void {
   const stage: { where: StageWhere; out: HTMLElement | null } = { where: 'page', out: null };
   const hosted = (p: MediaPlayer | null | undefined): boolean => !!p && players.get(p.node) === p;
   const changed = (): void => ctx.emit('media', 'display');
-  function choose(_p: MediaPlayer | null, page: boolean): void {
-    stage.where = !page && !S.full && stage.out ? 'out' : 'page';
+  function choose(): void {
+    stage.where = stage.out ? 'out' : 'page';
   }
 
   function move(child: Node, parent: Node, before: Node | null = null): void {
@@ -32,12 +33,13 @@ export function install(ctx: Ctx, S: MediaState): void {
     parent.insertBefore(child, before);
   }
   function home(p: MediaPlayer, withEl: boolean): void {
+    for (const el of [p.note, p.spin]) if (el) move(el, p.node);
     if (p.kind === 'video') {
       move(p.subs!, p.node, p.big);
       if (withEl) move(p.el, p.node, p.subs);
     } else {
-      if (p.card) move(p.subs!, p.card, p.shell);
-      if (withEl) move(p.el, p.node, p.big);
+      move(p.subs!, p.card!, p.card!.lastElementChild);
+      if (withEl && p.el.parentNode !== p.node) move(p.el, p.node);
     }
   }
   function seat(p: MediaPlayer): void {
@@ -47,11 +49,12 @@ export function install(ctx: Ctx, S: MediaState): void {
       if (scr.parentNode !== out) out.append(scr);
       move(p.el, scr);
       move(p.subs!, scr);
+      for (const el of [p.note, p.spin]) if (el) move(el, scr);
       p.node.classList.add('mv-out');
       return;
     }
     p.node.classList.remove('mv-out');
-    if (hosted(p) || p.lifted) home(p, true);
+    if (hosted(p)) home(p, true);
     else {
       home(p, false);
       move(p.el, park);
@@ -62,19 +65,14 @@ export function install(ctx: Ctx, S: MediaState): void {
     const old = p.node;
     for (const c of old.classList) if (c !== 'mv-focus') node.classList.add(c);
     node.replaceChildren(...old.childNodes);
-    if (p.lifted) {
-      p.lifted = false;
-      old.remove();
-    }
     p.node = node;
     players.set(node, p);
     node._dispose = () => letGo(p);
     seat(p);
-    if (p.art) ctx.coverBg(p.art, artBook(p.book, p.page));
+    if (p.card) ctx.pic.refresh(p.card);
     S.render(p);
   }
   function unhost(p: MediaPlayer): void {
-    if (S.full === p) S.leaveFull();
     const node = p.node,
       keep: PageNode = make('div');
     for (const c of node.classList) if (c !== 'mv-focus') keep.classList.add(c);
@@ -115,25 +113,11 @@ export function install(ctx: Ctx, S: MediaState): void {
     screen: () => (stage.where === 'out' && S.track?.screen?.parentNode === stage.out ? S.track.screen : null),
   };
 
-  function lift(p: MediaPlayer | null): void {
-    if (!p || hosted(p) || p.lifted) return;
-    p.lifted = true;
-    main.append(p.node);
-    seat(p);
-  }
-  function unlift(p: MediaPlayer | null): void {
-    if (!p?.lifted) return;
-    p.lifted = false;
-    seat(p);
-    p.node.remove();
-  }
   const playerOf = (node: Element | null | undefined): MediaPlayer | null =>
     (node && (players.get(node) ?? (S.track?.node === node ? S.track : null))) || null;
   Object.assign(S, {
     hosted,
     host,
-    lift,
-    unlift,
     playerOf,
     letGo,
     unpark,

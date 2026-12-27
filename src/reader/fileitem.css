@@ -1,0 +1,62 @@
+.fi > .t-long {
+  position: absolute;
+  z-index: var(--t-z-chip);
+  top: var(--t-m);
+  left: var(--t-m);
+  pointer-events: none;
+}
+:is(.multi .fi, .fi.is-bad) > .t-long {
+  visibility: hidden;
+}
+.fi > .t-el {
+  left: 0;
+  right: 0;
+  top: var(--f, 0%);
+  bottom: auto;
+  width: auto;
+  height: 0;
+  border-top: 2px solid var(--virt);
+  background: none;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--black) 55%, transparent);
+}
+.fi > .t-el::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: -2px;
+  width: 6px;
+  height: 12px;
+  border: 2px solid var(--virt);
+  border-right: 0;
+}
+.fi.filtered:not(.is-hot) > :is(.t-bk, .li-pic, .i, .mk) {
+  opacity: 0.35;
+}
+.li.filtered:not(.is-hot) {
+  color: var(--faint);
+}
+.li > .mk {
+  position: static;
+  flex: none;
+}
+.il:not(.multi) .li:is(.is-hot, :focus-within) > .t-tr:not(:empty) ~ .mk,
+.li:is(.is-hot, .pick-last) > .t-picks ~ .mk {
+  visibility: hidden;
+}
+.li:is(.join-up, .join-down)::before {
+  content: '';
+  position: absolute;
+  z-index: auto;
+  inset: 9px auto 9px 0;
+  width: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--white) 34%, transparent);
+  opacity: 1;
+  pointer-events: none;
+}
+.li.join-up::before {
+  top: 0;
+}
+.li.join-down::before {
+  bottom: 0;
+}

@@ -4,6 +4,8 @@ import { extend } from '../core/lang.ts';
 import { idle } from '../core/async.ts';
 import { booksOf, candidates, encSources, locked, packOf, pending, remember, stale } from '../core/keyring.ts';
 import { onClosed } from '../ui/dialog.ts';
+import { setLabel } from '../ui/dom.ts';
+import { moreTip } from '../ui/form.ts';
 
 extend({
   packPassTitle: ['Password', '输入密码', 'パスワード', '비밀번호'],
@@ -83,7 +85,7 @@ export function install(ctx: Ctx, packs: PackUnlocker): void {
       label = make('label', 'pp-remember'),
       keep = make('input'),
       keepText = make('span'),
-      hint = make('p', 'pp-hint'),
+      hint = moreTip(),
       row = make('div', 'cf-actions'),
       no = make('button', 'cf-cancel'),
       ok = make('button', 'cf-ok primary');
@@ -100,13 +102,11 @@ export function install(ctx: Ctx, packs: PackUnlocker): void {
     wrong.setAttribute('role', 'alert');
     keep.type = 'checkbox';
     keep.id = 'packPassKeep';
-    hint.id = 'packPassHint';
-    keep.setAttribute('aria-describedby', hint.id);
     no.type = 'button';
     ok.type = 'submit';
-    label.append(keep, keepText);
+    label.append(keep, keepText, hint);
     row.append(no, ok);
-    form.append(title, text, input, wrong, label, hint, row);
+    form.append(title, text, input, wrong, label, row);
     dialog.append(form);
     document.body.append(dialog);
     let done: ((pw: string | null) => void) | null = null,
@@ -145,7 +145,8 @@ export function install(ctx: Ctx, packs: PackUnlocker): void {
             input.select();
             return;
           }
-          if (keep.checked) for (const b of remember(books.values(), packOf(s), got)) await ctx.persist(b);
+          if (keep.checked)
+            for (const b of remember(books.values(), packOf(s), got)) if (!(await ctx.persist(b)).ok) return;
           finish(got);
         });
     });
@@ -158,7 +159,7 @@ export function install(ctx: Ctx, packs: PackUnlocker): void {
         wrong.textContent = t('packPassWrong');
         wrong.hidden = true;
         keepText.textContent = t('packPassRemember');
-        hint.textContent = t('packPassRememberHint');
+        setLabel(hint, t('packPassRememberHint'));
         no.textContent = t('cancel');
         ok.textContent = t('packPassOk');
         input.value = '';

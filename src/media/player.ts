@@ -1,15 +1,21 @@
-import type { Seconds } from '../types/model.ts';
+import type { Book, Page, Seconds } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { MediaPlayer, MediaState } from './types.ts';
 import type { MediaResource, PackMediaInfo } from '../types/provider.ts';
-import { withTimeout } from '../core/async.ts';
+import { acquireMedia } from '../core/medialease.ts';
+import { playability } from './playability.ts';
+import { hasMediaPage, mediaSource, observeStamp, observedStamp } from '../core/mediasource.ts';
+import { saveMeasurements } from './durations.ts';
 import { extend } from '../core/lang.ts';
-import { shownName } from '../core/model.ts';
+import { emit } from '../core/events.ts';
+import { extOf, shownName } from '../core/model.ts';
 import { EDGE_PAD } from '../core/timeline.ts';
-import { midName } from '../ui/names.ts';
+import { nameLine } from '../ui/names.ts';
 import { setSpinSub, setSpinText, spinner } from '../ui/spinner.ts';
 import { limits } from '../reader/limits.ts';
-import { POS_EVERY } from './position.ts';
+import { mediaAction } from './position.ts';
+import { playback } from './playback.ts';
+import { faceOf } from './stage.ts';
 
 const WATCH = 250,
   REVIVE = 3;
@@ -64,81 +70,118 @@ extend({
 });
 export const MEDIA_WAIT = { meta: 20000, stall: 30000 };
 
+interface LoadAttempt {
+  run: ReturnType<typeof playback>;
+  book: Book;
+  page: Page;
+  source: string;
+  observed?: string;
+  bad?: string;
+  ctl: AbortController;
+  res: MediaResource | null;
+  detach?: () => void;
+  timer?: number;
+  revives: number;
+  buffering: boolean;
+  unpacked: number;
+  progress: number;
+}
+
 export function install(ctx: Ctx, S: MediaState): void {
-  const { t, make, icon } = ctx,
-    { failedPages, fitter } = S;
-  const viewOf = (): Ctx['view'] => ctx.view;
-  const spins = new WeakMap<MediaPlayer, HTMLElement>(),
-    heard = new WeakMap<MediaPlayer, number>(),
-    moved = new WeakMap<MediaPlayer, { n: number; at: number }>(),
-    buffering = new WeakSet<MediaPlayer>(),
-    revived = new WeakMap<MediaPlayer, number>();
+  const { t, make, icon } = ctx;
+  const availability = playability();
+  S.playable = availability.playable;
+  function changed(): void {
+    S.changed();
+    ctx.emit('queue', 'list');
+    ctx.emit('queue', 'favorites');
+  }
+  const attempts = new WeakMap<MediaPlayer, LoadAttempt>();
+  const disposed = new WeakSet<MediaPlayer>();
+  let serial = 0;
   function spinOn(p: MediaPlayer): void {
-    if (spins.has(p)) return;
-    const s = spinner({ text: t('mvLoading') });
-    s.classList.add('mv-load');
-    p.node.append(s);
+    if (p.spin) return;
+    p.spin = spinner({ text: t('mvLoading') });
+    p.spin.classList.add('mv-load');
+    faceOf(p).append(p.spin);
     p.node.classList.add('mv-loading');
-    spins.set(p, s);
   }
   function spinOff(p: MediaPlayer): void {
-    spins.get(p)?.remove();
-    spins.delete(p);
+    p.spin?.remove();
+    p.spin = null;
     p.node.classList.remove('mv-loading');
   }
-  function stirred(p: MediaPlayer, pack: PackMediaInfo): number {
-    const n = pack.unpacked(),
-      m = moved.get(p),
-      now = performance.now();
-    if (!m || m.n !== n) moved.set(p, { n, at: now });
-    return Math.max(moved.get(p)!.at, heard.get(p) ?? 0);
+
+  function current(p: MediaPlayer, a: LoadAttempt): boolean {
+    return attempts.get(p) === a && p.book === a.book && p.page === a.page;
   }
-  function watch(p: MediaPlayer, pack: PackMediaInfo): void {
-    const res = p.res;
-    moved.set(p, { n: pack.unpacked(), at: performance.now() });
+  function commitTarget(p: MediaPlayer, a: LoadAttempt): boolean {
+    if (attempts.get(p) !== a) return false;
+    if (
+      current(p, a) &&
+      hasMediaPage(ctx.books, a.book, a.page) &&
+      a.source === mediaSource(a.book, a.page) &&
+      observedStamp(a.page) === (a.res?.stamp ?? a.observed)
+    )
+      return true;
+    unload(p, false);
+    return false;
+  }
+  ctx.on('media', (event) => {
+    const p = S.track,
+      a = p && attempts.get(p);
+    if (event !== 'track' || !p || !a) return;
+    if (a.source === mediaSource(p.book, p.page)) {
+      if (current(p, a)) return;
+      a.book = p.book;
+      a.page = p.page;
+      a.bad = p.page.bad;
+      if (a.res) observeStamp(p.page, a.res.stamp);
+      a.observed = observedStamp(p.page);
+      return;
+    }
+    const play = p.wantPlay || !p.el.paused;
+    unload(p, false);
+    p.wantPlay = play;
+    void load(p);
+  });
+  function stirred(a: LoadAttempt, pack: PackMediaInfo): number {
+    const n = pack.unpacked();
+    if (n !== a.unpacked) {
+      a.unpacked = n;
+      a.progress = performance.now();
+    }
+    return a.progress;
+  }
+  function watch(p: MediaPlayer, a: LoadAttempt, pack: PackMediaInfo, active: () => boolean): void {
     const tick = (): void => {
-      if (p.res !== res || (p.state !== 'loading' && p.state !== 'ready')) return;
-      const at = stirred(p, pack),
-        waiting = p.state === 'loading' || buffering.has(p);
-      if (waiting) {
-        if (pack.broken()) return fail(p, 'read');
-        if (performance.now() - at >= MEDIA_WAIT.stall) return fail(p, 'timeout');
-        const s = spins.get(p),
-          n = pack.unpacked();
+      if (!active()) return;
+      const at = stirred(a, pack);
+      if (p.state === 'loading' || a.buffering) {
+        if (pack.broken()) return fail(p, a, 'read');
+        if (performance.now() - at >= MEDIA_WAIT.stall) return fail(p, a, 'timeout');
+        const s = p.spin,
+          n = a.unpacked;
         if (s && n > 0 && pack.size > 0) {
           setSpinText(s, ctx.fmt('mvUnpacking', { n: Math.min(99, Math.floor((n / pack.size) * 100)) }));
-          setSpinSub(s, shownName(p.page));
+          setSpinSub(s, shownName(a.page));
         }
       }
-      p.timer = setTimeout(tick, WATCH);
+      a.timer = setTimeout(tick, WATCH);
     };
     tick();
   }
-  function stall(p: MediaPlayer): void {
-    const pack = p.res?.pack;
-    if (!pack || p.state !== 'ready' || buffering.has(p)) return;
-    buffering.add(p);
-    moved.set(p, { n: pack.unpacked(), at: performance.now() });
-    heard.set(p, performance.now());
-    spinOn(p);
-  }
-  function unstall(p: MediaPlayer): void {
-    if (!buffering.delete(p)) return;
-    if (p.state === 'ready') spinOff(p);
-  }
-  function revive(p: MediaPlayer, pack: PackMediaInfo): boolean {
-    const n = revived.get(p) ?? 0;
-    if (!p.url || pack.broken() || n >= REVIVE || performance.now() - stirred(p, pack) >= MEDIA_WAIT.stall)
-      return false;
-    revived.set(p, n + 1);
+  function revive(p: MediaPlayer, a: LoadAttempt, pack: PackMediaInfo): boolean {
+    if (pack.broken() || a.revives >= REVIVE || performance.now() - stirred(a, pack) >= MEDIA_WAIT.stall) return false;
+    a.revives++;
     if (p.state === 'ready') {
-      S.rest(p.page, p.el.currentTime);
+      S.rest(a.page, p.el.currentTime);
       p.wantPlay ||= !p.el.paused;
     }
-    buffering.delete(p);
+    S.fix.release(p);
     p.state = 'loading';
     spinOn(p);
-    p.el.src = p.url;
+    mount(p, a);
     return true;
   }
   function moveTo(p: MediaPlayer, t: Seconds, { snap = true }: { snap?: boolean } = {}): Seconds {
@@ -147,36 +190,87 @@ export function install(ctx: Ctx, S: MediaState): void {
     if (aim != null) t = aim;
     if (p.state === 'ready') {
       p.el.currentTime = t;
+      S.remember(p, 'position');
     } else {
       S.rest(p.page, t);
       if (snap && p.state === 'idle') load(p);
+    }
+    if (snap) {
+      p.done = false;
+      S.wake(p);
+      mediaAction(p.book, p.page, t, 'seek', S.api.duration(p));
     }
     S.progress(p, t);
     return t;
   }
   const seek = (p: MediaPlayer, t: Seconds): void => void moveTo(p, t);
   const selfSeek = (p: MediaPlayer, t: Seconds): void => void moveTo(p, t, { snap: false });
-  function events(p: MediaPlayer): void {
-    const { el, page } = p;
-    el.addEventListener('progress', () => heard.set(p, performance.now()));
-    for (const type of ['waiting', 'seeking'] as const) el.addEventListener(type, () => stall(p));
-    for (const type of ['canplay', 'playing', 'seeked'] as const) el.addEventListener(type, () => unstall(p));
-    el.addEventListener('loadedmetadata', () => {
-      clearTimeout(p.timer);
+  function goto(book: Book, page: Page, t: Seconds): void {
+    if (!Number.isFinite(t) || !hasMediaPage(ctx.books, book, page)) return;
+    const p = S.find(book, page);
+    if (p && p.state !== 'failed') return seek(p, t);
+    S.rest(page, t);
+    mediaAction(book, page, t, 'seek');
+  }
+  function mount(p: MediaPlayer, a: LoadAttempt): void {
+    a.detach?.();
+    clearTimeout(a.timer);
+    a.run.suspend();
+    a.buffering = false;
+    const { el } = p,
+      pack = a.res!.pack;
+    const mountId = ++p.mountId;
+    const off: Array<() => void> = [];
+    a.detach = () => {
+      for (const remove of off) remove();
+    };
+    const active = (): boolean => current(p, a) && mountId === p.mountId;
+    const on = (type: string, fn: () => void): void => {
+      const capture = type === 'loadedmetadata';
+      const handle = (): void => {
+        if (!active() || el.getAttribute('src') !== p.url || (el.currentSrc && el.currentSrc !== el.src)) return;
+        fn();
+      };
+      el.addEventListener(type, handle, { capture });
+      off.push(() => el.removeEventListener(type, handle, { capture }));
+    };
+    on('progress', () => {
+      a.progress = performance.now();
+    });
+    for (const type of ['waiting', 'seeking'])
+      on(type, () => {
+        if (p.state !== 'ready') return;
+        if (type === 'seeking' && !el.seeking) return;
+        if (type === 'seeking') S.posterEvent(p, 'seeking');
+        if (!pack || a.buffering) return;
+        a.buffering = true;
+        a.progress = performance.now();
+        spinOn(p);
+      });
+    for (const type of ['canplay', 'playing', 'seeked'])
+      on(type, () => {
+        if (!a.buffering || el.seeking || el.readyState < 2) return;
+        a.buffering = false;
+        spinOff(p);
+      });
+    on('loadedmetadata', () => {
+      if (p.state !== 'loading' || el.readyState < 1 || el.error) return;
+      if (!commitTarget(p, a)) return;
+      if (!pack) clearTimeout(a.timer);
       spinOff(p);
-      if (p.state !== 'loading') return;
       p.state = 'ready';
-      if (p.res?.pack) watch(p, p.res.pack);
-      let changed = false;
+      const { book, page } = a;
+      const recovered = availability.ready(page) || !!page.bad;
+      let measured = false;
       const d = Number.isFinite(el.duration) ? Math.round(el.duration * 1000) / 1000 : null;
       if (d != null && page.d !== d) {
         page.d = d;
-        changed = true;
+        measured = true;
         S.onDuration(p);
       }
-      if (page.bad) {
+      if (page.bad && page.bad === a.bad) {
         delete page.bad;
-        changed = true;
+        measured = true;
       }
       if (
         p.kind === 'video' &&
@@ -184,180 +278,214 @@ export function install(ctx: Ctx, S: MediaState): void {
         el.videoWidth &&
         el.videoHeight &&
         (page.w !== el.videoWidth || page.h !== el.videoHeight)
-      )
-        viewOf().sized(page, el.videoWidth, el.videoHeight);
-      else if (changed) ctx.view.hooks.measured?.();
+      ) {
+        if (book === ctx.current && ctx.route.current() === 'reader') {
+          ctx.view.sized(page, el.videoWidth, el.videoHeight);
+          measured = false;
+        } else {
+          page.w = el.videoWidth;
+          page.h = el.videoHeight;
+          measured = true;
+        }
+      }
+      if (measured) saveMeasurements(ctx, book);
+      if (recovered) changed();
+      if (!active()) return;
       const from = S.resume(p.book, page);
-      if (from > 0 && (!d || from < d - EDGE_PAD / 2)) el.currentTime = from;
-      S.sizeTime(p);
+      const aim = from > 0 && (!d || from < d - EDGE_PAD / 2) ? from : S.clipStart(p, 0);
+      if (aim > 0) el.currentTime = aim;
+      S.posterEvent(p, 'meta');
+      S.lack(p, p.kind === 'video' && !(el as HTMLVideoElement).videoWidth ? 'picture' : null);
       S.render(p);
       S.decorate(p);
+      if (!active()) return;
       S.fix.meta(p);
       S.notify(p, 'meta');
-      if (p.wantPlay) {
+      if (active() && p.wantPlay) {
         p.wantPlay = false;
-        start(p);
+        playReady(p, a);
       }
     });
-    el.addEventListener('error', () => {
-      if (p.state !== 'loading' && p.state !== 'ready') return;
-      const c = el.error?.code,
-        pack = p.res?.pack;
-      if (c === 1) return;
-      if (pack && c === 2 && revive(p, pack)) return;
-      fail(p, c === 3 || c === 4 ? 'decode' : 'read');
+    on('error', () => {
+      const c = el.error?.code;
+      if (!c || c === 1) return;
+      if (pack && c === 2 && revive(p, a, pack)) return;
+      fail(p, a, c === 3 || c === 4 ? 'decode' : 'read');
     });
-    el.addEventListener('play', () => {
-      if (el.paused) return;
-      for (const q of S.all()) if (q !== p && !q.el.paused) q.el.pause();
-      p.done = false;
-      p.userPaused = false;
-      p.hop = false;
-      p.by ??= 'user';
-      S.render(p);
-      clearInterval(p.posEvery);
-      p.posEvery = setInterval(() => {
-        if (p.state === 'ready' && !el.paused) S.remember(p, el.currentTime);
-      }, POS_EVERY);
-      S.notify(p, 'play');
+    on('play', () => {
+      if (el.paused || p.state !== 'ready' || !commitTarget(p, a)) return;
+      a.run.playEvent();
     });
-    el.addEventListener('pause', () => {
-      clearInterval(p.posEvery);
-      if (p.state === 'ready' && !p.done) {
-        S.rest(page, el.currentTime);
-        S.remember(p, el.currentTime);
-      }
-      S.render(p);
-      S.notify(p, 'pause');
-    });
-    el.addEventListener('ended', () => {
-      clearInterval(p.posEvery);
-      p.done = true;
-      S.forget(page);
-      S.remember(p, 0);
-      S.render(p);
-      S.notify(p, 'ended');
-      S.finished(p);
-    });
-    el.addEventListener('timeupdate', () => {
-      S.progress(p);
-      S.clipTick(p);
-      S.notify(p, 'time');
-    });
-    for (const type of ['durationchange', 'emptied'] as const) el.addEventListener(type, () => S.notify(p, type));
-    el.addEventListener('seeked', () => {
+    on('timeupdate', () => {
+      if (p.state !== 'ready') return;
       S.progress(p);
       S.notify(p, 'time');
     });
-    if (p.shell) fitter.observe(p.shell);
+    on('durationchange', () => S.notify(p, 'durationchange'));
+    on('seeked', () => {
+      S.progress(p);
+      S.notify(p, 'time');
+    });
+    try {
+      el.src = p.url!;
+      if (!active()) return;
+      if (pack) watch(p, a, pack, active);
+      else if (p.state === 'loading')
+        a.timer = setTimeout(() => {
+          if (active() && p.state === 'loading') fail(p, a, 'timeout');
+        }, MEDIA_WAIT.meta);
+    } catch {
+      if (active()) fail(p, a, 'read');
+    }
   }
-  async function load(p: MediaPlayer): Promise<void> {
-    if (p.state !== 'idle') return;
+  async function load(p: MediaPlayer, retry = false): Promise<void> {
+    if (p.state !== 'idle' || disposed.has(p)) return;
+    const { book, page } = p;
+    const a: LoadAttempt = {
+      run: playback(
+        p,
+        S,
+        () =>
+          commitTarget(p, a) &&
+          (p.state !== 'ready' ||
+            (p.el.getAttribute('src') === p.url && (!p.el.currentSrc || p.el.currentSrc === p.el.src))),
+      ),
+      book,
+      page,
+      source: mediaSource(book, page),
+      observed: observedStamp(page),
+      bad: page.bad,
+      ctl: new AbortController(),
+      res: null,
+      revives: 0,
+      buffering: false,
+      unpacked: 0,
+      progress: 0,
+    };
+    attempts.set(p, a);
+    p.loadId = ++serial;
+    if (p.wantPlay) a.run.request();
     p.state = 'loading';
+    p.stamp = null;
     p.fail!.hidden = true;
     p.node.classList.remove('mv-failed');
     spinOn(p);
     let res: MediaResource;
     try {
-      res = await withTimeout(
-        Promise.resolve().then(() => ctx.resolver.openMedia(p.book, p.page, { play: true })),
-        limits.read,
-      );
+      res = await acquireMedia(ctx.resolver, a, { purpose: 'play', signal: a.ctl.signal, timeout: limits.read });
     } catch (e) {
-      if (p.state !== 'loading') return;
+      if (!commitTarget(p, a)) return;
+      if ((e as Error)?.name === 'AbortError') return unload(p, false);
       const pack = (e as { pack?: PackMediaInfo } | null)?.pack;
-      fail(p, 'read', pack);
-      if (!pack) ctx.view.hooks.error?.(e, p.page);
-      return;
+      return fail(p, a, (e as Error)?.name === 'TimeoutError' ? 'timeout' : 'read', pack);
     }
-    if (p.state !== 'loading') return;
+    if (observedStamp(a.page) === res.stamp) a.observed = res.stamp;
+    if (!commitTarget(p, a)) return res.release();
+    a.res = p.res = res;
+    observeStamp(a.page, res.stamp);
     p.stamp = res.stamp;
-    if (p.page.bad === p.stamp) {
-      fail(p, 'known');
-      return;
+    if (!retry && a.page.bad === res.stamp && availability.reason(a.page)) return fail(p, a, 'known');
+    try {
+      const url = res.url();
+      if (!current(p, a)) return;
+      p.url = url;
+    } catch {
+      return fail(p, a, 'read');
     }
-    p.res = res;
-    revived.delete(p);
-    buffering.delete(p);
-    p.url = res.url();
-    p.el.src = p.url;
-    if (res.pack) watch(p, res.pack);
-    else
-      p.timer = setTimeout(() => {
-        if (p.state === 'loading') fail(p, 'timeout');
-      }, MEDIA_WAIT.meta);
+    a.progress = performance.now();
+    mount(p, a);
   }
-  function unload(p: MediaPlayer): void {
-    S.fix.release(p);
-    clearTimeout(p.timer);
-    buffering.delete(p);
+  function unload(p: MediaPlayer, remember = true): void {
+    const a = attempts.get(p);
+    if (!a) return;
+    attempts.delete(p);
+    a.ctl.abort();
+    a.detach?.();
+    clearTimeout(a.timer);
+    a.run.suspend();
     spinOff(p);
-    if (p.state === 'idle') return;
-    clearInterval(p.posEvery);
+    S.fix.release(p);
     if (p.state === 'ready') {
       if (!p.el.paused) p.el.pause();
-      if (!p.done) {
-        S.rest(p.page, p.el.currentTime);
-        S.remember(p, p.el.currentTime);
+      if (
+        remember &&
+        !p.done &&
+        !p.el.ended &&
+        !p.el.error &&
+        a.page === p.page &&
+        a.book === p.book &&
+        hasMediaPage(ctx.books, a.book, a.page) &&
+        a.source === mediaSource(a.book, a.page) &&
+        observedStamp(a.page) === a.res?.stamp
+      ) {
+        S.rest(a.page, p.el.currentTime);
+        S.remember(p, 'pause');
       }
     }
-    p.el.removeAttribute('src');
-    p.el.load();
-    if (p.res) {
-      p.res.release();
+    try {
+      if (p.url !== null) {
+        p.el.removeAttribute('src');
+        p.el.load();
+      }
+    } finally {
       p.res = null;
+      p.url = null;
+      a.res?.release();
     }
-    p.url = null;
-    if (p.state !== 'failed') p.state = 'idle';
+    p.state = 'idle';
     p.wantPlay = false;
+    if (!disposed.has(p)) S.posterEvent(p, 'reset');
     S.render(p);
+    S.notify(p, 'emptied');
   }
   function dispose(p: MediaPlayer): void {
+    if (disposed.has(p)) return;
+    disposed.add(p);
     unload(p);
-    if (p.shell) {
-      fitter.unobserve(p.shell);
-      if (p.pop?.matches(':popover-open')) p.pop.hidePopover();
-    }
-    if (S.full === p) S.leaveFull();
     if (S.players.get(p.node) === p) S.players.delete(p.node);
     S.unpark(p);
     S.release(p);
   }
   function fail(
     p: MediaPlayer,
+    a: LoadAttempt,
     why: 'decode' | 'known' | 'read' | 'timeout',
-    pack: PackMediaInfo | undefined = p.res?.pack,
+    pack: PackMediaInfo | undefined = a.res?.pack,
   ): void {
-    unload(p);
+    if (!commitTarget(p, a)) return;
+    const { book, page } = a;
+    const stamp = a.res?.stamp,
+      id = p.loadId,
+      skip = a.run.fail();
+    unload(p, false);
+    if (disposed.has(p) || p.loadId !== id || p.page !== page || p.book !== book) return;
     p.state = 'failed';
-    p.wantPlay = false;
-    failedPages.add(p.page);
     if (why === 'known') pack = undefined;
-    if (why === 'decode' && !pack && p.stamp && p.page.bad !== p.stamp) {
-      p.page.bad = p.stamp;
-      ctx.view.hooks.measured?.();
+    if (why === 'decode' && !pack && stamp && page.bad !== stamp) {
+      page.bad = stamp;
+      saveMeasurements(ctx, book);
+      emit('tally', 'fail', { [extOf(shownName(page)) + '/' + (page.ac?.split('=')[1] ?? '')]: 1 });
     }
+    availability.failed(book, page, pack ? 'pack' : why);
     const bad = !pack && (why === 'decode' || why === 'known'),
       retry = S.button(
         'refresh',
         t('mvRetry'),
         () => {
-          if (p.page.bad) {
-            delete p.page.bad;
-            ctx.view.hooks.measured?.();
-          }
+          if (disposed.has(p) || p.state !== 'failed' || p.loadId !== id) return;
           p.state = 'idle';
-          load(p);
+          void load(p, true);
         },
         'mv-retry',
       );
-    const name = midName(shownName(p.page));
-    name.title = shownName(p.page);
+    const name = nameLine(shownName(p.page));
+    name.dataset.tip = shownName(p.page);
     retry.append(make('span', '', t('mvRetry')));
     retry.classList.remove('icon-btn');
     const hints: HTMLElement[] = [],
       acts = make('div', 'mv-fail-acts');
     acts.append(retry);
+    if (bad && p.kind === 'video') hints.push(make('small', 'mv-fail-hint', t('mvConvert')));
     if (pack) {
       hints.push(make('small', 'mv-fail-hint', t(pack.unsupported ? 'mvPackMethodWhy' : 'mvPackUnpack')));
       if (!pack.cache && !pack.unsupported) {
@@ -382,32 +510,29 @@ export function install(ctx: Ctx, S: MediaState): void {
     p.fail!.hidden = false;
     p.node.classList.add('mv-failed');
     S.render(p);
-    S.changed();
-    if (p.hop) {
-      p.hop = false;
-      S.finished(p);
-    }
+    changed();
+    if (disposed.has(p) || p.loadId !== id) return;
+    if (skip && S.track === p && p.state === 'failed') S.finished(p, true);
     if (S.track === p && p.by !== 'scroll') S.release(p);
   }
-  function start(p: MediaPlayer): void {
-    p.userPaused = false;
-    p.done = false;
-    for (const q of S.all()) if (q !== p) q.wantPlay = false;
-    if (p.state === 'ready') {
-      const now = p.el.currentTime,
-        s = S.clipStart(p, now);
-      if (Math.abs(s - now) > 0.01) selfSeek(p, s);
-    }
-    if (p.state === 'ready') {
-      for (const q of S.all()) if (q !== p && q.state === 'ready' && !q.el.paused) q.el.pause();
-      p.el.play().catch((e: unknown) => {
-        const name = (e as { name?: string } | null)?.name;
-        if (name !== 'AbortError' && name !== 'NotAllowedError') console.warn(e);
-      });
-    } else if (p.state !== 'failed') {
-      p.wantPlay = true;
-      if (p.state === 'idle') load(p);
-    }
+  function playReady(p: MediaPlayer, a: LoadAttempt): void {
+    if (!commitTarget(p, a)) return;
+    const now = p.el.currentTime,
+      s = S.clipStart(p, now);
+    if (s !== now) selfSeek(p, s);
+    for (const q of S.all()) if (q !== p && q.state === 'ready' && !q.el.paused) q.el.pause();
+    a.run.bind();
   }
-  Object.assign(S, { moveTo, seek, events, load, unload, dispose, start, selfSeek });
+  function start(p: MediaPlayer, { replay, hop }: { replay?: boolean; hop?: boolean } = {}): void {
+    if (p.state === 'failed' || disposed.has(p)) return;
+    if (p.by === 'user') S.manual();
+    for (const q of S.all()) if (q !== p) q.wantPlay = false;
+    if (p.state === 'idle') void load(p);
+    const a = attempts.get(p);
+    if (!a) return;
+    a.run.request(replay, hop);
+    p.wantPlay = p.state !== 'ready';
+    if (!p.wantPlay) playReady(p, a);
+  }
+  Object.assign(S, { moveTo, goto, seek, load, unload, dispose, start, selfSeek });
 }

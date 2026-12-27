@@ -35,7 +35,9 @@ export function createSourceProvider(kind: ProviderKind, io: FsDriver): CoreSour
     scanEntries: (entries, opts) => handleGroups(entries, opts?.odd ?? null, io),
     scanLoose: (entries, opts) => looseImages(entries, opts?.odd ?? null, io),
     listDir: (dir, ask) => listDir(dir, ask, io),
-    probe: (dirs, files) => probe(dirs, files, io),
+    async probe(dirs, files) {
+      await probe(dirs, files, io);
+    },
     isDead,
     isStuck,
     sameEntry: (a, b) => sameEntry(a, b, io),

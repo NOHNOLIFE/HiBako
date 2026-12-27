@@ -6,6 +6,7 @@ import { offset } from '../core/scrub.ts';
 import { length, has, toAxis, stepBy, atEdge } from '../core/timeline.ts';
 import { cueDir, cueStep } from '../core/subtitles.ts';
 import { sideways, tap } from '../ui/dragscroll.ts';
+import { hoverGate } from '../ui/hoverintent.ts';
 
 extend({
   mvCuePrev: ['Previous subtitle', '上一条字幕', '前の字幕', '이전 자막'],
@@ -26,19 +27,23 @@ extend({
   ],
 });
 
+const AWAKE = 2000,
+  LEAVE = 220,
+  NEAR = 8;
+
 interface ResolvedSurfaceOptions {
   player(el: Element): MediaPlayer | null;
-  seek(e: PointerEvent, p: MediaPlayer): boolean;
-  play(el: Element, p: MediaPlayer): boolean;
+  gestures: boolean;
+  seek(e: PointerEvent): boolean;
+  play(el: Element, p: MediaPlayer, at: PointerEvent | null): boolean;
   width(p: MediaPlayer): Element;
-  scroll(p: MediaPlayer): boolean;
   hud(p: MediaPlayer): MediaHud;
   press(p: MediaPlayer): void;
   tap?: boolean;
 }
 interface SidewaysSession {
   el: Element;
-  fixed: boolean;
+  fixed: true;
   move(dx: number, dy?: number): void;
   end(): void;
   cancel(): void;
@@ -56,37 +61,40 @@ export function install(ctx: Ctx, S: MediaState): void {
   };
   function surface(root: Element, o: MediaSurfaceOptions): () => void {
     const opts: ResolvedSurfaceOptions = {
+      gestures: true,
       seek: () => true,
       play: () => true,
       width: () => root,
-      scroll: () => false,
       hud: () => S.hud,
       press: (p) => S.press(p, 'page'),
       ...o,
     };
     areas.set(root, opts);
-    const untap = o.tap ? tap(root as HTMLElement, (_e: MouseEvent, down: PointerEvent) => click(down.target)) : null;
+    const untap = o.tap
+      ? tap(root as HTMLElement, (_e: MouseEvent, down: PointerEvent) => click(down.target, down))
+      : null;
     return () => {
       if (areas.get(root) === opts) areas.delete(root);
       untap?.();
     };
   }
   const cueAt = (el: Element, p: MediaPlayer): Element | null =>
-    p === S.track && ctx.media.subs.cues(p) ? (el.closest('.mv-cue') ?? null) : null;
-  function click(target: EventTarget | null): boolean {
+    p === S.track && ctx.media.subs.cues(p) ? el.closest('.mv-cue') : null;
+  function click(target: EventTarget | null, at: PointerEvent | null = null): boolean {
     const el = elOf(target),
       root = areaOf(el);
     if (!el || !root) return false;
     const o = areas.get(root)!,
       p = o.player(el);
     if (!p) return false;
-    if (p.state === 'failed') return true;
-    const cue = cueAt(el, p);
-    if (cue && ctx.media.subs.open(p, cue)) return true;
-    if (o.play(el, p)) o.press(p);
+    if (p.state === 'failed') return false;
+    const cue = o.gestures && cueAt(el, p);
+    if (cue && ctx.media.subs.open(p)) return true;
+    if (!o.play(el, p, at)) return false;
+    o.press(p);
     return true;
   }
-  function session(p: MediaPlayer, el: Element, hud: MediaHud, fixed: boolean): SidewaysSession {
+  function session(p: MediaPlayer, el: Element, hud: MediaHud): SidewaysSession {
     const tl = S.axisOf(p),
       L = length(tl),
       u0 = toAxis(tl, p.book, p.page, api.time(p)) ?? 0,
@@ -96,7 +104,7 @@ export function install(ctx: Ctx, S: MediaState): void {
       shown = '';
     return {
       el,
-      fixed,
+      fixed: true,
       move(dx) {
         off = offset(dx, width, L, off);
         to = off ? stepBy(u0, off, L) : u0;
@@ -118,7 +126,7 @@ export function install(ctx: Ctx, S: MediaState): void {
       },
     };
   }
-  function cueSession(p: MediaPlayer, el: Element, hud: MediaHud, fixed: boolean): SidewaysSession {
+  function cueSession(p: MediaPlayer, el: Element, hud: MediaHud): SidewaysSession {
     let dir = 0;
     const cuesOf = () => ctx.media.subs.cues(p) ?? null;
     const goal = (): number | null => {
@@ -128,7 +136,7 @@ export function install(ctx: Ctx, S: MediaState): void {
     };
     return {
       el,
-      fixed,
+      fixed: true,
       move(dx) {
         const d = cueDir(dx, dir);
         if (d === dir) return;
@@ -158,26 +166,83 @@ export function install(ctx: Ctx, S: MediaState): void {
       if (!t || !root) return null;
       const o = areas.get(root)!,
         p = o.player(t);
-      if (!p || p.state === 'failed' || !o.seek(e, p)) return null;
+      if (!p || p.state === 'failed' || !o.gestures || !o.seek(e)) return null;
       const el = o.width(p),
-        fixed = !o.scroll(p),
-        idle: SidewaysSession = { el, fixed, move() {}, end() {}, cancel() {} };
-      if (e.button === 2) return p === S.track ? cueSession(p, el, o.hud(p), fixed) : idle;
+        idle: SidewaysSession = { el, fixed: true, move() {}, end() {}, cancel() {} };
+      if (e.button === 2) return p === S.track ? cueSession(p, el, o.hud(p)) : idle;
       if (p !== S.track || !api.duration(p)) return idle;
-      return session(p, el, o.hud(p), fixed);
+      return session(p, el, o.hud(p));
     },
   });
 
-  const inside = (r: DOMRect, e: PointerEvent): boolean =>
-    e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
   surface(ctx.main, {
     player: (t) => S.playerOf(t.closest('.page.media')),
-    seek: (e, p) =>
-      !elOf(e.target)?.closest('[data-nodrag]') && (p.kind !== 'audio' || inside(p.subs!.getBoundingClientRect(), e)),
-    play: (t) => !t.closest('.mv-shell'),
+    play: (t, p) => p.kind === 'video' || !!t.closest('.mv-cover,.deck-art,.mv-go'),
     width: (p) => p.node,
-    scroll: (p) => S.full !== p,
+    gestures: false,
   });
+  let awake: MediaPlayer | null = null,
+    aim: MediaPlayer | null = null,
+    asleep = 0;
+  const panelOf = (p: MediaPlayer): HTMLElement | null => p.node.querySelector('.mv-panel');
+  function stay(): void {
+    clearTimeout(asleep);
+    asleep = 0;
+  }
+  function wake(p: MediaPlayer): void {
+    stay();
+    if (awake !== p) awake?.node.classList.remove('mv-awake');
+    awake = p;
+    p.node.classList.add('mv-awake');
+  }
+  function doze(ms: number): void {
+    clearTimeout(asleep);
+    asleep = setTimeout(() => {
+      asleep = 0;
+      if (awake && panelOf(awake)?.matches(':active')) return doze(ms);
+      awake?.node.classList.remove('mv-awake');
+      awake = null;
+    }, ms);
+  }
+  S.wake = (p) => {
+    wake(p);
+    doze(AWAKE);
+  };
+  const gate = hoverGate(() => aim && wake(aim));
+  function away(): void {
+    gate.stop();
+    if (awake && !asleep) doze(LEAVE);
+  }
+  ctx.main.addEventListener(
+    'pointermove',
+    (e) => {
+      if (e.pointerType === 'touch') return;
+      const p = S.playerOf(elOf(e.target)?.closest('.page.video')),
+        panel = p && panelOf(p),
+        r = panel?.getBoundingClientRect(),
+        { clientX: x, clientY: y } = e;
+      if (!r?.width || x < r.left - NEAR || x > r.right + NEAR || y < r.top - NEAR || y > r.bottom + NEAR)
+        return away();
+      if (p === awake) return stay();
+      aim = p;
+      gate.arm(panel!, { moved: true });
+    },
+    { passive: true },
+  );
+  ctx.main.addEventListener('pointerleave', (e) => e.pointerType !== 'touch' && away());
+  ctx.main.addEventListener('pointerout', (e) => {
+    const panel = e.pointerType !== 'touch' && elOf(e.target)?.closest('.mv-panel');
+    if (panel && !panel.contains(elOf(e.relatedTarget))) away();
+  });
+  ctx.main.addEventListener(
+    'pointerdown',
+    (e) => {
+      const p = e.pointerType !== 'mouse' && S.playerOf(elOf(e.target)?.closest('.page.video'));
+      if (p) S.wake(p);
+    },
+    { passive: true },
+  );
+  S.hudAt = (el) => areas.get(areaOf(el)!)?.hud(S.track!) ?? S.hud;
   ctx.media.surface = surface;
   ctx.media.tap = click;
 }

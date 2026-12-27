@@ -1,46 +1,24 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, DirRef, FileRef, Page, Source } from '../types/model.ts';
+import type { Book, DirRef, Page } from '../types/model.ts';
 import type { ImageResource, ResourceResolver, ScanGroup } from '../types/provider.ts';
-import type { Grade, GradeBook } from '../core/match.ts';
 import { fileOf, isAvPage } from '../core/model.ts';
 import { scan } from '../core/scan.ts';
-import { fileIn, fsOf, isStuck } from '../core/handles.ts';
+import { fileIn, fsOf } from '../core/handles.ts';
 import { newBook, folderSource } from '../core/normalize.ts';
-import { allPages, keyOf, isLoose, down, makePage } from '../core/sources.ts';
-import { norm, coverName, grade, assign, overlap, digest, isMedia as mediaName } from '../core/match.ts';
+import { allPages, keyOf, isLoose, isWhole, down, makePage } from '../core/sources.ts';
+import { norm, coverName, planGrade, assign, overlap, digest, isMedia as mediaName } from '../core/match.ts';
 import { idle } from '../core/async.ts';
-import { books, persist } from '../core/books.ts';
+import { books, background } from '../core/books.ts';
 import { expired } from '../core/status.ts';
 import { kindsOf } from './criteria.ts';
-import { linkBatch, regain } from './relink.ts';
-import { isPackName, packVolumes } from '../pack/volumes.ts';
-import { joinParts, packFingerprint, packName, packSize, pickPack, samePack } from '../pack/fingerprint.ts';
-import { openZip } from '../pack/zip.ts';
-import { errName } from '../pack/errors.ts';
-import { slicer, queue, onSweep, wake } from './sweep.ts';
-import { packChanged } from './refresh.ts';
+import { packLinks, recoverPacks } from '../pack/recovery.ts';
+import { fmt, t } from '../core/locale.ts';
+import { slicer, queue, onSweep, wake, repointing } from './sweep.ts';
 
-export interface Candidate extends ScanGroup {
-  names: string[];
-  hash?: string | null;
-  size?: number | null;
-  sizes?: Map<string, number>;
-}
-export interface RestoreSlot {
-  book: Book;
-  source: Source;
-  merged: boolean;
-  t: GradeBook;
-}
-export interface MatchPair extends Grade {
-  book: Book;
-  source: Source;
-  merged: boolean;
-  cand: Candidate;
-  box?: HTMLInputElement;
-}
-
-const gradeCand = (t: GradeBook, c: Candidate): Grade => grade(t, c);
+import type { Candidate, RestoreSlot, MatchPair } from '../core/recoveryplan.ts';
+import type { LinkBatch } from './relink.ts';
+import { bookDraft } from '../core/shape.ts';
+import { bindingGuard } from '../core/importcommit.ts';
 
 export async function candidates(dir: DirRef, progress?: (n: number) => void): Promise<Candidate[]> {
   const out: Candidate[] = [];
@@ -50,8 +28,17 @@ export async function candidates(dir: DirRef, progress?: (n: number) => void): P
   }
   return out;
 }
-const coverFile = (c: { dir?: DirRef; names: readonly string[] }): Promise<File> =>
-  fileIn(c.dir as DirRef, coverName(c.names)!);
+const covers = new WeakMap<Candidate, File | null>();
+const readFile = (c: Candidate, name: string) => (c.dir ? fileIn(c.dir, name).catch(() => null) : null);
+async function coverFile(c: Candidate) {
+  if (!covers.has(c)) {
+    const name = coverName(c.names);
+    const file = name ? await readFile(c, name) : null;
+    covers.set(c, file);
+    c.size = file?.size ?? null;
+  }
+  return covers.get(c);
+}
 export function candCover(
   resolver: ResourceResolver,
   c: { dir?: DirRef; names: readonly string[] },
@@ -59,42 +46,28 @@ export function candCover(
   const page = makePage('', coverName(c.names)!);
   return resolver.openImage(newBook({ title: '', sources: [folderSource(c)], pages: [page] }), page);
 }
-export async function candHash(c: Candidate): Promise<string | null> {
-  if (c.hash === undefined)
-    try {
-      const f = await coverFile(c);
-      c.size = f.size;
-      c.hash = await digest(f);
-    } catch {
-      c.hash = null;
-    }
-  return c.hash;
-}
-async function candSize(c: Candidate): Promise<number | null> {
-  if (c.size === undefined)
-    try {
-      c.size = (await coverFile(c)).size;
-    } catch {
-      c.size = null;
-    }
-  return c.size;
-}
-export async function candSizes(c: Candidate): Promise<Map<string, number>> {
-  if (c.sizes === undefined) {
-    const m = new Map<string, number>();
-    for (const n of c.names)
-      if (mediaName(n))
-        try {
-          m.set(n, (await fileIn(c.dir as DirRef, n)).size);
-        } catch {}
-    c.sizes = m;
+export async function matchPair(slot: RestoreSlot, cand: Candidate, signal?: AbortSignal): Promise<MatchPair> {
+  signal?.throwIfAborted();
+  const { book, source, merged, t } = slot;
+  const fp = t.fp?.cover;
+  if (fp?.hash && cand.hash === undefined) {
+    const file = await coverFile(cand);
+    if (!file) cand.hash = null;
+    else if (fp.size == null || file.size === fp.size) cand.hash = await digest(file).catch(() => null);
   }
-  return c.sizes;
-}
-export const sized = (t: GradeBook): boolean => t.pages.some((p) => Number.isFinite(p.size) && mediaName(p.name));
-export async function prepare(c: Candidate, t: GradeBook): Promise<void> {
-  if (t.fp?.cover?.hash) await candHash(c);
-  if (sized(t)) await candSizes(c);
+  const plan = planGrade(t, cand);
+  if (plan.needed.length) {
+    const first = coverName(cand.names);
+    const sizes = (cand.sizes ??= new Map<string, number | null>());
+    for (const name of plan.needed) {
+      signal?.throwIfAborted();
+      if (sizes.has(name)) continue;
+      const file = name === first ? await coverFile(cand) : await readFile(cand, name);
+      sizes.set(name, file?.size ?? null);
+    }
+  }
+  signal?.throwIfAborted();
+  return { book, source, merged, cand, ...plan.finish(cand.sizes) };
 }
 export function slotsOf(b: Book, want?: ((title: string | null) => boolean) | null, all = false): RestoreSlot[] {
   if (isLoose(b)) return [];
@@ -103,11 +76,11 @@ export function slotsOf(b: Book, want?: ((title: string | null) => boolean) | nu
     .filter(
       (s) =>
         s.locator?.provider !== 'pack' &&
-        (!want || want(s.key ? s.title : b.title)) &&
+        (!want || want(isWhole(b, s) ? b.title : s.title)) &&
         ((ex ??= expired(b)) || down(b, s)),
     )
     .map((s): RestoreSlot =>
-      s.key
+      !isWhole(b, s)
         ? {
             book: b,
             source: s,
@@ -134,140 +107,88 @@ export async function pairs(slots: readonly RestoreSlot[], cands: readonly Candi
   }
   const out: MatchPair[] = [];
   for (const x of slots) {
-    const t = x.t,
-      named = byName.get(norm(t.title)) || [],
-      fp = t.fp?.cover,
-      pair = (c: Candidate, g: Grade): MatchPair => ({
-        book: x.book,
-        source: x.source,
-        merged: x.merged,
-        cand: c,
-        ...g,
-      }),
-      media = sized(t),
-      seen = new Set<Candidate>(named);
+    const { t } = x,
+      named = byName.get(norm(t.title)) ?? [];
+    let exact = false;
     for (const c of named) {
-      await prepare(c, t);
-      out.push(pair(c, gradeCand(t, c)));
+      const pair = await matchPair(x, c);
+      out.push(pair);
+      if (pair.cover) exact = true;
     }
-    if (named.some((c) => fp?.hash && c.hash === fp.hash)) continue;
-    if (fp?.hash)
-      for (const c of cands) {
-        if (seen.has(c) || Math.abs(c.names.length - t.pages.length) > Math.max(2, t.pages.length * 0.1)) continue;
-        if ((await candSize(c)) !== fp.size) continue;
-        await prepare(c, t);
-        const g = gradeCand(t, c);
-        if (g.level) {
-          seen.add(c);
-          out.push(pair(c, g));
-        }
-      }
-    if (media) {
-      const mine = t.pages.filter((p) => mediaName(p.name)).map((p) => p.name);
-      for (const c of cands) {
-        if (seen.has(c) || overlap(mine, c.names.filter(mediaName)) < 0.5) continue;
-        await prepare(c, t);
-        const g = gradeCand(t, c);
-        if (g.level) {
-          seen.add(c);
-          out.push(pair(c, g));
-        }
-      }
+    if (exact) continue;
+    const fp = t.fp?.cover;
+    const media = t.pages.some((p) => Number.isFinite(p.size) && mediaName(p.name))
+      ? t.pages.filter((p) => mediaName(p.name)).map((p) => p.name)
+      : [];
+    if (!fp?.hash && !media.length) continue;
+    const seen = new Set(named);
+    for (const c of cands) {
+      if (seen.has(c)) continue;
+      const similar =
+        fp?.hash &&
+        Math.abs(c.names.length - t.pages.length) <= Math.max(2, t.pages.length * 0.1) &&
+        (c.size === undefined ? (await coverFile(c))?.size : c.size) === fp.size;
+      if (!similar && (!media.length || overlap(media, c.names.filter(mediaName)) < 0.5)) continue;
+      const pair = await matchPair(x, c);
+      if (pair.level) out.push(pair);
     }
   }
   return out;
 }
-const isPackSource = (s: Source): boolean => s.locator?.provider === 'pack' && !!s.locator.fingerprint;
-export const lostPacks = (list: Iterable<Book> = books.values()): Array<{ book: Book; source: Source }> =>
-  [...list].flatMap((b) =>
-    b.sources
-      .filter((s) => isPackSource(s) && (!s.file?.length || !!s.missing || s.file.some(isStuck)))
-      .map((source) => ({ book: b, source })),
+export const lostPacks = (list: Iterable<Book> = books.values()) =>
+  packLinks(list).filter(({ book, source }) => down(book, source));
+export async function collectPacks(dir: DirRef, batch: LinkBatch, broken: string[]): Promise<void> {
+  const drafts = new Map<Book, { book: Book; valid: () => boolean }>();
+  const links = packLinks(books.values());
+  for (const { book, source } of links)
+    if (down(book, source) && !drafts.has(book)) {
+      drafts.set(book, { book: bookDraft(book), valid: bindingGuard(book) });
+    }
+  if (!drafts.size) return;
+  const owners = new Map<Book, Book>();
+  for (const [book, d] of drafts) owners.set(d.book, book);
+  const groups = new Set(links.filter((l) => drafts.has(l.book)).map((l) => l.source.locator?.group));
+  for (const { book, source } of links)
+    if (!drafts.has(book) && groups.has(source.locator?.group)) {
+      const draft = bookDraft(book);
+      owners.set(draft, book);
+      drafts.set(book, { book: draft, valid: bindingGuard(book) });
+    }
+  const done = await recoverPacks(
+    packLinks([...books.values()].map((b) => drafts.get(b)?.book ?? b)),
+    dir,
+    fsOf(),
+    (x) => {
+      const why = x.missing?.length
+        ? fmt('packImportMissing', { names: x.missing.join(t('packImportSep')) })
+        : x.error === 'AmbiguousVolumes'
+          ? t('packImportAmbiguous')
+          : '';
+      broken?.push(why ? fmt('packImportItem', { name: x.name, why }) : x.name);
+    },
+    (b) => {
+      const owner = owners.get(b);
+      return owner ? !!drafts.get(owner)?.valid() : books.get(b.id) === b;
+    },
   );
-export async function packsBack(dir: DirRef, broken?: string[]): Promise<Set<Book>> {
-  const lost = lostPacks(),
-    done = new Set<Book>();
-  if (!lost.length) return done;
-  const want = new Set<number>(),
-    wantNames = new Set<string>();
-  for (const x of lost) {
-    const fp = x.source.locator!.fingerprint!,
-      n = packSize(fp),
-      name = packName(fp) ?? x.source.file?.[0]?.name;
-    if (n != null) want.add(n);
-    if (name) wantNames.add(name.toLowerCase());
-  }
-  const verify = async (parts: readonly File[], name: string): Promise<boolean> => {
-    try {
-      const r = await openZip(parts);
-      r.close();
-      return true;
-    } catch (e) {
-      const en = errName(e);
-      if (en === 'NotReadableError' || en === 'NotFoundError') broken?.push(name);
-      return false;
+  for (const draft of done) {
+    const book = owners.get(draft);
+    if (!book) continue;
+    const { valid } = drafts.get(book)!;
+    if (!valid()) continue;
+    for (const [i, s] of draft.sources.entries()) {
+      const old = book.sources[i];
+      if (s.locator?.generation !== old.locator?.generation) batch.pack(book, old, draft, s, valid);
     }
-  };
-  const found: Array<{ fp: string; refs: FileRef[] }> = [];
-  const io = fsOf();
-  async function walk(d: DirRef): Promise<void> {
-    const files: FileRef[] = [],
-      kids: DirRef[] = [];
-    try {
-      for await (const h of io.values(d))
-        if (h.kind === 'directory') kids.push(h);
-        else if (isPackName(h.name)) files.push(h);
-    } catch {
-      return;
-    }
-    const byName = new Map(files.map((f): [string, FileRef] => [f.name, f]));
-    for (const set of packVolumes(files.map((f) => f.name))) {
-      if (set.missing.length) continue;
-      try {
-        const refs = set.parts.map((n) => byName.get(n)!),
-          parts = await Promise.all(refs.map((r) => io.getFile(r))),
-          size = parts.reduce((n, f) => n + f.size, 0),
-          named = wantNames.has(set.name.toLowerCase());
-        if (want.has(size)) {
-          const fp = await packFingerprint(set.name, joinParts(parts));
-          if (lost.some((x) => samePack(fp, x.source.locator!.fingerprint!))) {
-            if (await verify(parts, set.name)) found.push({ fp, refs });
-            continue;
-          }
-        }
-        if (named) await verify(parts, set.name);
-      } catch {}
-    }
-    for (const k of kids) await walk(k);
   }
-  await walk(dir);
-  for (const { book, source } of lost) {
-    const hit = pickPack(source.locator!.fingerprint!, found, (f) => f.fp);
-    if (!hit) continue;
-    source.file = [...hit.refs];
-    delete source.missing;
-    if (hit.fp !== source.locator!.fingerprint) packChanged(source, hit.fp);
-    done.add(book);
-  }
-  for (const b of done) if (books.has(b.id)) await regain(b);
-  return done;
 }
-export async function apply(list: readonly MatchPair[]): Promise<number> {
-  const batch = linkBatch();
-  for (const p of list) batch.add(p.book, p.cand, p.source);
-  return batch.flush();
-}
-export async function autoMatch(group: ScanGroup): Promise<MatchPair[]> {
+export async function autoMatch(group: ScanGroup, possible: Iterable<Book>, signal: AbortSignal): Promise<MatchPair[]> {
   const k = norm(group.title),
-    slots = [...books.values()].flatMap((b) => slotsOf(b, (x) => norm(x) === k));
+    slots = [...possible].flatMap((b) => slotsOf(b, (x) => norm(x) === k));
   if (!slots.length) return [];
   const c: Candidate = { ...group, names: group.pages.map((p) => p.name) },
     ps: MatchPair[] = [];
-  for (const x of slots) {
-    if (x.t.fp?.cover?.hash) await candHash(c);
-    else if (sized(x.t)) await candSizes(c);
-    ps.push({ book: x.book, source: x.source, merged: x.merged, cand: c, ...gradeCand(x.t, c) });
-  }
+  for (const slot of slots) ps.push(await matchPair(slot, c, signal));
   return assign(ps).filter((p) => p.level === 2);
 }
 export function installSizes(ctx: Pick<Ctx, 'disk' | 'on' | 'resolver'>): void {
@@ -295,21 +216,28 @@ export function installSizes(ctx: Pick<Ctx, 'disk' | 'on' | 'resolver'>): void {
         await ctx.disk.turn();
         if (!books.has(b.id) || !unsized(b)) continue;
         await queue(async () => {
+          const pages = b.pages,
+            current = () => books.get(b.id) === b && b.pages === pages && !repointing.has(b);
           let n = 0;
-          for (const p of b.pages) {
+          for (const p of pages) {
             if (!isAvPage(p) || Number.isFinite(p.size) || tried.has(p)) continue;
             await idle(2000, 50);
-            if (!books.has(b.id)) return;
+            if (!current()) return;
             tried.add(p);
             try {
-              p.size = (await ctx.resolver.stat(b, p)).size;
+              const { size } = await ctx.resolver.stat(b, p);
+              if (!current()) {
+                tried.delete(p);
+                return;
+              }
+              p.size = size;
               n++;
             } catch (e) {
               const name = (e as { name?: string } | null)?.name;
               if (name === 'TimeoutError' || name === 'NotAllowedError') break;
             }
           }
-          if (n && books.has(b.id)) await persist(b);
+          if (n && current()) await background([b], ['pages']);
         });
         slice.rest();
       }

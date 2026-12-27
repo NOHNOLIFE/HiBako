@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { defineConfig } from 'vite';
-import { mvPlugin } from './scripts/mv-plugin.ts';
+import { mvPlugin, outputDir } from './scripts/mv-plugin.ts';
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
@@ -20,10 +20,10 @@ export default defineConfig(({ mode }) => {
     plugins: [mvPlugin(version)],
     define: { __MV_VERSION__: JSON.stringify(version) },
     server: { host: '127.0.0.1', port: 4175, strictPort: true, open: !process.env.MV_NO_BROWSER },
-    preview: { host: '127.0.0.1', port: 4173, strictPort: true, open: !process.env.MV_NO_BROWSER },
+    preview: { host: '127.0.0.1', port: 4173, strictPort: true, open: false },
     worker: { format: 'es' },
     build: {
-      outDir: 'build',
+      outDir: outputDir(mode),
       emptyOutDir: true,
       minify: !test,
       rolldownOptions: {

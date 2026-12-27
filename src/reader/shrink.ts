@@ -1,80 +1,115 @@
-import type { CropRect } from './types.ts';
+import type { ImageReply, ImageRequest, ImageResult, ImageTask } from '../types/imagejob.ts';
+import type { ImageResource } from '../types/provider.ts';
+import { renderImage } from './renderimage.ts';
 
-export interface ShrinkOptions {
-  maxW: number;
-  maxH?: number;
-  crop?: CropRect | null;
-  quality?: number;
-  blobOnly?: boolean;
-}
-export interface ShrinkResult {
-  id: number;
-  bitmap: ImageBitmap | null;
-  blob: Blob | null;
-  w: number;
-  h: number;
-  tw: number;
-  th: number;
-  error?: undefined;
-}
-export interface ShrinkBitmapResult extends ShrinkResult {
-  bitmap: ImageBitmap;
-}
-interface ShrinkError {
-  id: number;
-  error: string;
-  bitmap?: undefined;
-}
-type WorkerResponse = ShrinkResult | ShrinkError;
-type BlobLike = Blob & { name?: string };
-
-const OFF_MS = 30000;
+const OFF_MS = 30000,
+  ACTIVE = 3,
+  WAITING = 24;
 let worker: Worker | false | null = null,
   asked = 0;
-const asks = new Map<number, (out: ShrinkResult | null) => void>();
-export const vector = (file: { type: string; name?: string }): boolean =>
-  file.type === 'image/svg+xml' || /\.svg$/i.test(file.name ?? '');
-export const offMain = (): boolean => worker !== false;
-export function shrinkOff(
-  file: BlobLike,
-  opts: ShrinkOptions & { blobOnly: true },
-): Promise<ShrinkResult | null> | null;
-export function shrinkOff(
-  file: BlobLike,
-  opts: ShrinkOptions & { blobOnly?: false },
-): Promise<ShrinkBitmapResult | null> | null;
-export function shrinkOff(file: BlobLike, opts: ShrinkOptions): Promise<ShrinkResult | null> | null;
-export function shrinkOff(file: BlobLike, opts: ShrinkOptions): Promise<ShrinkResult | null> | null {
-  if (worker === false || vector(file)) return null;
-  if (!worker)
-    try {
-      worker = new Worker(new URL('./thumbworker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
-        const ok = asks.get(data.id);
-        asks.delete(data.id);
-        if (ok) ok(data.error ? null : (data as ShrinkResult));
-        else data.bitmap?.close();
-      };
-      worker.onerror = () => {
-        worker = false;
-        for (const ok of asks.values()) ok(null);
-        asks.clear();
-      };
-    } catch {
+type Finish = (out: ImageResult) => void;
+const active = new Map<number, Finish | null>();
+const queue = new Map<number, { request: ImageRequest; finish: Finish }>();
+const unavailable = { ok: false, reason: 'unavailable' } as const;
+
+export const offMain = (): boolean => worker !== false && typeof Worker !== 'undefined';
+function start(): Worker | false {
+  if (worker !== null) return worker;
+  try {
+    const w = new Worker(new URL('./thumbworker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = ({ data: { id, result } }: MessageEvent<ImageReply>) => {
+      const finish = active.get(id);
+      active.delete(id);
+      finish?.(result);
+      drain();
+    };
+    w.onerror = w.onmessageerror = () => {
+      if (worker !== w) return;
       worker = false;
-      return null;
+      w.terminate();
+      for (const finish of active.values()) finish?.(unavailable);
+      for (const { finish } of queue.values()) finish(unavailable);
+      active.clear();
+      queue.clear();
+    };
+    return (worker = w);
+  } catch {
+    return (worker = false);
+  }
+}
+function drain(): void {
+  if (!worker) return;
+  for (const [id, { request, finish }] of queue) {
+    if (active.size >= ACTIVE) break;
+    queue.delete(id);
+    active.set(id, finish);
+    try {
+      worker.postMessage(request);
+    } catch {
+      active.delete(id);
+      finish(unavailable);
     }
-  const w = worker;
-  return new Promise((ok) => {
-    const id = ++asked,
-      timer = setTimeout(() => {
-        asks.delete(id);
-        ok(null);
-      }, OFF_MS);
-    asks.set(id, (out) => {
-      clearTimeout(timer);
-      ok(out);
+  }
+}
+export function shrinkOff(file: Blob, task: ImageTask): Promise<ImageResult> {
+  if (!start()) return Promise.resolve(unavailable);
+  if (queue.size >= WAITING) return Promise.resolve({ ok: false, reason: 'busy' });
+  return new Promise((resolve) => {
+    const id = ++asked;
+    const timer = setTimeout(() => {
+      if (!queue.delete(id)) active.set(id, null);
+      resolve({ ok: false, reason: 'timeout' });
+      if (worker && active.size === ACTIVE && [...active.values()].every((f) => !f)) {
+        worker.terminate();
+        worker = null;
+        active.clear();
+        if (queue.size) {
+          if (start()) drain();
+          else {
+            for (const job of queue.values()) job.finish(unavailable);
+            queue.clear();
+          }
+        }
+      }
+    }, OFF_MS);
+    queue.set(id, {
+      request: { id, file, task },
+      finish(result) {
+        clearTimeout(timer);
+        resolve(result);
+      },
     });
-    w.postMessage({ id, file, ...opts });
+    drain();
   });
+}
+
+export function vector(blob: Blob, info?: Pick<ImageResource, 'name' | 'mime'>): boolean {
+  const name = info?.name ?? ('name' in blob ? String(blob.name) : '');
+  return /\.svg$/i.test(name) || [blob.type, info?.mime].some((t) => /^image\/svg\+xml(?:;|$)/i.test(t ?? ''));
+}
+export async function imageBlob(src: Blob | ImageResource): Promise<Blob> {
+  if (src instanceof Blob) return src;
+  if (src.kind === 'blob') return src.blob;
+  try {
+    const response = await fetch(src.url);
+    if (!response.ok) throw new DOMException('', 'NotReadableError');
+    return await response.blob();
+  } finally {
+    src.revoke?.();
+  }
+}
+export async function convertImage(file: Blob, task: ImageTask, info?: ImageResource): Promise<ImageResult> {
+  if (!vector(file, info)) return shrinkOff(file, task);
+  const svg = file.type === 'image/svg+xml' ? file : file.slice(0, file.size, 'image/svg+xml');
+  const url = URL.createObjectURL(svg);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return await renderImage(img, img.naturalWidth || 1024, img.naturalHeight || 1024, task);
+  } catch {
+    return { ok: false, reason: 'decode' };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

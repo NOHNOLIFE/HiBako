@@ -12,8 +12,7 @@ const INDEX = 'index.json',
   SAVE_DELAY = 1000,
   TOUCH_EVERY = 60000,
   WAIT = 5000;
-const SLICE_NAME = /^([0-9a-f]{16})-([0-9a-z]+)$/,
-  OLD_ENTRY = /^[0-9a-f]{16}$/;
+const SLICE_NAME = /^([0-9a-f]{16})-([0-9a-z]+)$/;
 
 interface PackRec {
   d: string;
@@ -90,20 +89,14 @@ async function rebuild(dir: FileSystemDirectoryHandle): Promise<Index> {
     if (h.kind !== 'directory') continue;
     const sub = h as FileSystemDirectoryHandle;
     let fp: string | null = null;
-    const s: PackRec['s'] = {},
-      old: string[] = [];
+    const s: PackRec['s'] = {};
     try {
       for await (const [n, fh] of entriesOf(sub)) {
         if (fh.kind !== 'file') continue;
-        if (OLD_ENTRY.test(n)) {
-          old.push(n);
-          continue;
-        }
         const f = await (fh as FileSystemFileHandle).getFile();
         if (n === ID) fp = await f.text();
         else if (SLICE_NAME.test(n) && f.size) s[n] = [f.size, f.lastModified];
       }
-      for (const n of old) await sub.removeEntry(n).catch(() => {});
     } catch {
       continue;
     }

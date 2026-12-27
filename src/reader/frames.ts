@@ -1,12 +1,16 @@
 import { storage } from '../core/store.ts';
-import { withTimeout, idle } from '../core/async.ts';
+import { idle } from '../core/async.ts';
 import { getThumb, forget } from './thumbs.ts';
-import { FRAME_MS, grabFrame, posterFrame } from './grab.ts';
+import { loadPic, picUrl, setPic } from '../ui/pic.ts';
+import { FRAME_MS, frameOf, grabFrames, posterFrame } from './grab.ts';
+import { withMedia } from '../core/medialease.ts';
+import { hasMediaPage, mediaVersion, observeStamp } from '../core/mediasource.ts';
 import { origin } from '../core/virtual.ts';
 import type { Book, MediaBookmark, Page, ThumbRecord } from '../types/model.ts';
+import { background } from '../core/books.ts';
+import { rawMarks } from '../core/markindex.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type { MediaResource } from '../types/provider.ts';
-import type { FrameBlob, FramePlayerLike, FrameTier, ThumbView } from './types.ts';
+import type { FrameBlob, FrameTier, MadeThumb, ThumbView } from './types.ts';
 
 type FrameSlotEl = Element & { _vf?: FrameSlotState };
 interface FrameSlotState {
@@ -22,24 +26,17 @@ interface FrameJob<T = unknown> {
   fn: () => Promise<T>;
   ok: (value: T | typeof BUSY) => void;
   no: (reason: unknown) => void;
+  detach(): void;
 }
 interface ProduceOptions {
   tier?: FrameTier;
   signal?: AbortSignal | null;
+  queued?: () => boolean;
 }
 type ProduceResult = string | null | typeof BUSY;
 
 function firstMark(book: Book, page: Page): MediaBookmark | null {
-  let m: MediaBookmark | null = null;
-  for (const x of book.bookmarks || [])
-    if (
-      x &&
-      x.page === page.name &&
-      Number.isFinite(x.t) &&
-      (!m || x.t! < m.t || (x.t === m.t && x.created < m.created))
-    )
-      m = x as MediaBookmark;
-  return m;
+  return rawMarks(book).mediaMarks(page.name)[0] ?? null;
 }
 const frameSrc = (book: Book, page: Page): string => {
   const m = firstMark(book, page);
@@ -49,24 +46,24 @@ export const frameKey = (book: Book, page: Page): string => {
   const o = page.ref && !Number.isFinite(page.a) && origin(page);
   return o ? o.book.id + ':vt:' + o.page.name : book.id + ':vt:' + page.name;
 };
-const isPosKey = (key: string): boolean => key.slice(key.indexOf(':') + 1).startsWith('vp:');
 
 export const BUSY = Symbol('busy');
 const GAP = 1500;
 const RANK: Record<FrameTier, number> = { point: 0, show: 1, back: 2 };
 export function installFrames(ctx: Ctx): void {
-  const checked = new Set<string>(),
-    missed = new Set<string>(),
-    slots = new Set<FrameSlotEl>(),
+  let checked = new WeakMap<Page, string>(),
+    missed = new WeakMap<Page, string>();
+  const slots = new Set<FrameSlotEl>(),
     queue = new Set<FrameSlotState>();
   let pumping = false;
   addEventListener('focus', () => {
-    checked.clear();
+    checked = new WeakMap();
+    missed = new WeakMap();
+    again((s) => s.state === 'none');
   });
   const markKey = (book: Book, m: MediaBookmark): string =>
     (ctx.marks.thumbKey?.(book, m) as string | undefined) ?? book.id + ':bm:' + m.id;
-  const playing = (): boolean =>
-    ((ctx.player.list() ?? []) as FramePlayerLike[]).some((p) => p.state === 'ready' && !p.el?.paused);
+  const playing = (): boolean => ctx.player.list().some((p) => p.state === 'ready' && !p.el.paused);
   const reading = (): boolean => !!ctx.view.busy();
   const jobs: FrameJob[] = [];
   let draining = false,
@@ -81,17 +78,15 @@ export function installFrames(ctx: Ctx): void {
         fn,
         ok: ok as (value: unknown) => void,
         no,
+        detach: () => signal?.removeEventListener('abort', cancel),
       };
-      signal?.addEventListener(
-        'abort',
-        () => {
-          const i = jobs.indexOf(job);
-          if (i < 0) return;
-          jobs.splice(i, 1);
-          no(abortError());
-        },
-        { once: true },
-      );
+      function cancel(): void {
+        const i = jobs.indexOf(job);
+        if (i >= 0) jobs.splice(i, 1);
+        no(abortError());
+        poke?.();
+      }
+      signal?.addEventListener('abort', cancel, { once: true });
       jobs.push(job);
       poke?.();
       drain();
@@ -125,6 +120,7 @@ export function installFrames(ctx: Ctx): void {
         const wait = await gate(job);
         if (!jobs.includes(job)) continue;
         if (wait === BUSY) {
+          job.detach();
           jobs.splice(jobs.indexOf(job), 1);
           job.ok(BUSY);
           continue;
@@ -139,6 +135,7 @@ export function installFrames(ctx: Ctx): void {
         } catch (e) {
           job.no(e);
         } finally {
+          job.detach();
           lastEnd = performance.now();
         }
       }
@@ -156,94 +153,139 @@ export function installFrames(ctx: Ctx): void {
   function save(book: Book): void {
     if (!ctx.books.has(book.id)) return;
     if (book === ctx.current) ctx.view.hooks.measured?.();
-    else ctx.safe(ctx.persist)(book);
+    else void background([book], ['pages']);
   }
   const changed = (key: string): void => ctx.emit('thumbs', [key]);
   const flights = new Map<string, Promise<ProduceResult>>();
   function produce(book: Book, page: Page, opts: ProduceOptions = {}): Promise<ProduceResult> {
-    if (opts.signal) return produceOnce(book, page, opts);
-    const id = frameKey(book, page) + '|' + (opts.tier ?? 'show');
+    if (opts.signal || opts.queued) return produceOnce(book, page, opts);
+    const id = mediaVersion(book, page) + '|' + frameSrc(book, page) + '|' + (opts.tier ?? 'show');
     let p = flights.get(id);
     if (!p) flights.set(id, (p = produceOnce(book, page, opts).finally(() => flights.delete(id))));
     return p;
   }
-  const fixed = (rec: ThumbRecord | undefined): boolean => !!rec?.blob && rec.stamp == null;
-  async function store(key: string, rec: ThumbRecord): Promise<void> {
-    await storage().thumbs.put(key, rec);
-    forget(key);
-    changed(key);
+  const fixed = (rec: ThumbRecord | undefined): boolean => !!rec?.blob;
+  const knownBad = (book: Book, page: Page): boolean => !!page.vfail && checked.get(page) === mediaVersion(book, page);
+
+  async function shots(
+    book: Book,
+    page: Page,
+    times: readonly number[] | null,
+    size: number,
+    needed: () => boolean,
+  ): Promise<Array<MadeThumb | null>> {
+    const out: Array<MadeThumb | null> = Array(times?.length ?? 1).fill(null);
+    const video = ctx.player
+      .list()
+      .find((p) => p.page === page && p.book === book && p.kind === 'video' && p.state === 'ready')?.el;
+    if (video instanceof HTMLVideoElement && video.readyState >= 2 && !video.seeking) {
+      const targets = times ?? [video.duration * 0.1];
+      const hit = targets.findIndex((t) => Math.abs(video.currentTime - t) < 0.04);
+      if (hit >= 0) {
+        const th = await frameOf(video, { size }).catch(() => null);
+        if (th && (times || !th.dark)) out[hit] = th;
+      }
+    }
+    if (out.every(Boolean) || knownBad(book, page) || !needed()) return out;
+    let version = mediaVersion(book, page);
+    const valid = (): boolean => needed() && version === mediaVersion(book, page);
+    await withMedia(ctx.resolver, { book, page }, { purpose: 'frame', timeout: FRAME_MS }, async (res) => {
+      if (!valid()) throw abortError();
+      const { stamp } = res;
+      observeStamp(page, stamp, ctx);
+      version = mediaVersion(book, page);
+      checked.set(page, version);
+      const markFailed = (): void => {
+        if (!valid() || page.vfail === stamp) return;
+        page.vfail = stamp;
+        save(book);
+      };
+      if (page.vfail === stamp || page.bad === stamp) {
+        markFailed();
+        return;
+      }
+      try {
+        if (times) {
+          const missing = times.filter((_, i) => !out[i]);
+          const results = await grabFrames(res, missing, { size });
+          let n = 0;
+          for (let i = 0; i < out.length; i++) out[i] ??= results[n++];
+        } else out[0] = await posterFrame(res, { size });
+      } catch (e) {
+        if ((e as Error)?.name === 'EncodingError' && !res.pack) markFailed();
+        throw e;
+      }
+      if (!valid()) throw abortError();
+      if (out.some(Boolean) && page.vfail) {
+        delete page.vfail;
+        save(book);
+      }
+    });
+    return out;
+  }
+  async function capture(
+    book: Book,
+    page: Page,
+    tier: 'point' | 'show',
+    size: number,
+    points: () => Promise<readonly number[]>,
+  ): Promise<Array<MadeThumb | null>> {
+    const version = mediaVersion(book, page);
+    const needed = (): boolean => hasMediaPage(ctx.books, book, page) && !ctx.expired(book);
+    const result = await slot(tier, async () => {
+      const times = await points();
+      if (!times.length || !needed() || version !== mediaVersion(book, page)) return [];
+      return shots(book, page, times, size, needed);
+    });
+    return result === BUSY ? [] : result;
   }
   async function produceOnce(
     book: Book,
     page: Page,
-    { tier = 'show', signal = null }: ProduceOptions = {},
+    { tier = 'show', signal = null, queued }: ProduceOptions = {},
   ): Promise<ProduceResult> {
+    if (signal?.aborted) throw abortError();
     const src = frameSrc(book, page),
       m = firstMark(book, page),
-      key = frameKey(book, page),
-      old = await storage().thumbs.get(key);
-    if (fixed(old)) return key;
-    const had = old?.blob ? key : null;
-    if (old?.blob && old.src === src) {
-      if (ctx.books.has(book.id)) await store(key, { blob: old.blob, w: old.w, h: old.h, src });
+      key = frameKey(book, page);
+    const version = mediaVersion(book, page);
+    const needed = (): boolean =>
+      hasMediaPage(ctx.books, book, page) && frameKey(book, page) === key && frameSrc(book, page) === src;
+    const commit = async (shot: Pick<MadeThumb, 'blob' | 'w' | 'h'>): Promise<string | null> => {
+      if (fixed(await storage().thumbs.get(key))) return key;
+      if (!needed()) return null;
+      await storage().thumbs.put(key, { blob: shot.blob, w: shot.w, h: shot.h, src });
+      forget(key);
+      changed(key);
       return key;
-    }
-    const bm = m ? await storage().thumbs.get(markKey(book, m)) : undefined;
-    if (bm?.blob) {
-      if (!ctx.books.has(book.id)) return had;
-      if (!fixed(await storage().thumbs.get(key))) await store(key, { blob: bm.blob, w: bm.w, h: bm.h, src });
-      return key;
-    }
-    if (missed.has(key + '|' + src)) return had;
-    if (page.vfail && checked.has(key)) return had;
-    let f: MediaResource;
-    try {
-      f = await withTimeout(
-        Promise.resolve().then(() => ctx.resolver.openMedia(book, page)),
-        FRAME_MS,
-      );
-    } catch {
-      missed.add(key + '|' + src);
-      return had;
-    }
-    const stamp = f.stamp;
-    checked.add(key);
-    if (page.vfail === stamp || page.bad === stamp) {
-      if (page.vfail !== stamp) {
-        page.vfail = stamp;
-        save(book);
-      }
-      return had;
-    }
+    };
+    const fromMark = async (): Promise<ThumbRecord | undefined> =>
+      m ? storage().thumbs.get(markKey(book, m)) : undefined;
+    if (fixed(await storage().thumbs.get(key))) return key;
+    const bm = await fromMark();
     if (signal?.aborted) throw abortError();
-    return slot<string | null>(
+    if (bm?.blob) return commit(bm);
+    const skip = (): boolean => knownBad(book, page) || missed.get(page) === mediaVersion(book, page) + '|' + src;
+    if (skip()) return null;
+    return slot<ProduceResult>(
       tier,
       async () => {
-        if (!ctx.books.has(book.id)) return null;
         if (fixed(await storage().thumbs.get(key))) return key;
+        const hit = await fromMark();
+        if (hit?.blob) return commit(hit);
+        if (!needed() || version !== mediaVersion(book, page) || skip() || ctx.expired(book)) return null;
+        if (queued && !queued()) return null;
+        if (tier === 'back' && (reading() || playing())) return BUSY;
+        const time = m?.t ?? page.a;
+        let shot: MadeThumb | null;
         try {
-          const shot = m
-            ? await grabFrame(f, m.t)
-            : Number.isFinite(page.a)
-              ? await grabFrame(f, page.a!)
-              : await posterFrame(f);
-          if (fixed(await storage().thumbs.get(key))) return key;
-          if (!ctx.books.has(book.id)) return null;
-          await store(key, { blob: shot.blob, w: shot.w, h: shot.h, src });
-          if (page.vfail) {
-            delete page.vfail;
-            save(book);
-          }
-          return key;
+          [shot] = await shots(book, page, time == null ? null : [time], 320, needed);
         } catch (e) {
-          if ((e as { name?: unknown } | null)?.name === 'TimeoutError') {
-            missed.add(key + '|' + src);
-            return had;
-          }
-          page.vfail = stamp;
-          save(book);
-          return had;
+          if ((e as Error)?.name !== 'AbortError' && needed()) missed.set(page, mediaVersion(book, page) + '|' + src);
+          return null;
         }
+        if (!shot && needed()) missed.set(page, mediaVersion(book, page) + '|' + src);
+        return shot ? commit(shot) : null;
       },
       signal,
     );
@@ -268,38 +310,6 @@ export function installFrames(ctx: Ctx): void {
     return key && key !== BUSY ? getThumb(key) : null;
   }
   const touches = (book: Book, page: Page, keys: readonly string[]): boolean => keys.includes(frameKey(book, page));
-  setTimeout(async () => {
-    try {
-      await idle(5000, 1000);
-      await ctx.disk.turn();
-      for (const k of await storage().thumbs.getAllKeys())
-        if (isPosKey(k)) {
-          await storage().thumbs.delete(k);
-          forget(k);
-        }
-    } catch (e) {
-      console.warn(e);
-    }
-  }, 3000);
-  function put(slot: FrameSlotEl, th: ThumbView): void {
-    const tile = slot.querySelector('.mv-tile');
-    if (!tile) return;
-    let img = tile.querySelector<HTMLImageElement>(':scope>img.mv-frame');
-    if (!img) {
-      img = new Image();
-      img.className = 'mv-frame';
-      img.alt = '';
-      img.draggable = false;
-      img.decoding = 'async';
-      tile.prepend(img);
-    }
-    if (img.src !== th.url) img.src = th.url;
-    tile.classList.add('framed');
-  }
-  function clear(slot: FrameSlotEl): void {
-    slot.querySelector('.mv-tile>img.mv-frame')?.remove();
-    slot.querySelector('.mv-tile')?.classList.remove('framed');
-  }
   async function pump(): Promise<void> {
     if (pumping) return;
     pumping = true;
@@ -309,17 +319,18 @@ export function installFrames(ctx: Ctx): void {
         const s = [...queue].find((s) => s.visible);
         if (!s) break;
         queue.delete(s);
-        const key = await produce(s.book, s.page, { tier: 'show' }).catch(() => null);
-        if (s.slot._vf !== s) continue;
+        const queued = (): boolean => s.visible && s.slot.isConnected && s.slot._vf === s;
+        const version = mediaVersion(s.book, s.page);
+        const key = await produce(s.book, s.page, { tier: 'show', queued }).catch(() => null);
+        if (!queued()) continue;
+        if (!key && version !== mediaVersion(s.book, s.page)) {
+          queue.add(s);
+          continue;
+        }
         const th = key && key !== BUSY ? await getThumb(key).catch(() => null) : null;
         if (s.slot._vf !== s) continue;
-        if (th) {
-          put(s.slot, th);
-          s.state = 'shown';
-        } else {
-          clear(s.slot);
-          s.state = 'none';
-        }
+        void loadPic(s.slot, th?.url);
+        s.state = th ? 'shown' : 'none';
       }
     } finally {
       pumping = false;
@@ -328,13 +339,7 @@ export function installFrames(ctx: Ctx): void {
   function show(slot: FrameSlotEl, book: Book, page: Page, visible: boolean): void {
     const src = frameKey(book, page);
     let s = slot._vf;
-    if (
-      s &&
-      s.book === book &&
-      s.page === page &&
-      s.src === src &&
-      (s.state !== 'shown' || slot.querySelector('.mv-tile.framed'))
-    ) {
+    if (s && s.book === book && s.page === page && s.src === src && (s.state !== 'shown' || picUrl(slot))) {
       s.visible = visible;
       if (visible && s.state === 'wait') {
         queue.add(s);
@@ -345,7 +350,7 @@ export function installFrames(ctx: Ctx): void {
     const old = slot._vf;
     s = slot._vf = { slot, book, page, src, visible, state: 'load' };
     slots.add(slot);
-    if (!old || old.book !== book || old.page !== page) clear(slot);
+    if (!old || old.book !== book || old.page !== page) setPic(slot, null);
     (async () => {
       const m = firstMark(book, page),
         key = src,
@@ -354,9 +359,8 @@ export function installFrames(ctx: Ctx): void {
       if (rec?.blob) th = await getThumb(key);
       if (!th && m) th = await getThumb(markKey(book, m));
       if (slot._vf !== s) return;
-      if (th) put(slot, th);
-      else if (page.vfail && checked.has(key)) clear(slot);
-      if (fixed(rec) || (!th && page.vfail && checked.has(key))) {
+      if (th || knownBad(book, page)) void loadPic(slot, th?.url);
+      if (fixed(rec) || (!th && knownBad(book, page))) {
         s.state = th ? 'shown' : 'none';
         return;
       }
@@ -381,6 +385,5 @@ export function installFrames(ctx: Ctx): void {
     }
   }
   ctx.on('thumbs', (keys) => again((s) => touches(s.book, s.page, keys)));
-  ctx.frames = { show, want, get, cached, quiet, touches, BUSY };
-  ctx.view.hooks.frame = show;
+  ctx.frames = { show, want, get, capture, cached, quiet, touches, BUSY };
 }

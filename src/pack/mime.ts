@@ -29,6 +29,7 @@ const MIME: Record<string, string> = {
   weba: 'audio/webm',
   vtt: 'text/vtt',
   txt: 'text/plain',
+  md: 'text/markdown',
   pdf: 'application/pdf',
 };
 export const mimeOf = (name: string): string | undefined => MIME[extOf(name)];

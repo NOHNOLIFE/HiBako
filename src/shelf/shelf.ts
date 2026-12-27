@@ -1,23 +1,35 @@
+import { setLabel } from '../ui/dom.ts';
+import { libraryBar } from './bar.ts';
+import { shelfDrawer } from './drawer.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, BookId } from '../types/model.ts';
-import type { ShelfView, TileMode } from '../types/prefs.ts';
+import type { Book, BookId, SearchHandoff } from '../types/model.ts';
 import type { ShelfViewTab } from './types.ts';
 import type { ShelfCounts, ShelfState } from './state.ts';
 import { extend } from '../core/lang.ts';
-import { $ as byId, say, copy } from '../ui/dom.ts';
-import { listOf } from '../core/reading.ts';
-import { viewButton } from '../ui/viewmode.ts';
+import { $ as byId, say } from '../ui/dom.ts';
+import { onNewWindow } from '../ui/newwin.ts';
+import { edgeRefresh } from '../ui/gesture.ts';
+import { anchorPop } from '../ui/placepop.ts';
+import { isLost } from '../core/status.ts';
+import { inScope, scopeOf } from '../core/shelfdata.ts';
+import { addLooks, lookButton } from '../ui/viewmode.ts';
+import type { LibScope } from '../types/prefs.ts';
 import { install as sorting } from './sort.ts';
 import { install as covers } from './covercache.ts';
 import { install as filter } from './filter.ts';
 import { install as layout } from './layout.ts';
 import { install as cards } from './card.ts';
+import { install as kinds } from './kinds.ts';
+import { install as bookDetail } from './bookdetail.ts';
+import { install as sources } from './sources.ts';
 import { install as cardActions } from './actions.ts';
-import { install as select } from './select.ts';
 import { install as bulk } from './bulk.ts';
+import { install as addShelf } from './addshelf.ts';
 import { install as filterbar } from './filterbar.ts';
 import { install as presets } from './presets.ts';
 import { install as shelfSets } from './shelfsets.ts';
+import { install as randomBooks } from './random.ts';
+import { tabMenu } from './tabmenu.ts';
 import { install as tags } from './tags.ts';
 import { install as restore } from './restore.ts';
 import { install as addDialog } from './add.ts';
@@ -26,43 +38,65 @@ import { install as exportDialog } from './export.ts';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => byId(id) as T;
 
 extend({
-  storageHigh: [
-    'Browser storage is {p}% full. Delete records of books you no longer need (covers and bookmark thumbnails take most of the space).',
-    '浏览器存储空间已用 {p}%，建议删除不再需要的旧书记录（主要占用来自封面和书签缩略图）。',
-    'ブラウザーの保存領域が {p}% 使用されています。不要になった本の記録を削除してください（主に表紙としおりのサムネイルが容量を使います）。',
-    '브라우저 저장 공간이 {p}% 찼습니다. 더 이상 필요 없는 책 기록을 삭제하세요(표지와 책갈피 썸네일이 대부분을 차지합니다).',
+  storageHigh: ['Storage {p}% full', '存储已用 {p}%', '保存領域 {p}% 使用中', '저장 공간 {p}% 사용'],
+  storageHighTip: [
+    'Delete records of books you no longer need; covers and bookmark thumbnails take most of the space.',
+    '可删除不再需要的旧书记录，占用主要来自封面和书签缩略图。',
+    '不要になった本の記録を削除してください。主に表紙としおりのサムネイルが容量を使います。',
+    '더 이상 필요 없는 책 기록을 삭제하세요. 표지와 책갈피 썸네일이 대부분을 차지합니다.',
   ],
   emptyShelf: [
-    'Your shelf is empty. Click Add, or drop a folder into the window.',
-    '书架还是空的。点「添加」选择文件夹，或把文件夹拖进窗口。',
-    '本棚は空です。「追加」を押すか、フォルダーをウィンドウにドロップしてください。',
-    '책장이 비어 있습니다. 「추가」를 누르거나 폴더를 창에 끌어다 놓으세요.',
+    'This shelf is empty. Drop a folder into the window, or move books here from the Library tab.',
+    '当前书架是空的。把文件夹拖进窗口，或在「书库」页签把书上架。',
+    'この本棚は空です。フォルダーをウィンドウにドロップするか、「ライブラリ」タブから本を移してください。',
+    '이 책장은 비어 있습니다. 폴더를 창에 끌어다 놓거나 「서고」 탭에서 책을 옮기세요.',
   ],
   noBooks: ['No matching books', '没有符合条件的书', '該当する本がありません', '일치하는 책 없음'],
   emptyLibrary: [
-    'The library is empty. Books you aren’t reading now can be kept here: choose “Move to library” on a book.',
-    '书库是空的。暂时不读的书可以放这里：在书上选「移入书库」。',
-    'ライブラリは空です。今は読まない本をここに置けます。本の「ライブラリへ移動」を選んでください。',
-    '서고가 비어 있습니다. 지금 읽지 않는 책을 여기에 둘 수 있습니다. 책에서 「서고로 이동」을 선택하세요.',
+    'No books here. Drop a folder into the window to add some.',
+    '这里还没有书。把文件夹拖进窗口就能添加。',
+    'ここにはまだ本がありません。フォルダーをウィンドウにドロップすると追加できます。',
+    '여기에는 아직 책이 없습니다. 폴더를 창에 끌어다 놓으면 추가됩니다.',
   ],
-  emptyExpired: ['No missing books', '没有过期书籍', '見つからない本はありません', '찾을 수 없는 책이 없습니다'],
+  emptyExpired: ['No missing books', '没有失效书籍', '見つからない本はありません', '찾을 수 없는 책이 없습니다'],
+  emptyArchive: ['No archived books', '没有归档的书', 'アーカイブした本はありません', '보관한 책이 없습니다'],
+  scopeLibrary: ['Library: not archived', '书库：未归档', 'ライブラリ：未アーカイブ', '서고: 보관 안 함'],
+  scopeArchive: ['Library: archived', '书库：归档', 'ライブラリ：アーカイブ済み', '서고: 보관됨'],
+  scopeAll: ['Library: all', '书库：全部', 'ライブラリ：すべて', '서고: 전체'],
+  scopeOptLibrary: ['Not archived', '未归档', '未アーカイブ', '보관 안 함'],
+  scopeOptArchive: ['Archived', '归档', 'アーカイブ済み', '보관됨'],
+  scopeOptAll: ['All', '全部', 'すべて', '전체'],
+  tabArchive: ['Library · Archived', '书库 · 归档', 'ライブラリ · アーカイブ済み', '서고 · 보관됨'],
+  tabAll: ['Library · All', '书库 · 全部', 'ライブラリ · すべて', '서고 · 전체'],
 });
+const SCOPES: ReadonlyArray<{ value: LibScope; icon: string; label: string; opt: string; tab: string }> = [
+  { value: 'library', icon: 'store', label: 'scopeLibrary', opt: 'scopeOptLibrary', tab: 'viewLibrary' },
+  { value: 'archive', icon: 'archive', label: 'scopeArchive', opt: 'scopeOptArchive', tab: 'tabArchive' },
+  { value: 'all', icon: 'all', label: 'scopeAll', opt: 'scopeOptAll', tab: 'tabAll' },
+];
 
-export function install(ctx: Ctx): void {
+export function install(ctx: Ctx, search: SearchHandoff | null = null): void {
   const { books, t, fmt, make, icon, safe, get, put } = ctx,
     holder = $('books');
   const shelf = ctx.shelf as HTMLDialogElement;
-  ctx.prefs.add('shelfDisplay', 'fill');
-  ctx.prefs.add('shelfView', 'shelf');
+  const bar = libraryBar(ctx, holder);
+  addLooks(ctx, 'lookLibrary');
+  const display = ['shelfTitles', 'shelfProgress'] as const;
+  for (const pref of display) ctx.prefs.add(pref, true);
+  function syncDisplay() {
+    for (const pref of display) holder.classList.toggle('hide-' + pref, !get(pref));
+  }
+  ctx.prefs.add('shelfView', 'shelf', true);
+  ctx.prefs.add('libScope', 'library', true);
   ctx.prefs.add('shelfPanel', false);
-  ctx.prefs.add('shelfFilter');
-  const S = { draw } as ShelfState;
+  ctx.prefs.add('shelfFilter', undefined, true);
+  const S = { draw, syncDrawer: () => bar.syncDrawer(), showBar: () => bar.show(true) } as ShelfState;
   const escapes: Array<(e: KeyboardEvent) => boolean> = [];
   S.onEscape = (fn) => escapes.push(fn);
   window.addEventListener(
     'keydown',
     (e) => {
-      if (e.key !== 'Escape' || !shelf.open) return;
+      if (e.key !== 'Escape' || !shelf.open || shelf.inert || document.querySelector('dialog:modal')) return;
       if (escapes.some((fn) => fn(e))) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -70,6 +104,19 @@ export function install(ctx: Ctx): void {
     },
     true,
   );
+  window.addEventListener('keydown', (e) => {
+    if (
+      e.key !== 'Escape' ||
+      !shelf.open ||
+      shelf.inert ||
+      e.defaultPrevented ||
+      document.querySelector('dialog:modal')
+    )
+      return;
+    e.preventDefault();
+    if (ctx.route.base() !== 'library') ctx.route.back();
+    else shelf.close();
+  });
   S.changed = (reason?: string) => {
     draw(reason);
     ctx.emit('books');
@@ -88,35 +135,92 @@ export function install(ctx: Ctx): void {
       draw(soonReason);
     });
   };
-  S.view = get('shelfView');
-  if (!['shelf', 'library', 'all'].includes(S.view)) S.view = 'shelf';
-  let lastList = S.view as ShelfView;
-  ctx.listView = () => listOf(S.view, lastList);
+  S.view = get('shelfView') === 'library' ? 'library' : 'shelf';
+  S.scope = scopeOf(get('libScope'));
   sorting(ctx, S);
   covers(ctx, S);
-  filter(ctx, S);
+  filter(ctx, S, search);
   layout(ctx, S);
   cards(ctx, S);
+  kinds(ctx, S);
+  bookDetail(ctx, S);
+  sources(ctx, S);
   cardActions(ctx, S);
-  select(ctx, S);
-  const viewBtn = viewButton(ctx, $('layoutBtn'), {
-    mode: () => S.viewMode,
-    change(m: TileMode) {
-      S.setViewMode(m);
-      put('shelfDisplay', m);
-      draw('layout');
-    },
+  const viewBtn = lookButton(ctx, () => 'lookLibrary', { button: $<HTMLButtonElement>('layoutBtn') });
+  ctx.on('look', (key) => {
+    if (key !== 'lookLibrary') return;
+    S.setLook();
+    draw('layout');
   });
-  const { grid, empty, nodes } = S;
-  let introTimer = 0;
+  const libTab = $('libTab'),
+    scopePop = $('scopePop');
+  function setScope(v: LibScope): void {
+    scopePop.hidePopover();
+    if (S.view !== 'library') setView('library');
+    if (v === S.scope) return;
+    S.scope = v;
+    put('libScope', v);
+    ctx.emit('shelfview');
+    draw('view');
+  }
+  function drawScope(): void {
+    const cur = SCOPES.find((x) => x.value === S.scope)!;
+    $('libName').textContent = t(cur.tab);
+    setLabel(libTab, t(cur.label));
+    if (scopePop.matches(':popover-open')) drawScopeMenu();
+    else
+      for (const b of scopePop.querySelectorAll<HTMLElement>('[data-scope]'))
+        b.setAttribute('aria-pressed', String(b.dataset.scope === S.scope));
+  }
+  function drawScopeMenu(): void {
+    const n: Record<LibScope, number> = { library: 0, archive: 0, all: 0 };
+    for (const b of books.values()) for (const s of SCOPES) if (inScope(b, s.value)) n[s.value]++;
+    scopePop.replaceChildren(
+      ...SCOPES.map((s) => {
+        const b = make('button', 'cm-item');
+        b.dataset.scope = s.value;
+        b.setAttribute('aria-pressed', String(s.value === S.scope));
+        b.append(
+          icon(s.icon),
+          make('span', '', t(s.opt)),
+          make('small', 'scope-n', fmt('setBooks', { n: n[s.value] })),
+        );
+        b.onclick = () => setScope(s.value);
+        return b;
+      }),
+    );
+  }
+  S.toggleScope = tabMenu(libTab, scopePop);
+  scopePop.addEventListener('beforetoggle', (e) => {
+    if ((e as ToggleEvent).newState === 'open') drawScopeMenu();
+  });
+  anchorPop(libTab, scopePop);
+  ctx.on('lang', drawScope);
+  onNewWindow((target) => {
+    const scopeBtn = target.closest<HTMLElement>('#scopePop [data-scope]');
+    if (scopeBtn && scopePop.contains(scopeBtn)) {
+      const scope = scopeOf(scopeBtn.dataset.scope);
+      return { el: scopeBtn, kind: 'window', run: () => ctx.openWindow({ openShelf: { view: 'library', scope } }) };
+    }
+    const views = $('views');
+    if (views.contains(target) && !target.closest('.tab-chev')) {
+      const tab = target.closest<HTMLElement>('[data-view]');
+      const view = tab?.dataset.view as ShelfViewTab | undefined;
+      if (tab && (view === 'shelf' || view === 'library' || view === 'expired'))
+        return {
+          el: tab,
+          kind: 'window',
+          run: () => ctx.openWindow({ openShelf: { view, ...(view === 'library' ? { scope: S.scope } : {}) } }),
+        };
+    }
+    return null;
+  });
+  const { empty, nodes } = S;
   const filtered = (...a: Parameters<ShelfState['filtered']>) => S.filtered(...a);
   const filtering = () => S.filtering();
   const drawFilterUI = () => S.drawFilterUI();
-  const drawBulk = (...a: Parameters<ShelfState['drawBulk']>) => S.drawBulk(...a);
   const clearFilters = () => S.clearFilters();
-  const mark = (...a: Parameters<ShelfState['mark']>) => S.mark(...a);
   const drawSortBtn = () => S.drawSortBtn();
-  const place = (...a: Parameters<ShelfState['place']>) => S.place(...a);
   const setActive = (...a: Parameters<ShelfState['setActive']>) => S.setActive(...a);
   const flushFilter = () => S.flushFilter();
 
@@ -127,28 +231,31 @@ export function install(ctx: Ctx): void {
       if (reason === 'update') reason = soonReason;
     }
     if (!shelf.open) return;
-    if (reason === 'open') {
-      safe(checkStorage)();
-      S.attachPeek();
-    }
+    if (reason === 'open') safe(checkStorage)();
     S.freshProgress();
-    const counts: ShelfCounts = { shelf: 0, library: 0, all: 0, expired: 0 },
+    const counts: ShelfCounts = { shelf: 0, library: 0, expired: 0 },
       gone = new Set<Book>();
     for (const b of books.values()) {
-      if (ctx.expired(b)) {
+      if (isLost(b)) {
         gone.add(b);
         counts.expired++;
-      } else {
-        counts.all++;
-        counts[b.place === 'library' ? 'library' : 'shelf']++;
       }
+      if (inScope(b, S.scope)) counts.library++;
     }
-    if (S.view === 'expired' && !counts.expired) S.view = 'shelf';
+    for (const id of ctx.shelves.ids()) if (books.has(id)) counts.shelf++;
+    const back = S.view === 'expired' && !counts.expired;
+    if (back) {
+      S.view = 'shelf';
+      put('shelfView', S.view);
+      S.reveal = undefined;
+    }
+    drawScope();
     for (const tab of $('views').querySelectorAll<HTMLElement>('[data-view]')) {
       const v = tab.dataset.view as ShelfViewTab;
       tab.setAttribute('aria-selected', String(v === S.view));
-      tab.tabIndex = v === S.view ? 0 : -1;
-      (tab.querySelector('.count') as HTMLElement).textContent = String(counts[v] || '');
+      tab.dataset.count = String(counts[v] || '');
+      const n = tab.querySelector<HTMLElement>('.count');
+      if (n) n.textContent = String(counts[v] || '');
       if (v === 'expired') tab.hidden = !counts.expired;
     }
     const before = S.shown,
@@ -156,14 +263,12 @@ export function install(ctx: Ctx): void {
       hadFocus = holder.contains(document.activeElement) || document.activeElement === document.body;
     S.shown = filtered((b) => gone.has(b));
     if (reason === 'open') S.clearPicks();
-    S.prunePicks();
-    $('shelfCount').textContent = filtering() ? S.shown.length + ' / ' + counts[S.view] : '';
+    S.place();
+    $('shelfCount').textContent = filtering() ? S.shown.length + ' / ' + counts[S.view] : String(S.shown.length);
     $('expiredHint').hidden = S.view !== 'expired';
     drawFilterUI();
-    drawBulk(counts);
-    for (const [id, el] of nodes)
+    for (const id of nodes.keys())
       if (!books.has(id)) {
-        el.remove();
         nodes.delete(id);
       }
     empty.hidden = !!S.shown.length;
@@ -177,9 +282,13 @@ export function install(ctx: Ctx): void {
           t(
             filteredOut
               ? 'noBooks'
-              : (({ library: 'emptyLibrary', expired: 'emptyExpired' } as Partial<Record<ShelfViewTab, string>>)[
-                  S.view
-                ] ?? 'emptyShelf'),
+              : S.view === 'library'
+                ? S.scope === 'archive'
+                  ? 'emptyArchive'
+                  : 'emptyLibrary'
+                : S.view === 'expired'
+                  ? 'emptyExpired'
+                  : 'emptyShelf',
           ),
         ),
       );
@@ -191,14 +300,16 @@ export function install(ctx: Ctx): void {
         empty.append(add);
       }
       if (filteredOut && filtering()) {
-        const c = make('button', '', t('clearFilters'));
+        const c = make('button', 'primary');
         c.type = 'button';
+        c.append(icon('filter-x'), make('span', '', t('clearFilters')));
         c.onclick = () => clearFilters();
         empty.append(c);
       }
     }
     const ids = new Set(S.shown.map((b) => b.id)),
-      cur = ctx.current && ids.has(ctx.current.id) ? ctx.current.id : null;
+      anchor = S.reveal ?? ctx.current?.id,
+      cur = anchor && ids.has(anchor) ? anchor : null;
     let target: BookId | null | undefined = S.activeId,
       scroll: 'center' | 'nearest' | null = null,
       focus = false;
@@ -222,61 +333,54 @@ export function install(ctx: Ctx): void {
       scroll = 'nearest';
       focus = hadFocus;
     }
-    if (reason === 'open') {
-      grid.classList.add('intro');
-      clearTimeout(introTimer);
-      introTimer = setTimeout(() => grid.classList.remove('intro'), 900);
-    }
-    const was = S.activeId == null ? undefined : nodes.get(S.activeId);
-    S.activeId = target ?? null;
-    if (was && was.dataset.id !== S.activeId) mark(was, false);
     viewBtn.sync();
+    syncDisplay();
+    S.syncDrawer();
     if (reason === 'open' || reason === 'update' || reason === 'sort') S.drawSets();
     drawSortBtn();
-    place((reason === 'update' || reason === 'layout') && before.length > 0);
-    setActive(S.activeId, { focus, scroll });
+    setActive(target ?? null, { focus, scroll });
+    edgeRefresh();
+    if (back) ctx.emit('shelfview');
   }
   bulk(ctx, S);
+  addShelf(ctx, S);
   $('views').onclick = (e) => {
     const tab = (e.target as Element).closest<HTMLElement>('[data-view]');
     if (!tab) return;
+    const menu = { shelf: S.toggleSets, library: S.toggleScope }[tab.dataset.view as 'shelf' | 'library'];
+    if (menu && (tab.dataset.view === S.view || (e.target as Element).closest('.tab-chev'))) {
+      menu();
+      return;
+    }
     if (tab.dataset.view === S.view) {
       shelf.close();
       return;
     }
     setView(tab.dataset.view as ShelfViewTab);
   };
-  function setView(view: ShelfViewTab): void {
-    if (view === S.view) return;
+  function setView(view: ShelfViewTab, reveal?: BookId): void {
+    if (view === S.view && !reveal) return;
     S.view = view;
-    S.clearPicks();
-    if (S.view !== 'expired') {
-      lastList = S.view;
-      put('shelfView', S.view);
-    }
+    S.reveal = reveal;
+    if (S.view !== 'expired') put('shelfView', S.view);
     draw('view');
     ctx.emit('shelfview');
   }
   ctx.shelfGo = setView;
-  $('views').onkeydown = (e) => {
-    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-    const tabs = [...$('views').querySelectorAll<HTMLElement>('[data-view]:not([hidden])')],
-      i = tabs.findIndex((x) => x.dataset.view === S.view);
-    const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
-    if (next.dataset.view !== S.view) next.click();
-    next.focus();
+  ctx.shelfAnchor = () => {
+    if (S.view === 'expired' && S.activeId) return S.activeId;
+    for (const book of books.values()) if (isLost(book)) return book.id;
+    return null;
   };
   filterbar(ctx, S);
   presets(ctx, S);
   shelfSets(ctx, S);
-  shelf.addEventListener('close', () => {
-    flushFilter();
-    if (!shelf.open) grid.classList.remove('intro');
-  });
+  randomBooks(ctx, S, bar.keys);
+  shelfDrawer(ctx, S, bar.keys, syncDisplay);
+  shelf.addEventListener('close', flushFilter);
   ctx.drawShelf = draw;
   ctx.shelfView = () => S.view;
   ctx.clearFilters = clearFilters;
-  ctx.actions.copy = () => copy(filtered().map(ctx.title).join('\n'));
 
   tags(ctx, S);
   restore(ctx, S);
@@ -304,9 +408,10 @@ export function install(ctx: Ctx): void {
     warn.hidden = !high;
     if (high) {
       warn.textContent = fmt('storageHigh', { p: pct });
+      warn.dataset.tip = t('storageHighTip');
       if (!storageWarned && !shelf.open) {
         storageWarned = true;
-        say(fmt('storageHigh', { p: pct }), 12000);
+        say(warn.textContent + ' · ' + warn.dataset.tip, 12000);
       }
     }
     return storageInfo;

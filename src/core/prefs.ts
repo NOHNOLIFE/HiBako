@@ -1,16 +1,29 @@
+import type { ReadingAnchor } from '../types/model.ts';
+import type { ReadingPosKey } from '../types/prefs.ts';
+import type { UserCommit } from '../types/storage.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { WindowHost } from '../types/platform.ts';
 import type { PrefAccess, PrefKey, PrefRegistry, PrefSchema, UserDataKey, UserDataSchema } from '../types/prefs.ts';
 import { isFrozen, storage } from './store.ts';
 import { emit } from './events.ts';
-type PrefsCtx = Pick<Ctx, 'sayKey' | 'flush' | 'hold' | 'reloadOthers'>;
+type PrefsCtx = Pick<Ctx, 'sayKey'>;
 let ctx: PrefsCtx, host: Pick<WindowHost, 'reload'>;
 export const prefix = 'mv2:';
 const keys = new Set<string>(),
   wild: string[] = [],
   synced = new Map<string, ((value: unknown) => void) | null>(),
   defaults = new Map<string, unknown>(),
-  own = new Map<string, unknown>();
+  own = new Map<string, unknown>(),
+  mirrored = new Set<string>();
+const VIEW = prefix + 'view:';
+const viewOf = (key: string): unknown => {
+  try {
+    const s = storage().session.get(VIEW + key);
+    return s === null ? undefined : JSON.parse(s);
+  } catch {
+    return undefined;
+  }
+};
 export const runtime = new Set<string>();
 const PLAY = 'play';
 let play: Record<string, unknown> | null = null;
@@ -39,8 +52,9 @@ export const prefs: PrefRegistry = {
     own.delete(key);
     return prefs;
   },
-  add(key: string, def?: unknown) {
+  add(key: string, def?: unknown, view?: boolean) {
     register(key, def);
+    if (view) mirrored.add(key);
     return prefs;
   },
   runtime(key: string, def?: unknown) {
@@ -52,8 +66,8 @@ export const prefs: PrefRegistry = {
   save() {
     if (isFrozen()) return;
     try {
+      for (const k of mirrored) if (own.has(k)) storage().kv.set(prefix + k, JSON.stringify(own.get(k)));
       storage().kv.set(prefix + PLAY, JSON.stringify(mine()));
-      emit('kv', PLAY);
     } catch {
       ctx.sayKey('storage');
     }
@@ -61,6 +75,7 @@ export const prefs: PrefRegistry = {
   has: (key: string) => keys.has(key),
 };
 
+export function get(key: ReadingPosKey): ReadingAnchor | null;
 export function get<K extends PrefKey>(key: K): PrefSchema[K];
 export function get<K extends UserDataKey>(key: K, fallback: UserDataSchema[K]): UserDataSchema[K];
 export function get<K extends PrefKey>(key: K, fallback: PrefSchema[K]): PrefSchema[K];
@@ -68,11 +83,22 @@ export function get(key: string, ...rest: unknown[]): unknown {
   const otherwise = rest.length ? rest[0] : (defaults.get(key) ?? null);
   if (runtime.has(key)) return mine()[key] ?? otherwise;
   if (own.has(key)) return own.get(key) ?? otherwise;
+  if (mirrored.has(key)) {
+    const v = viewOf(key);
+    if (v !== undefined) {
+      own.set(key, v);
+      return v ?? otherwise;
+    }
+  }
   let value: unknown = null;
   try {
     value = JSON.parse(storage().kv.get(prefix + key) ?? 'null');
   } catch {}
   if (layout(key)) own.set(key, value);
+  if (mirrored.has(key))
+    try {
+      storage().session.set(VIEW + key, JSON.stringify(value));
+    } catch {}
   return value ?? otherwise;
 }
 export function put<K extends PrefKey>(key: K, value: PrefSchema[K]): void;
@@ -82,11 +108,14 @@ export function put(key: string, value: unknown): void {
   if (runtime.has(key)) {
     mine()[key] = value;
     prefs.save();
+    emit('kv', key);
     return;
   }
   if (layout(key)) own.set(key, value);
   try {
-    storage().kv.set(prefix + key, JSON.stringify(value));
+    const text = JSON.stringify(value);
+    storage().kv.set(prefix + key, text);
+    if (mirrored.has(key)) storage().session.set(VIEW + key, text);
     emit('kv', key);
   } catch {
     ctx.sayKey('storage');
@@ -102,6 +131,7 @@ export function dropKey(key: PrefKey | UserDataKey | string): void {
   own.delete(key);
   try {
     storage().kv.remove(prefix + key);
+    if (mirrored.has(key)) storage().session.remove(VIEW + key);
     emit('kv', key);
   } catch {
     ctx.sayKey('storage');
@@ -110,13 +140,38 @@ export function dropKey(key: PrefKey | UserDataKey | string): void {
 const _access: Pick<PrefAccess, 'get' | 'put' | 'dropKey'> = { get, put, dropKey };
 void _access;
 
+type DataValue<K extends UserDataKey | ReadingPosKey> = K extends UserDataKey
+  ? UserDataSchema[K]
+  : ReadingAnchor | null;
+
+export function mutateUserData<K extends UserDataKey | ReadingPosKey>(
+  key: K,
+  edit: (stored: unknown) => DataValue<K> | undefined,
+): Promise<UserCommit<DataValue<K> | undefined>> {
+  const full = prefix + key;
+  return storage().library.mutateUserData([full], (values) => {
+    let stored: unknown = null;
+    try {
+      stored = JSON.parse(values.get(full) ?? 'null');
+    } catch {}
+    const next = edit(stored);
+    if (next === undefined) values.delete(full);
+    else values.set(full, JSON.stringify(next));
+    return next;
+  });
+}
+
 export function install(c: PrefsCtx, h: Pick<WindowHost, 'reload'>) {
   ctx = c;
   host = h;
+  storage().onWriteError(() => ctx.sayKey('storage'));
+  storage().library.onCommit((_, changed) => {
+    for (const key of changed) emit('kv', key.slice(prefix.length));
+  });
   storage().kv.onExternalChange((k, newValue) => {
     if (!k?.startsWith(prefix) || isFrozen()) return;
     const key = k.slice(prefix.length);
-    if (layout(key)) return;
+    if (layout(key) || key === PLAY) return;
     let value: unknown = null;
     try {
       value = JSON.parse(newValue ?? 'null');
@@ -132,18 +187,34 @@ export function install(c: PrefsCtx, h: Pick<WindowHost, 'reload'>) {
     emit('storage', key, value);
   });
 }
-export async function resetPrefs() {
-  ctx.flush();
-  await ctx.hold();
+export function dropView(): void {
   try {
-    const { kv, session } = storage();
-    for (const key of kv.keys()) if (key.startsWith(prefix) && isPref(key.slice(prefix.length))) kv.remove(key);
-    session.set(prefix + 'reset', '1');
+    for (const k of mirrored) storage().session.remove(VIEW + k);
+  } catch {}
+}
+export async function resetPrefs() {
+  const store = storage();
+  let committed = false;
+  try {
+    const lease = await store.hold('reset');
+    try {
+      const snapshot = await store.library.readSnapshot(),
+        userData = new Map<string, null>();
+      for (const key of snapshot.userData.keys()) if (isPref(key.slice(prefix.length))) userData.set(key, null);
+      await store.library.applyRestore({ userData }, snapshot, lease.token);
+      committed = true;
+    } finally {
+      await lease.release();
+    }
   } catch {
     ctx.sayKey('storage');
-    ctx.reloadOthers('reset');
-    return;
+  } finally {
+    if (committed) {
+      dropView();
+      try {
+        store.session.set(prefix + 'reset', '1');
+      } catch {}
+      host.reload();
+    }
   }
-  ctx.reloadOthers('reset');
-  host.reload();
 }

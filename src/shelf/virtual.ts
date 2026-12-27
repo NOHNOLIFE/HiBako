@@ -1,10 +1,13 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, BookId, PageName, ReadingAnchor, VirtualBook } from '../types/model.ts';
+import type { Book, PageName, VirtualBook } from '../types/model.ts';
 import type { VirtualCreateOptions, VirtualItemInput } from './types.ts';
 import { extend } from '../core/lang.ts';
 import { t } from '../core/locale.ts';
 import { emit } from '../core/events.ts';
-import { books, persist } from '../core/books.ts';
+import { observePages } from '../core/bookstate.ts';
+import { moveEdit, placement, validRange } from '../core/sequence.ts';
+import { preparePages } from '../reader/bookevents.ts';
+import { books, persist, editVirtual } from '../core/books.ts';
 import { expired } from '../core/status.ts';
 import { newBook } from '../core/normalize.ts';
 import {
@@ -14,79 +17,42 @@ import {
   fullOf,
   lay,
   makePages,
+  newPages,
   insertPages,
-  reorder,
-  removePages,
   settleRefs,
-  referring,
-  dropOrigin,
-  stayAt,
   MANUAL,
 } from '../core/virtual.ts';
+import { makeup } from '../core/stats.ts';
 import { topRank } from './order.ts';
-import { current, reloadView, here } from '../reader/session.ts';
-
-const curBook = () => current as Book | null;
 
 extend({
-  virtualName: ['Virtual book', '虚拟书', '仮想ブック', '가상 책'],
+  virtualName: ['Collection', '收藏夹', 'コレクション', '컬렉션'],
   virtualGone: [
-    'The books this virtual book draws from are unavailable for now. Its content comes back when they do.',
-    '这本虚拟书引用的原书暂时都不可用，原书恢复后内容会自动回来。',
-    'この仮想ブックの元の本は今は使えません。元の本が戻ると中身も戻ります。',
-    '이 가상 책이 참조하는 원본 책을 지금은 사용할 수 없습니다. 원본이 복구되면 내용도 돌아옵니다.',
+    'The books this collection draws from are unavailable for now. Its content comes back when they do.',
+    '这个收藏夹引用的原书暂时都不可用，原书恢复后内容会自动回来。',
+    'このコレクションの元の本は今は使えません。元の本が戻ると中身も戻ります。',
+    '이 컬렉션이 참조하는 원본 책을 지금은 사용할 수 없습니다. 원본이 복구되면 내용도 돌아옵니다.',
   ],
 });
 let ctx: Ctx;
 const list = (): VirtualBook[] => [...books.values()].filter(isVirtual);
 const usable = (orig: Book): boolean => !expired(orig);
-interface Hold {
-  at: ReadingAnchor | null;
-  names: PageName[];
-}
-const hold = (book: Book | null): Hold | null =>
-  book && book === curBook() ? { at: here(), names: book.pages.map((p) => p.name) } : null;
-function reload(book: Book, keep: Hold | null): void {
-  if (book !== curBook()) return;
-  let at = keep?.at ?? null;
-  if (at && keep) {
-    const name = stayAt(
-      keep.names,
-      book.pages.map((p) => p.name),
-      at.name,
-    );
-    at = name == null ? null : name === at.name ? at : { name, f: 0 };
-  }
-  reloadView(at);
-}
-function changed(book: Book, keep: Hold | null): Promise<void> {
-  reload(book, keep);
-  emit('marks', book);
-  ctx.redrawShelf();
-  return persist(book);
+const saves = new WeakMap<Book, Promise<boolean>>();
+function record(book: Book, promise: ReturnType<typeof persist>) {
+  const saved = promise.then((r) => r.ok);
+  saves.set(book, saved);
+  return saved;
 }
 export function settle(): VirtualBook[] {
-  const memo = new Map(),
-    out = [],
-    keep = hold(curBook());
-  for (const v of list()) if (settleRefs(v, usable, memo)) out.push(v);
-  for (const v of out) {
-    reload(v, keep);
-    emit('marks', v);
+  const memo = new Map<Book, boolean>(),
+    out: VirtualBook[] = [];
+  for (const v of list()) {
+    preparePages(v);
+    if (settleRefs(v, usable, memo)) out.push(v);
   }
+  for (const v of out) emit('synced', v, ['pages']);
   if (out.length) ctx.redrawShelf();
   return out;
-}
-export function affected(del: readonly Book[]): VirtualBook[] {
-  const gone = new Set(del),
-    ids = del.filter((b) => !isVirtual(b)).map((b) => b.id);
-  return list().filter((v) => !gone.has(v) && ids.some((id) => referring([v], id).length));
-}
-export function dropOrigins(id: BookId): VirtualBook[] {
-  const keep = hold(curBook()),
-    hit = dropOrigin(list(), id);
-  for (const v of hit) changed(v, keep);
-  return hit;
 }
 function create({ title, items = [], where = 'end' }: VirtualCreateOptions = {}): VirtualBook {
   const book = newBook({
@@ -95,46 +61,59 @@ function create({ title, items = [], where = 'end' }: VirtualCreateOptions = {})
     title: title || t('virtualName'),
     rank: topRank(books.values()),
   });
-  lay(book, insertPages([], makePages(items), where), usable);
+  lay(book, insertPages([], newPages(null, makePages(items)), where), usable);
   books.set(book.id, book);
-  ctx.redrawShelf();
-  emit('books');
-  persist(book);
+  emit('tally', 'collect', makeup(book.pages));
+  record(book, persist(book));
+  ctx.shelves.front([book]);
   return book;
 }
-function append(book: Book, items: readonly VirtualItemInput[], where: 'start' | 'end' = 'end') {
+function insert(book: Book, items: readonly VirtualItemInput[], at: number | 'start' | 'end') {
   if (!isVirtual(book)) throw new TypeError('not a virtual book');
-  const add = makePages(items);
-  if (!add.length) return add;
-  const keep = hold(book);
-  lay(book, insertPages(fullOf(book), add, where), usable);
-  changed(book, keep);
-  return add;
+  const pages = newPages(book, makePages(items));
+  if (pages.length) {
+    record(book, editVirtual(book, { kind: 'insert', pages, before: placement(book, at) }));
+    emit('tally', 'collect', makeup(pages));
+  }
+  return pages;
 }
-function move(book: Book, names: readonly PageName[], at: number | 'start' | 'end'): void {
-  if (!isVirtual(book) || !names.length) return;
-  const keep = hold(book);
-  lay(book, reorder(fullOf(book), book.pages, names, at), usable);
-  changed(book, keep);
+function move(book: Book, names: readonly PageName[], at: number | 'start' | 'end') {
+  if (isVirtual(book) && names.length) record(book, editVirtual(book, moveEdit(book, names, at)));
 }
 function remove(book: Book, names: Iterable<PageName>): number {
   if (!isVirtual(book)) return 0;
-  const keep = hold(book),
-    n = removePages(book, names);
-  if (n) changed(book, keep);
-  return n;
+  const selected = new Set(names),
+    gone = fullOf(book)
+      .filter((p) => selected.has(p.name))
+      .map((p) => p.name);
+  if (gone.length) record(book, editVirtual(book, { kind: 'remove', names: gone }));
+  return gone.length;
 }
 export function install(c: Ctx): void {
   ctx = c;
-  ctx.virtual = { is: isVirtual, list, originOf, lost: lostCount, create, append, move, remove, settle };
+  observePages(preparePages, (book, names) => {
+    const map = new Map(names.map((n) => [n, null]));
+    ctx.media.queue.remap(book.id, map);
+  });
+  ctx.virtual = {
+    is: isVirtual,
+    list,
+    originOf,
+    lost: lostCount,
+    create,
+    insert,
+    append: (book, items, where = 'end') => insert(book, items, where),
+    move,
+    remove,
+    settle,
+    saved: (book) => saves.get(book) ?? Promise.resolve(false),
+    async patch(book, name, { a, b }) {
+      if (!isVirtual(book) || !validRange(a, b) || !fullOf(book).some((p) => p.name === name)) return false;
+      return record(book, editVirtual(book, { kind: 'patch', name, a, b }));
+    },
+  };
   ctx.on('books', settle);
   ctx.on('synced', (book, keys) => {
-    if (!isVirtual(book) || !keys.some((k) => ['pages', 'parked', 'order'].includes(k))) return;
-    const keep = hold(book);
-    if (settleRefs(book, usable)) {
-      reload(book, keep);
-      emit('marks', book);
-      ctx.redrawShelf();
-    }
+    if (book.virtual && keys.includes('pages')) emit('marks', book);
   });
 }

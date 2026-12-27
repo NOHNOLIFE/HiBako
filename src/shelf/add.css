@@ -1,84 +1,90 @@
 #addDialog {
-  width: min(34rem, 94vw);
+  width: var(--dlg-md);
 }
-#addDialog .hint {
-  margin: 0 22px 10px;
-  color: var(--muted);
-  font-size: 13px;
+#addTarget {
+  margin: 0 var(--pad-dlg) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-grp);
+  background: var(--surf-active);
 }
 .add-box {
   position: relative;
   flex: 0 1 auto;
   min-height: 8rem;
-  max-height: min(46vh, 24rem);
-  margin: 0 16px;
+  max-height: var(--list-lg);
+  margin: 0 var(--pad-dlg);
   overflow: auto;
-  border: 1px dashed var(--line2);
-  border-radius: 12px;
-  transition:
-    border-color 0.15s,
-    background-color 0.15s;
+  border: 1px dashed var(--line3);
+  border-radius: var(--r-grp);
+  background: var(--inlay);
 }
 #addDialog.over .add-box {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
 .add-list {
-  display: grid;
-  gap: 2px;
+  position: relative;
   margin: 0;
-  padding: 6px;
+  padding: 0;
   list-style: none;
 }
 .add-item {
+  position: absolute;
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 38px;
-  padding: 0 4px 0 10px;
-  border-radius: 9px;
+  gap: var(--sp-2);
+  min-height: var(--item);
+  padding: 0 var(--sp-1) 0 var(--sp-2);
+  border-radius: var(--r-btn);
 }
 .add-item:hover,
 .add-item:focus-within {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--fill);
 }
-.add-item.dup {
-  animation: add-dup 0.9s var(--ease);
+.add-item.dup::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent-soft);
+  opacity: 0;
+  pointer-events: none;
+  animation: add-dup calc(3 * var(--dur-slow)) var(--ease);
 }
 @keyframes add-dup {
   from {
-    background: var(--accent-soft);
+    opacity: 1;
   }
 }
 .add-type {
   display: grid;
   flex: none;
   place-items: center;
-  color: var(--muted);
+  color: var(--ink-muted);
 }
 .add-type.folder {
   color: var(--accent);
 }
 .add-type .i {
-  width: 18px;
-  height: 18px;
+  width: var(--ico-lg);
+  height: var(--ico-lg);
 }
 .add-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .add-x {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: var(--ctl-xs);
+  height: var(--ctl-xs);
 }
 .add-x .i {
-  width: 16px;
-  height: 16px;
+  width: var(--ico-md);
+  height: var(--ico-md);
 }
 .add-empty {
   position: absolute;
@@ -86,38 +92,23 @@
   display: grid;
   place-items: center;
   margin: 0;
-  padding: 16px;
+  padding: var(--sp-4);
   color: var(--faint);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   text-align: center;
 }
 .add-more {
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 16px 0;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--pad-dlg) 0;
 }
 .add-more button {
-  height: 32px;
-  padding: 0 12px;
-  font-size: 13px;
+  height: var(--ctl-sm);
+  font-size: var(--fs-sm);
 }
 .add-more .i {
-  width: 17px;
-  height: 17px;
-}
-#addDialog footer {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 16px 16px;
-}
-#addOne {
-  height: 30px;
-  padding: 0 12px;
-  font-size: 12.5px;
+  width: var(--ico-lg);
+  height: var(--ico-lg);
 }

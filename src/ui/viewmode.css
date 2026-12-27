@@ -1,0 +1,15 @@
+.look-pop {
+  padding: var(--sp-1) var(--sp-2);
+}
+.look-pop .f-row {
+  gap: var(--sp-4);
+}
+.f-seg-btn > .i {
+  display: block;
+  width: var(--ico-lg);
+  height: var(--ico-lg);
+  margin: auto;
+}
+.f-seg-btn:has(> .i) {
+  padding-inline: var(--sp-2);
+}

@@ -2,6 +2,9 @@ import type { Ctx } from '../types/ctx.ts';
 import type { NavState } from '../core/navstack.ts';
 import { create, note, go, same } from '../core/navstack.ts';
 import { books } from '../core/books.ts';
+import { isLost } from '../core/status.ts';
+import { showExpired, waitAccess } from './access.ts';
+import { remember } from './resume.ts';
 import { shelf } from '../ui/dom.ts';
 
 type NavMark = 'B' | 'M' | 'F';
@@ -11,8 +14,14 @@ export function install(ctx: Ctx): void {
   const stack = create();
   let busy = false;
   const live = (): NavState => {
-    const deck = !!ctx.deck?.on;
-    return { book: ctx.current?.id ?? null, view: !deck && shelfEl.open ? ctx.shelfView() : null, deck };
+    const deck = !!ctx.deck?.on,
+      doc = ctx.doc?.on ? ctx.doc.current : null;
+    return {
+      book: doc?.book ?? ctx.current?.id ?? null,
+      view: shelfEl.open ? ctx.shelfView() : null,
+      deck,
+      doc,
+    };
   };
   const record = (auto = false): void => {
     if (!busy) note(stack, live(), auto || !ctx.started);
@@ -20,15 +29,28 @@ export function install(ctx: Ctx): void {
   const usable = (e: NavState): boolean => {
     if (!e.book) return true;
     const b = books.get(e.book);
-    return !!b && !ctx.expired(b);
+    return !!b && (ctx.expired(b) || !e.doc || b.pages.some((p) => p.name === e.doc!.page));
   };
-  const blocked = (): boolean => [...document.querySelectorAll('dialog[open]')].some((d) => d !== shelfEl);
+  const blocked = (): boolean => !!document.querySelector('dialog:modal');
   function apply(e: NavState): void {
     busy = true;
     try {
-      if (ctx.deck.on && !e.deck) ctx.deck.exit();
       const book = e.book ? (books.get(e.book) ?? null) : null;
-      if ((ctx.current ?? null) !== book) ctx.select(book, { auto: true });
+      if (book && ctx.expired(book)) {
+        if (isLost(book)) showExpired(ctx, book);
+        else {
+          waitAccess(ctx, book, { book: book.id }, () => apply(e));
+          ctx.route.go('reader');
+        }
+        note(stack, live(), true);
+        return;
+      }
+      if (ctx.doc.on && !e.doc) ctx.doc.exit();
+      if (ctx.deck.on && !e.deck) ctx.deck.exit();
+      if (e.doc) {
+        const now = ctx.doc.current;
+        if (now?.book !== e.doc.book || now.page !== e.doc.page) ctx.doc.restore(e.doc);
+      } else if ((ctx.current ?? null) !== book) ctx.select(book, { auto: true });
       if (e.view) {
         if (!shelfEl.open) ctx.actions.shelf();
         ctx.shelfGo(e.view);
@@ -40,7 +62,11 @@ export function install(ctx: Ctx): void {
     note(stack, live(), true);
   }
   function walk(d: number): boolean {
-    if (blocked()) return false;
+    if (busy || blocked()) return false;
+    if (['marks', 'thumbs'].includes(ctx.route.current())) {
+      if (d < 0) ctx.route.back();
+      return d < 0;
+    }
     record(true);
     const now = live(),
       e = go(stack, d, (x) => usable(x) && !same(x, now));
@@ -48,7 +74,30 @@ export function install(ctx: Ctx): void {
     apply(e);
     return true;
   }
-  ctx.nav = { back: () => walk(-1), forward: () => walk(1), note: record };
+  const save = () => remember(ctx);
+  let pending = false;
+  function changed(): void {
+    if (pending) return;
+    pending = true;
+    queueMicrotask(() => {
+      pending = false;
+      save();
+    });
+  }
+  ctx.route.on(changed);
+  ctx.on('shelves', changed);
+  ctx.on('kv', (key) => {
+    if (key === 'playlist') changed();
+  });
+  window.addEventListener('focus', save);
+  ctx.nav = {
+    back: () => walk(-1),
+    forward: () => walk(1),
+    note(auto) {
+      record(auto);
+      changed();
+    },
+  };
 
   const mark = (k: NavMark) => ({ mvNav: k });
   const where = (): NavMark | null => {
@@ -77,10 +126,11 @@ export function install(ctx: Ctx): void {
     }
   });
 
-  ctx.on('select', (book, auto) => record(auto || !book));
-  ctx.on('shelfview', () => record());
+  ctx.on('select', (book, auto) => ctx.nav.note(auto || !book));
+  ctx.on('shelfview', () => ctx.nav.note());
   ctx.on('media', (key) => {
     if (key === 'deck') record();
+    if (key === 'track') changed();
   });
   new MutationObserver(() => record()).observe(shelfEl, { attributes: true, attributeFilter: ['open'] });
 

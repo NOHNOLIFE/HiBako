@@ -1,27 +1,48 @@
-import type { Place } from '../types/model.ts';
-import type { ShelfView } from '../types/prefs.ts';
-
-const LISTS: readonly ShelfView[] = ['shelf', 'library', 'all'];
-export const listOf = (view: unknown, last: unknown = 'shelf'): ShelfView =>
-  LISTS.includes(view as ShelfView)
-    ? (view as ShelfView)
-    : LISTS.includes(last as ShelfView)
-      ? (last as ShelfView)
-      : 'shelf';
-export const inList = (book: { place: Place }, list: ShelfView): boolean => list === 'all' || book.place === list;
+export function planBook<T, R>(
+  list: readonly T[],
+  cur: T | null | undefined,
+  dir: number,
+  pick: (book: T) => R | null,
+  {
+    order,
+    wrap = true,
+    includeCurrent = false,
+  }: {
+    order?: (books: T[]) => T[];
+    wrap?: boolean;
+    includeCurrent?: boolean;
+  } = {},
+): R | null {
+  if (!list.length) return null;
+  const d = dir < 0 ? -1 : 1;
+  let all = list,
+    i = cur == null ? -1 : list.indexOf(cur);
+  const present = i >= 0;
+  if (!present && cur != null && order) {
+    all = order([...list, cur]);
+    i = all.indexOf(cur);
+  }
+  if (i < 0) i = d > 0 ? -1 : all.length;
+  for (let k = 0; k < all.length; k++) {
+    i += d;
+    if (i < 0 || i === all.length) {
+      if (!wrap) break;
+      i = d > 0 ? 0 : all.length - 1;
+    }
+    const book = all[i];
+    if (book === cur && !(present && includeCurrent)) continue;
+    const r = pick(book);
+    if (r != null) return r;
+  }
+  return null;
+}
 export function stepBook<T>(
   list: readonly T[],
   cur: T | null | undefined,
   d: number,
-  order: (l: T[]) => T[] = (l) => l,
+  order?: (l: T[]) => T[],
 ): T | null {
-  if (!list.length) return null;
-  const i = cur ? list.indexOf(cur) : -1;
-  if (i >= 0) return list[(i + d + list.length) % list.length];
-  if (!cur) return d < 0 ? list.at(-1)! : list[0];
-  const all = order([...list, cur]),
-    k = all.indexOf(cur);
-  return all[(k + d + all.length) % all.length];
+  return planBook(list, cur, d, (b) => b, { order });
 }
 export function successor<T>(
   list: readonly T[],
@@ -42,45 +63,5 @@ export function stepWhere<T>(
   ok: (book: T) => boolean,
   order: (l: T[]) => T[] = (l) => l,
 ): T | null {
-  let all = list,
-    i = cur ? list.indexOf(cur) : -1;
-  if (cur && i < 0) {
-    all = order([...list, cur]);
-    i = all.indexOf(cur);
-  }
-  const n = all.length;
-  if (!cur) i = d > 0 ? -1 : n;
-  for (let k = 1; k <= n; k++) {
-    const b = all[(((i + d * k) % n) + n) % n];
-    if (b !== cur && ok(b)) return b;
-  }
-  return null;
-}
-export function around<T>(
-  list: readonly T[],
-  cur: T | null | undefined,
-  n: number,
-  ok: (book: T) => boolean = () => true,
-  order: (l: T[]) => T[] = (l) => l,
-): { prev: T[]; next: T[] } {
-  const walk: [T[], T[]] = [[], []];
-  if (!cur || n <= 0 || !list.length) return { prev: walk[0], next: walk[1] };
-  let all = list,
-    i = list.indexOf(cur);
-  if (i < 0) {
-    all = order([...list, cur]);
-    i = all.indexOf(cur);
-  }
-  const m = all.length;
-  [-1, 1].forEach((d, side) => {
-    for (let k = 1; k < m && walk[side].length < n; k++) {
-      const b = all[(((i + d * k) % m) + m) % m];
-      if (ok(b)) walk[side].push(b);
-    }
-  });
-  const [left, right] = walk.map((l) => new Map(l.map((b, k): [T, number] => [b, k])));
-  return {
-    prev: walk[0].filter((b, k) => !((right.get(b) ?? Infinity) <= k)),
-    next: walk[1].filter((b, k) => !((left.get(b) ?? Infinity) < k)),
-  };
+  return planBook(list, cur, d, (b) => (ok(b) ? b : null), { order });
 }

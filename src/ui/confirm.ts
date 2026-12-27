@@ -5,14 +5,16 @@ import { onClosed, backdropClose } from './dialog.ts';
 import type { ConfirmOptions } from './types.ts';
 
 type Focusable = Element & HTMLOrSVGElement;
+type Choice = 'ok' | 'alternate' | null;
 interface ConfirmBox {
   dialog: HTMLDialogElement;
   text: HTMLParagraphElement;
   no: HTMLButtonElement;
   yes: HTMLButtonElement;
-  done: ((ok: boolean) => void) | null;
+  alternate: HTMLButtonElement;
+  done: ((choice: Choice) => void) | null;
   back: Focusable | null;
-  finish: (v: boolean) => void;
+  finish: (v: Choice) => void;
 }
 
 extend({
@@ -24,6 +26,7 @@ function build(): ConfirmBox {
     text = make('p', 'cf-text'),
     row = make('div', 'cf-actions'),
     no = make('button', 'cf-cancel'),
+    alternate = make('button', 'cf-alt'),
     yes = make('button', 'cf-ok');
   dialog.id = 'confirmBox';
   dialog.setAttribute('role', 'alertdialog');
@@ -37,6 +40,7 @@ function build(): ConfirmBox {
     text,
     no,
     yes,
+    alternate,
     done: null,
     back: null,
     finish(v) {
@@ -50,31 +54,45 @@ function build(): ConfirmBox {
       done(v);
     },
   };
-  yes.onclick = () => b.finish(true);
-  no.onclick = () => b.finish(false);
+  yes.onclick = () => b.finish('ok');
+  alternate.onclick = () => b.finish('alternate');
+  const cancel = () => b.finish(null);
+  no.onclick = cancel;
   dialog.addEventListener('cancel', (e) => {
     e.preventDefault();
-    b.finish(false);
+    cancel();
   });
-  onClosed(dialog, () => b.finish(false));
-  backdropClose(dialog, () => b.finish(false));
+  onClosed(dialog, cancel);
+  backdropClose(dialog, cancel);
   dialog.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key !== 'Enter' || e.isComposing || e.repeat) return;
     e.preventDefault();
-    b.finish(e.target !== no);
+    b.finish(e.target === no ? null : e.target === alternate ? 'alternate' : 'ok');
   });
   return b;
 }
-export function confirm(message: string, { ok, danger = false }: ConfirmOptions = {}): Promise<boolean> {
+export async function confirm(message: string, options?: ConfirmOptions): Promise<boolean> {
+  return (await confirmChoice(message, options)) === 'ok';
+}
+
+export function confirmChoice(
+  message: string,
+  { ok, danger = false, alternate }: ConfirmOptions & { alternate?: string } = {},
+): Promise<Choice> {
   const b = (box ??= build());
-  b.finish(false);
+  b.finish(null);
   const { dialog, text, no, yes } = b;
   return new Promise((resolve) => {
     b.done = resolve;
     b.back = document.activeElement as Focusable | null;
     text.textContent = String(message);
     no.textContent = t('cancel');
+    if (alternate) {
+      b.alternate.textContent = alternate;
+      b.alternate.classList.toggle('danger', danger);
+      yes.before(b.alternate);
+    } else b.alternate.remove();
     yes.textContent = ok ?? t('confirmOk');
     yes.className = 'cf-ok ' + (danger ? 'danger' : 'primary');
     dialog.showModal();

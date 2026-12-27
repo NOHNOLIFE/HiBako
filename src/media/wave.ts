@@ -1,4 +1,4 @@
-interface CaptureMediaElement extends HTMLMediaElement {
+export interface CaptureMediaElement extends HTMLMediaElement {
   captureStream?(): MediaStream;
   mozCaptureStream?(): MediaStream;
 }
@@ -14,14 +14,14 @@ interface AudioTap {
 export interface WaveController {
   kick(): void;
   seen(v: boolean): void;
-  resized(): void;
 }
 type AudioContextSinkOptions = AudioContextOptions & { sinkId?: { type: 'none' } };
-const asHtml = (el: Element): HTMLElement => el as HTMLElement;
 
-const BAR = 6,
-  GAP = 3,
-  CELL = 6,
+const BEAT = 0.55,
+  BINS = 64,
+  PITCH = 7,
+  RISE = 70,
+  FALL = 300,
   QUIET = 1500;
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 const shown = new Set<WaveController>();
@@ -30,14 +30,20 @@ let audio: AudioContext | null = null;
 const io = new IntersectionObserver((es) => {
   for (const e of es) owner.get(e.target)?.seen(e.isIntersecting);
 });
-const ro = new ResizeObserver((es) => {
-  for (const e of es) owner.get(e.target)?.resized();
-});
 const again = (): void => {
   for (const w of [...shown]) w.kick();
 };
 reduce.addEventListener?.('change', again);
 document.addEventListener('visibilitychange', again);
+
+function later(fn: () => void): () => void {
+  if (typeof window.requestIdleCallback === 'function') {
+    const id = window.requestIdleCallback(fn, { timeout: 500 });
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = setTimeout(fn, 50);
+  return () => clearTimeout(id);
+}
 
 function create(): AudioContext | null {
   const opts: readonly (AudioContextSinkOptions | undefined)[] = [{ sinkId: { type: 'none' } }, undefined];
@@ -48,7 +54,16 @@ function create(): AudioContext | null {
   return null;
 }
 
-function tap(el: CaptureMediaElement): AudioTap | null {
+const canTap = (el: CaptureMediaElement): boolean => !!(el.captureStream ?? el.mozCaptureStream);
+function ensureAudio(done: (ok: boolean) => void): () => void {
+  if (audio) {
+    done(true);
+    return () => {};
+  }
+  return later(() => done(!!create()));
+}
+
+function tapMedia(el: CaptureMediaElement): AudioTap | null {
   const ctx = audio;
   if (!ctx) return null;
   let stream: MediaStream | null = null;
@@ -84,13 +99,14 @@ function tap(el: CaptureMediaElement): AudioTap | null {
         const n = out.length;
         if (edges?.length !== n + 1) {
           edges = [];
-          for (let k = 0; k <= n; k++)
-            edges.push(Math.min(data.length - 1, Math.round((60 * (14000 / 60) ** (k / n)) / bin)));
+          for (let k = 0; k <= n; k++) edges.push(Math.min(data.length - 2, (60 * (14000 / 60) ** (k / n)) / bin));
         }
         let loud = 0;
         for (let k = 0; k < n; k++) {
-          let m = 0;
-          for (let j = edges[k]; j <= Math.max(edges[k], edges[k + 1] - 1); j++) m = Math.max(m, data[j]);
+          const mid = (edges[k] + edges[k + 1]) / 2,
+            i = Math.floor(mid);
+          let m = data[i] + (data[i + 1] - data[i]) * (mid - i);
+          for (let j = Math.ceil(edges[k]); j < edges[k + 1]; j++) m = Math.max(m, data[j]);
           loud = Math.max(loud, m);
           out[k] = (m / 255) ** 1.4;
         }
@@ -153,97 +169,137 @@ function noise(): (out: number[], now: number, dt: number) => void {
   };
 }
 
-export function wave(p: WavePlayer, bars: HTMLElement): WaveController {
+export interface Hearing {
+  readonly bars: number[];
+  readonly lit: number;
+  step(now: number, dt: number): boolean;
+  close(): void;
+}
+export function hearing(media: () => CaptureMediaElement, quiet = false, bins = BINS): Hearing {
+  const levels = Array<number>(bins).fill(0),
+    peaks = levels.slice(),
+    bars = levels.slice();
+  let source: AudioTap | null | undefined = undefined,
+    random: ((out: number[], now: number, dt: number) => void) | null = null,
+    pending: (() => void) | null = null,
+    loudAt = -Infinity,
+    floor = 0,
+    peak = 0,
+    lit = 0;
+  function open(): void {
+    const el = media();
+    if (audio) source = tapMedia(el);
+    else if (!canTap(el)) source = null;
+    else
+      pending ??= ensureAudio((ok) => {
+        pending = null;
+        if (!ok) source = null;
+      });
+  }
+  function beat(out: number[], dt: number): void {
+    const loud = out.reduce((a, b) => a + b, 0) / out.length;
+    peak = Math.max(loud, peak - dt * 0.00004);
+    floor = Math.min(loud, floor + dt * 0.00008);
+    const v = (loud - floor) / Math.max(0.1, peak - floor),
+      to = v < BEAT ? 0.5 * (v / BEAT) ** 1.5 : 1;
+    lit += (to - lit) * (1 - Math.exp(-dt / (to > lit ? 35 : 200)));
+  }
+  function shape(dt: number): void {
+    for (let i = 0; i < bins; i++) peaks[i] = Math.max(levels[i], peaks[i] - dt * 0.0001, 0.12);
+    const at = (i: number): number => levels[i] / peaks[i];
+    for (let i = 0; i < bins; i++) {
+      const near = (at(Math.max(0, i - 1)) + 2 * at(i) + at(Math.min(bins - 1, i + 1))) / 4,
+        v = Math.max(0, (near - 0.25) / 0.75) ** 1.3;
+      bars[i] += (v - bars[i]) * (1 - Math.exp(-dt / (v > bars[i] ? RISE : FALL)));
+    }
+  }
+  return {
+    bars,
+    get lit() {
+      return lit;
+    },
+    step(now, dt) {
+      if (source === undefined) open();
+      let live = false,
+        heard = levels;
+      if (source) {
+        const got = levels.slice();
+        if (source.read(got)) loudAt = now;
+        if (quiet || now - loudAt < QUIET) {
+          live = true;
+          heard = got;
+          for (let i = 0; i < bins; i++) levels[i] = Math.max(got[i], levels[i] - dt * 0.0016);
+        }
+      }
+      if (!live) (random ??= noise())(levels, now, dt);
+      beat(heard, dt);
+      shape(dt);
+      return live;
+    },
+    close() {
+      pending?.();
+      pending = null;
+      source?.close();
+      source = undefined;
+      loudAt = -Infinity;
+    },
+  };
+}
+
+export function wave(p: WavePlayer, bars: HTMLElement, glow: HTMLElement, ratio: () => number): WaveController {
+  const canvas = document.createElement('canvas'),
+    g = canvas.getContext('2d')!,
+    heard = hearing(() => p.el);
+  bars.append(canvas);
   let on = false,
     visible = false,
     frame = 0,
-    source: AudioTap | null | undefined = undefined,
-    random: ((out: number[], now: number, dt: number) => void) | null = null,
-    levels: number[] = [],
-    cells: number[] = [],
-    rows = 0,
-    height = 0,
-    drawn = false,
-    loudAt = -Infinity,
     last = 0,
-    pending: (() => void) | null = null,
     watched: HTMLElement | null = null;
   const mo = new MutationObserver(() => kick());
   const setMode = (m: 'live' | 'random' | 'still'): void => {
     if (bars.dataset.wave !== m) bars.dataset.wave = m;
   };
-  function layout(): boolean {
-    const w = bars.clientWidth;
-    if (!w) return false;
-    const n = Math.max(1, Math.floor((w + GAP) / (BAR + GAP)));
-    if (bars.children.length !== n) {
-      const list: Element[] = [];
-      for (let i = 0; i < n; i++) list.push(bars.children[i] ?? document.createElement('i'));
-      bars.replaceChildren(...list);
-      levels = Array.from({ length: n }, (_, i) => levels[i] ?? 0);
-      cells = Array(n).fill(-1);
-    }
-    const h = bars.firstElementChild!.clientHeight;
-    if (h !== height) {
-      height = h;
-      rows = Math.max(1, Math.floor((h + CELL - 4) / CELL));
-      cells.fill(-1);
-    }
-    return true;
-  }
   function paint(): void {
-    const list = bars.children;
-    for (let i = 0; i < list.length; i++) {
-      const k = Math.max(1, Math.min(rows, Math.round(levels[i] * rows)));
-      if (cells[i] === k) continue;
-      cells[i] = k;
-      asHtml(list[i]).style.setProperty('--h', Math.max(0, height - k * CELL) + 'px');
+    const w = bars.clientWidth,
+      h = bars.clientHeight,
+      d = Math.min(devicePixelRatio || 1, 2),
+      mid = h / 2;
+    if (!w) return;
+    if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) {
+      canvas.width = Math.round(w * d);
+      canvas.height = Math.round(h * d);
     }
-    drawn = true;
-  }
-  function still(): void {
-    for (let i = 0; i < levels.length; i++)
-      levels[i] = 0.2 + 0.35 * (0.5 + 0.5 * Math.sin(i * 0.55)) * (0.6 + (0.4 * i) / Math.max(1, levels.length - 1));
-    paint();
+    g.setTransform(d, 0, 0, d, 0, 0);
+    g.clearRect(0, 0, w, h);
+    g.beginPath();
+    const n = Math.max(16, Math.min(BINS, Math.round(w / PITCH))),
+      step = w / n,
+      bar = Math.min(5, step * 0.55);
+    for (let i = 0; i < n; i++) {
+      const tall = Math.max(bar, Math.max(...heard.bars.slice((i * BINS) / n, Math.ceil(((i + 1) * BINS) / n))) * h);
+      g.roundRect((i + 0.5) * step - bar / 2, mid - tall / 2, bar, tall, bar / 2);
+    }
+    const ink = g.createLinearGradient(0, 0, w, 0),
+      f = ratio(),
+      { color, borderTopColor: rest } = getComputedStyle(bars);
+    ink.addColorStop(0, color);
+    ink.addColorStop(f, color);
+    ink.addColorStop(f, rest);
+    ink.addColorStop(1, rest);
+    g.fillStyle = ink;
+    g.fill();
   }
   function tick(now: number): void {
     frame = requestAnimationFrame(tick);
     const dt = Math.min(100, last ? now - last : 16);
     last = now;
-    if (source === undefined) {
-      if (audio) source = tap(p.el);
-      else if (!(p.el.captureStream ?? p.el.mozCaptureStream)) source = null;
-      else
-        pending ??= later(() => {
-          pending = null;
-          if (!create()) source = null;
-        });
-    }
-    let live = false;
-    if (source) {
-      const got = levels.slice();
-      if (source.read(got)) loudAt = now;
-      if (now - loudAt < QUIET) {
-        live = true;
-        for (let i = 0; i < levels.length; i++) levels[i] = Math.max(got[i], levels[i] - dt * 0.0016);
-      }
-    }
-    if (!live) (random ??= noise())(levels, now, dt);
-    setMode(live ? 'live' : 'random');
-    paint();
-  }
-  function later(fn: () => void): () => void {
-    if (typeof window.requestIdleCallback === 'function') {
-      const id = window.requestIdleCallback(fn, { timeout: 500 });
-      return () => window.cancelIdleCallback(id);
-    }
-    const id = setTimeout(fn, 50);
-    return () => clearTimeout(id);
+    setMode(heard.step(now, dt) ? 'live' : 'random');
+    glow.style.opacity = String(heard.lit);
+    if (!p.node.classList.contains('mv-cued')) paint();
   }
   function start(): void {
     if (frame) return;
-    source = undefined;
-    loudAt = -Infinity;
     last = 0;
     frame = requestAnimationFrame(tick);
   }
@@ -251,10 +307,8 @@ export function wave(p: WavePlayer, bars: HTMLElement): WaveController {
     if (!frame) return;
     cancelAnimationFrame(frame);
     frame = 0;
-    pending?.();
-    pending = null;
-    source?.close();
-    source = undefined;
+    heard.close();
+    glow.style.opacity = '';
   }
   function kick(): void {
     if (p.node !== watched) {
@@ -263,43 +317,27 @@ export function wave(p: WavePlayer, bars: HTMLElement): WaveController {
       mo.observe(watched, { attributes: true, attributeFilter: ['class'] });
     }
     const c = p.node.classList,
-      show =
-        c.contains('selected') &&
-        c.contains('mv-nosubs') &&
-        !c.contains('mv-out') &&
-        bars.isConnected &&
-        !!p.card?.contains(bars);
+      show = c.contains('playing') && !c.contains('mv-out') && bars.isConnected && !!p.card?.contains(bars);
     if (show !== on) {
       on = show;
       if (on) {
         shown.add(api);
         io.observe(bars);
-        ro.observe(bars);
       } else {
         shown.delete(api);
         io.unobserve(bars);
-        ro.unobserve(bars);
         visible = false;
       }
     }
-    if (on) layout();
-    const run = on && visible && c.contains('playing') && !reduce.matches && document.visibilityState !== 'hidden';
-    if (run) return start();
+    if (on && visible && !reduce.matches && document.visibilityState !== 'hidden') return start();
     stop();
     setMode('still');
-    if (on && height && (reduce.matches || !drawn)) still();
   }
   const api: WaveController = {
     kick,
     seen(v: boolean) {
       visible = v;
       kick();
-    },
-    resized() {
-      if (on && layout() && !frame) {
-        if (drawn && !reduce.matches) paint();
-        else still();
-      }
     },
   };
   owner.set(bars, api);

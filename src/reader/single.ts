@@ -1,99 +1,70 @@
 import type { Ctx } from '../types/ctx.ts';
-import { main } from '../ui/dom.ts';
-import { stop, pressing } from '../ui/dragscroll.ts';
+import type { Axis } from '../core/readingLayout.ts';
+import { lockAxis, slopOf } from '../core/press.ts';
+import { hold, sideways, stop as stopFling } from '../ui/dragscroll.ts';
+import { swallowClick } from '../ui/press.ts';
+import { sampleOf } from '../ui/slide.ts';
+import type { Hold, Track } from '../ui/slide.ts';
+import { hitEdge, softPan, stopPan } from './pan.ts';
+import { bookEdge, cue } from './turn.ts';
+import { EDGE_REST, pullTurn, TURN_PULL } from '../ui/turncue.ts';
 import { view } from './session.ts';
 
-const mainEl = main as HTMLElement;
-
-const SETTLE = 160,
-  GAP = 280,
-  QUIET = 160,
-  NOTCH = 50;
-let lastFlip = -Infinity;
-
-const starts = (): number[] | null => {
-  const s = view.panes[0].starts,
-    n = view.book?.pages.length || 0;
-  return n && s.length === n + 1 ? s : null;
-};
-export function index(): number {
-  return view.single ? (view.position()?.i ?? -1) : -1;
+let ctx: Ctx;
+export const index = () => (view.single ? view.selected : -1);
+export function go(i: number, back = false, showCue = false): boolean {
+  if (!view.single || i < 0 || !view.book?.pages[i] || view.folded?.hide[i]) return false;
+  const last = index();
+  const axis = back && !view.hasPan(i) && view.local(i)?.axis;
+  ctx.motion.to(
+    { i, ...(axis === 'y' ? { f: 1 } : axis === 'x' ? { x: view.rtl ? 0 : 1 } : {}) },
+    { owner: 'single', focus: i, cue: showCue },
+  );
+  return last !== index();
 }
-export function go(i: number): boolean {
-  const s = starts();
-  if (!view.single || !s) return false;
-  i = Math.max(0, Math.min(s.length - 2, Math.round(i)));
-  const top = view.top;
-  view.jump({ i });
-  return Math.abs(view.top - top) >= 1;
+export function flip(d: number, axis?: Axis, showCue = true): boolean {
+  const next = view.navigate(d, axis);
+  if (next < 0 && !axis) hitEdge(view, view.selected, 'y', d);
+  return go(next, d < 0, showCue);
 }
-export function flip(d: number, repeat = false): boolean {
-  const now = performance.now();
-  if (repeat && now - lastFlip < GAP) return false;
-  lastFlip = now;
-  const i = index();
-  return i >= 0 && go(i + Math.sign(d));
-}
-
-export function install(ctx: Ctx): void {
+export function install(c: Ctx): void {
+  ctx = c;
+  const main = view.main;
   let lastWheel = -Infinity,
-    turned = -Infinity,
     acc = 0,
-    armed = true,
-    wheeling = false;
-  const apply = (): void => {
-    view.setSingle(ctx.transport.single);
-    if (view.single === wheeling) return;
-    wheeling = view.single;
-    if (wheeling) mainEl.addEventListener('wheel', wheel, { passive: false });
-    else mainEl.removeEventListener('wheel', wheel);
-  };
-  const wheel = (e: WheelEvent): void => {
-    if (!view.single || !view.book || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || !e.deltaY) return;
-    if (e.target instanceof Element && e.target.closest('[popover]')) return;
+    turned = false;
+  const wheel = (e: WheelEvent) => {
+    if (
+      !view.book ||
+      e.ctrlKey ||
+      !e.deltaY ||
+      Math.abs(e.deltaX) > Math.abs(e.deltaY) ||
+      (e.target instanceof Element && e.target.closest('[popover]'))
+    )
+      return;
     e.preventDefault();
-    const now = e.timeStamp,
-      quiet = now - lastWheel > QUIET;
-    lastWheel = now;
-    if (quiet) {
+    if (e.timeStamp - lastWheel > 160) {
       acc = 0;
-      armed = true;
+      turned = false;
     }
-    if (e.deltaMode || Math.abs(e.deltaY) >= NOTCH) {
-      if (now - turned < GAP) return;
-    } else {
+    lastWheel = e.timeStamp;
+    if (turned) return;
+    if (!e.deltaMode && (acc || Math.abs(e.deltaY) < 50)) {
       acc += e.deltaY;
-      if (!armed || Math.abs(acc) < NOTCH) return;
-      armed = false;
-      acc = 0;
+      if (Math.abs(acc) < 50) return;
+      turned = true;
     }
-    turned = now;
-    const i = index();
-    if (i >= 0) go(i + Math.sign(e.deltaY));
+    flip(Math.sign(e.deltaY), undefined, false);
+  };
+  const apply = () => {
+    if (view.single !== ctx.transport.single) ctx.motion.stop();
+    view.setSingle(ctx.transport.single);
+    if (view.single) main.addEventListener('wheel', wheel, { passive: false });
+    else main.removeEventListener('wheel', wheel);
   };
   apply();
   ctx.on('transport', (field) => {
     if (field === 'single') apply();
-  });
-  let timer = 0;
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  function settle(): void {
-    timer = 0;
-    const s = starts();
-    if (!view.single || !s) return;
-    if (pressing()) {
-      timer = setTimeout(settle, SETTLE);
-      return;
-    }
-    const top = s[index()];
-    if (top == null || Math.abs(view.top - top) < 1) return;
-    stop();
-    view.scrollTo(top, !reduced.matches);
-  }
-  view.onScroll(() => {
-    if (!view.single) return;
-    clearTimeout(timer);
-    timer = setTimeout(settle, SETTLE);
   });
   ctx.single = {
     get active() {
@@ -104,4 +75,153 @@ export function install(ctx: Ctx): void {
     next: () => flip(1),
     prev: () => flip(-1),
   };
+  main.addEventListener('click', (e) => {
+    const b = e.target instanceof Element && e.target.closest<HTMLElement>('[data-pan]');
+    if (!b) return;
+    const i = Number(b.closest<HTMLElement>('.page')?.dataset.n) - 1;
+    if (view.single && index() !== i) go(i);
+    else ctx.media.land(i);
+    softPan(view, i, Number(b.dataset.pan));
+  });
+  const pageAt = (e: PointerEvent) =>
+    e.target instanceof Element && main.contains(e.target) ? e.target.closest<HTMLElement>('.page') : null;
+  let panned = -Infinity;
+  function panTrack(i: number, at: number): Track {
+    const { activity } = view;
+    return {
+      el: main,
+      key: i,
+      live: () => view.activity === activity && (!view.single || index() === i),
+      by(d) {
+        const l = view.local(i);
+        if (!l) return 0;
+        const got = Math.max(0, Math.min(l.max, (at += d))) - l.offset;
+        if (view.pan(i, got)) panned = performance.now();
+        return got;
+      },
+    };
+  }
+  sideways({
+    grab(e) {
+      const el = pageAt(e);
+      if (!el || view.single || e.button !== 0) return null;
+      const i = Number(el.dataset.n) - 1,
+        l = view.local(i);
+      if (!l) return null;
+      let started = false;
+      return {
+        el,
+        track: panTrack(i, l.offset),
+        move() {
+          if (started) return;
+          started = true;
+          stopPan();
+          ctx.media.land(i);
+        },
+        end() {},
+        cancel() {},
+      };
+    },
+  });
+  main.addEventListener('pointerdown', (down) => {
+    if (
+      !view.single ||
+      !down.isPrimary ||
+      down.button !== 0 ||
+      down.ctrlKey ||
+      down.metaKey ||
+      down.defaultPrevented ||
+      !(down.target instanceof Element) ||
+      down.target.closest('[data-nodrag],button,input')
+    )
+      return;
+    const el = pageAt(down);
+    if (!el && down.target !== main && down.target !== view.panes[0].strip) return;
+    const i = el ? Number(el.dataset.n) - 1 : index(),
+      l = view.local(i);
+    const generation = view.activity,
+      rested = performance.now() - panned > EDGE_REST;
+    let axis: Axis | undefined,
+      pull: ReturnType<typeof cue> | undefined,
+      slide: Hold | undefined,
+      side = 0;
+    function move(e: PointerEvent) {
+      if (e.pointerId !== down.pointerId) return;
+      if (view.activity !== generation || !e.buttons || ctx.transport.boost > 1) return cancel();
+      const dx = down.clientX - e.clientX,
+        dy = down.clientY - e.clientY;
+      if (!axis) {
+        axis = lockAxis(dx, dy, slopOf(e.pointerType)) ?? undefined;
+        if (!axis) return;
+        stopPan();
+        if (index() === i) ctx.media.land(i);
+        else if (l) go(i);
+        main.setPointerCapture(down.pointerId);
+        if (l?.axis === axis) slide = hold(sampleOf(down), { [axis]: panTrack(i, l.offset) });
+      }
+      const delta = axis === 'x' ? dx : dy;
+      let extra = delta;
+      if (l?.axis === axis) {
+        const now = view.local(i);
+        if (!now) return cancel();
+        const aim = l.offset + delta;
+        slide?.add(e);
+        extra = aim - Math.max(0, Math.min(now.max, aim));
+      }
+      const d = Math.sign(extra);
+      if (!d || (side && side !== d)) {
+        pull?.end();
+        pull = undefined;
+        return;
+      }
+      if (l?.axis === axis && !(rested && (d > 0 ? l.offset >= l.max - 1 : l.offset <= 1))) {
+        if (!side) hitEdge(view, i, axis, d);
+        side = d;
+        return;
+      }
+      const book = axis === 'y' && bookEdge(d, true);
+      if (!book && view.navigate(d) < 0) return;
+      side = d;
+      pull ??= cue(ctx, axis, d, book, () => flip(d, undefined, false));
+      pull.update(Math.abs(extra) / (book ? TURN_PULL : 56));
+    }
+    function cancel() {
+      finish();
+    }
+    function release(e: PointerEvent) {
+      if (e.pointerId === down.pointerId)
+        finish(e.type === 'pointerup' && view.activity === generation ? e : undefined);
+    }
+    function finish(commit?: PointerEvent) {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      window.removeEventListener('blur', cancel);
+      if (axis && commit) swallowClick();
+      if (commit && !pull) slide?.end(commit);
+      else slide?.drop();
+      pull?.end(!!commit);
+    }
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('blur', cancel);
+  });
+  continuousPull(main);
+}
+
+function continuousPull(main: HTMLElement) {
+  pullTurn(main, {
+    start(t) {
+      if (view.single || !view.book) return null;
+      const generation = view.activity;
+      return {
+        top: view.top,
+        max: () => view.max,
+        live: () => generation === view.activity && ctx.transport.boost === 1,
+        commit: (d) => bookEdge(d) && stopFling(),
+      };
+    },
+    cue: (d) => cue(ctx, 'y', d, true),
+  });
 }

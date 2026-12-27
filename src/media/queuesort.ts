@@ -1,93 +1,102 @@
 import type { Book, Page, PageName } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { QueueBookArrange, QueueEdge, QueueEntry, QueueFileArrange, MediaFileRef } from './types.ts';
-import { natural, nameOrder } from '../core/model.ts';
-import { moveItem, moveRun, groupBooks, sortWithin, reorderShown, timeOrder } from '../core/playlist.ts';
-import { readMissingTimes } from '../core/sources.ts';
+import { natural, nameOrder, shuffled } from '../core/model.ts';
+import { refKey, runsOf, timeOrder } from '../core/playlist.ts';
+import type { RunCommand } from '../core/playlist.ts';
+import { readSortTimes } from '../core/pagetimes.ts';
 
 const TIMES = ['timeAsc', 'timeDesc'];
-
 export interface ArrangerEnv {
   items(): QueueEntry[];
-  setItems(items: QueueEntry[]): void;
+  source(): string | null;
+  edit(op: RunCommand): boolean;
   pageOf(e: QueueEntry): Page | null;
-  playable(page: Page | null | undefined): boolean;
+  listed(e: QueueEntry): boolean;
   indexOf(book: Book, name: PageName): number;
+  grouped(): boolean;
 }
-export interface Arranger {
-  toEdge(item: MediaFileRef | null | undefined, edge: QueueEdge, whole?: boolean): boolean;
-  arrangeBooks(kind: QueueBookArrange): Promise<boolean>;
-  arrangeFiles(kind: QueueFileArrange): Promise<boolean>;
-}
-
-export function arranger(ctx: Ctx, { items, setItems, pageOf, playable, indexOf }: ArrangerEnv): Arranger {
-  function reorder(f: (vis: QueueEntry[]) => QueueEntry[]): boolean {
-    const next = reorderShown(items(), (e) => playable(pageOf(e)), f);
-    if (next === items()) return false;
-    setItems(next);
-    return true;
+const key = (e: QueueEntry) => refKey({ book: e.book.id, page: e.name });
+export function arranger(ctx: Ctx, { items, source, edit, pageOf, listed, indexOf, grouped }: ArrangerEnv) {
+  let job = 0;
+  function capture(list: readonly MediaFileRef[] = []) {
+    const id = ++job,
+      target = source(),
+      group = grouped(),
+      vis = items().filter(listed),
+      picked = new Set(list.map((x) => refKey({ book: x.book.id, page: x.page.name })));
+    return {
+      vis,
+      chosen: (e: QueueEntry) => !picked.size || picked.has(key(e)),
+      active: () => id === job && source() === target && grouped() === group,
+      spec: {
+        grouped: group,
+        shown: new Set(vis.map(key)),
+        picked,
+      },
+    };
   }
-  const spot = (item: MediaFileRef | null | undefined, list: QueueEntry[]): number =>
-    list.findIndex((e) => e.book === item?.book && e.name === item?.page?.name);
-  const toEdge = (item: MediaFileRef | null | undefined, edge: QueueEdge, whole?: boolean): boolean =>
-    reorder((vis) => {
-      const k = spot(item, vis);
-      return k < 0 ? vis : (whole ? moveRun : moveItem)(vis, k, edge);
-    });
+  function move(list: readonly MediaFileRef[], to: QueueEdge | number): boolean {
+    const { vis, spec } = capture(list);
+    if (typeof to !== 'number') return edit({ ...spec, kind: 'move', edge: to });
+    return edit({ ...spec, kind: 'drag', before: vis[to] ? key(vis[to]) : null });
+  }
   const byTitle = (a: Book, b: Book): number => natural(ctx.title(a), ctx.title(b));
-  let timeJob = 0;
-  const visible = () => items().filter((e) => playable(pageOf(e)));
-  async function readFor(kind: string, files: boolean): Promise<boolean> {
-    const id = ++timeJob,
-      active = () => id === timeJob;
+  async function readFor(kind: string, files: boolean, vis: QueueEntry[], active: () => boolean): Promise<boolean> {
     if (!TIMES.includes(kind)) return true;
-    const vis = visible(),
-      books = [...new Set(vis.map((e) => e.book))].filter((b) => ctx.books.has(b.id) && !ctx.expired(b));
-    if (files)
-      for (const book of books) {
-        const pages = vis
-          .filter((e) => e.book === book)
-          .map(pageOf)
-          .filter((p): p is Page => !!p && !Number.isFinite(p.lastModified));
-        if (!pages.length) continue;
-        await readMissingTimes({ ...book, pages } as Book, active);
-        if (!active()) return false;
-        if (pages.some((p) => Number.isFinite(p.lastModified)) && ctx.books.has(book.id)) await ctx.persist(book);
+    const snapshot = vis.map((e) => ({ ...e, page: pageOf(e) })),
+      selected = new Map<Book, Page[]>();
+    for (const { book, page } of snapshot) {
+      if (!page || ctx.books.get(book.id) !== book) return false;
+      let pages = selected.get(book);
+      if (!pages) selected.set(book, (pages = []));
+      pages.push(page);
+    }
+    if (files) {
+      for (const [book, pages] of selected) {
+        const valid = () => active() && ctx.books.get(book.id) === book;
+        if (!(await readSortTimes(book, pages, { stat: ctx.resolver.stat, active: valid }, false))) return false;
       }
-    else await ctx.readFolderTimes(books, active);
-    return active();
+    } else if (!(await ctx.readFolderTimes([...selected.keys()], active))) return false;
+    return active() && snapshot.every((e) => ctx.books.get(e.book.id) === e.book && pageOf(e) === e.page);
   }
-  async function arrangeBooks(kind: QueueBookArrange): Promise<boolean> {
-    if (!(await readFor(kind, false))) return false;
-    return reorder((vis) => {
-      let cmp: (a: Book, b: Book) => number = kind === 'nameDesc' ? (a, b) => byTitle(b, a) : byTitle;
-      if (TIMES.includes(kind)) cmp = timeOrder((b: Book) => b.folderTime, kind === 'timeDesc', byTitle);
-      if (kind === 'shelf') {
-        const rank = new Map(
-          ctx.orderBooks([...new Set(vis.map((e) => e.book))]).map((b, i): [Book, number] => [b, i]),
-        );
-        cmp = (a, b) => rank.get(a)! - rank.get(b)!;
-      }
-      return groupBooks(vis, cmp);
-    });
+  const shelfRank = (vis: readonly QueueEntry[]) => {
+    const rank = new Map(ctx.shelves.order([...new Set(vis.map((e) => e.book))]).map((b, i): [Book, number] => [b, i]));
+    return (a: Book, b: Book) => rank.get(a)! - rank.get(b)!;
+  };
+  async function arrangeBooks(kind: QueueBookArrange, picked?: readonly MediaFileRef[]): Promise<boolean> {
+    const { vis, active, spec, chosen } = capture(picked);
+    if (!(await readFor(kind, false, vis, active)) || !active()) return false;
+    let cmp: (a: Book, b: Book) => number = kind === 'nameDesc' ? (a, b) => byTitle(b, a) : byTitle;
+    if (TIMES.includes(kind)) cmp = timeOrder((b: Book) => b.folderTime, kind === 'timeDesc', byTitle);
+    if (kind === 'shelf') cmp = shelfRank(vis);
+    const booksOf = (list: readonly QueueEntry[]) => [...new Set(list.map((e) => e.book))],
+      all = booksOf(vis),
+      sorted = kind === 'shuffle' ? [...new Set([...shuffled(booksOf(vis.filter(chosen))), ...all])] : all.sort(cmp);
+    return edit({ ...spec, kind: 'books', rank: new Map(sorted.map((b, i) => [b.id, i])) });
   }
   const byName = nameOrder<Page>();
-  async function arrangeFiles(kind: QueueFileArrange): Promise<boolean> {
-    if (!(await readFor(kind, true))) return false;
-    return reorder((vis) => {
-      const cmp: (a: QueueEntry, b: QueueEntry) => number = TIMES.includes(kind)
-        ? timeOrder(
-            (e: QueueEntry) => pageOf(e)?.lastModified,
-            kind === 'timeDesc',
-            (a, b) => byName(pageOf(a)!, pageOf(b)!),
-          )
-        : kind === 'pages'
-          ? (a, b) => indexOf(a.book, a.name) - indexOf(b.book, b.name)
-          : kind === 'nameDesc'
-            ? (a, b) => byName(pageOf(b)!, pageOf(a)!)
-            : (a, b) => byName(pageOf(a)!, pageOf(b)!);
-      return sortWithin(vis, cmp);
-    });
+  async function arrangeFiles(kind: QueueFileArrange, picked?: readonly MediaFileRef[]): Promise<boolean> {
+    const { vis, active, spec, chosen } = capture(picked);
+    if (!(await readFor(kind, true, vis, active)) || !active()) return false;
+    const live = vis.filter((e) => ctx.books.get(e.book.id) === e.book && listed(e) && pageOf(e));
+    const inBook = (a: QueueEntry, b: QueueEntry): number => indexOf(a.book, a.name) - indexOf(b.book, b.name);
+    let cmp: (a: QueueEntry, b: QueueEntry) => number = (a, b) => byName(pageOf(a)!, pageOf(b)!);
+    if (kind === 'nameDesc') cmp = (a, b) => byName(pageOf(b)!, pageOf(a)!);
+    else if (TIMES.includes(kind))
+      cmp = timeOrder((e: QueueEntry) => pageOf(e)?.lastModified, kind === 'timeDesc', cmp);
+    else if (kind === 'pages') {
+      if (spec.grouped) cmp = inBook;
+      else {
+        const shelf = shelfRank(live);
+        cmp = (a, b) => shelf(a.book, b.book) || inBook(a, b);
+      }
+    }
+    const mix = (list: QueueEntry[]) =>
+      spec.grouped ? runsOf(list).flatMap(([from, to]) => shuffled(list.slice(from, to))) : shuffled(list);
+    const sorted = kind === 'shuffle' ? [...new Set([...mix(live.filter(chosen)), ...live])] : live.sort(cmp);
+    const rank = new Map(sorted.map((e, i) => [key(e), i]));
+    return edit({ ...spec, kind: 'files', shown: new Set(rank.keys()), rank });
   }
-  return { toEdge, arrangeBooks, arrangeFiles };
+  return { move, arrangeBooks, arrangeFiles };
 }

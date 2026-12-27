@@ -1,6 +1,5 @@
 import { STATE, ACTIONS_MAX, tierOf } from '../core/tilespec.ts';
 import type { ActiveShowMode, Tier, TileKind } from '../core/tilespec.ts';
-import { splitTail } from '../core/model.ts';
 import type { PageKind } from '../types/model.ts';
 
 export type TileProfile = 'lite' | 'full';
@@ -11,24 +10,24 @@ export interface TileRootOptions {
 }
 export type SlotContainerName = 'bk' | 'tr' | 'bl' | 'br' | 'el';
 export type SlotName = SlotContainerName | 'tl';
-export type ChipTone = 'accent' | 'warn' | 'virt';
+export type ChipTone = 'accent' | 'mark' | 'warn' | 'virt';
 export interface ChipOptions {
   tone?: ChipTone;
   fill?: boolean;
   keep?: 'icon' | 'text';
   min?: 'm' | 'l';
+  hotOnly?: boolean;
 }
 export interface TileButtonOptions {
   danger?: boolean;
 }
 export interface NameBarSpec {
   main?: string | Node | null;
-  mid?: boolean;
   icon?: string | null;
-  sub?: string | null;
-  tone?: string | null;
   when?: ActiveShowMode;
   min?: 'm' | 'l' | '';
+  onClick?: ((e: MouseEvent) => void) | null;
+  actionLabel?: string | null;
 }
 export interface SetCurOptions {
   flash?: boolean;
@@ -45,6 +44,8 @@ export interface HotTrackerOptions {
   scrolling?: () => boolean;
   onHot?: (next: HTMLElement | null, prev: HTMLElement | null) => void;
 }
+export type LazyButton = HTMLButtonElement & { mvIcon?: string };
+export type TileListEl = HTMLElement & { mvHot?: HotTrackerHandle };
 export interface HotTrackerHandle {
   readonly hot: HTMLElement | null;
   set(next: HTMLElement | null): void;
@@ -96,6 +97,10 @@ const CONTAINERS: Record<SlotContainerName, 'div' | 'span'> = {
   br: 'span',
   el: 'span',
 };
+export function syncFoot(host: Element): void {
+  const hasFoot = !!host.querySelector(':scope > .t-bl, :scope > .t-br');
+  host.classList.toggle('t-has-foot', hasFoot);
+}
 export function slot(host: Element, name: SlotName): HTMLElement {
   if (name === 'tl') return host.querySelector<HTMLElement>(':scope > .t-tl') ?? host.appendChild(tickCheck());
   const tag = CONTAINERS[name];
@@ -106,12 +111,13 @@ export function slot(host: Element, name: SlotName): HTMLElement {
     if (name === 'bk') host.prepend(el);
     else host.append(el);
   }
+  if (name === 'bl' || name === 'br') host.classList.add('t-has-foot');
   return el;
 }
 export function chip(
   iconId: string | null | undefined,
   text: string | number | null | undefined,
-  { tone, fill = false, keep, min }: ChipOptions = {},
+  { tone, fill = false, keep, min, hotOnly = false }: ChipOptions = {},
 ): HTMLSpanElement {
   const el = h('span', 't-chip'),
     hasText = text != null && text !== '';
@@ -122,6 +128,7 @@ export function chip(
   if (fill) el.classList.add('t-fill');
   if (iconId && hasText) el.classList.add(keep === 'text' ? 't-k-text' : 't-k-icon');
   if (min) el.classList.add('t-min-' + min);
+  if (hotOnly) el.classList.add('t-hot-only');
   return el;
 }
 export function tickCheck(): HTMLSpanElement {
@@ -132,7 +139,7 @@ export function tickCheck(): HTMLSpanElement {
 export function warnMark(label?: string): HTMLSpanElement {
   const el = h('span', 't-warn');
   el.append(svg('alert'));
-  if (label) el.title = label;
+  if (label) el.dataset.tip = label;
   return el;
 }
 export function tileButton(
@@ -141,7 +148,7 @@ export function tileButton(
   { danger = false }: TileButtonOptions = {},
 ): HTMLButtonElement {
   const el = h('button', 't-btn' + (danger ? ' t-danger' : ''));
-  el.title = label;
+  el.dataset.tip = label;
   el.setAttribute('aria-label', label);
   el.append(svg(iconId));
   return el;
@@ -172,22 +179,30 @@ export function nameBar(host: Element, spec: NameBarSpec | null | undefined): HT
   el.dataset.when = when;
   for (const c of ['t-nm-on', 't-nm-on-m', 't-nm-on-l']) host.classList.toggle(c, when === 'on' && c === cls);
   host.classList.toggle('t-nm-hot', when === 'hot');
+  syncFoot(host);
+  const act = !!spec.onClick;
+  el.onclick = spec.onClick ?? null;
+  if (act) {
+    el.setAttribute('role', 'button');
+    if (spec.actionLabel != null) {
+      el.dataset.tip = spec.actionLabel;
+      el.setAttribute('aria-label', spec.actionLabel);
+    }
+  } else {
+    el.removeAttribute('role');
+    el.removeAttribute('aria-label');
+    delete el.dataset.tip;
+  }
   const main = spec.main,
-    key = typeof main === 'string' ? [main, spec.mid, spec.icon, spec.sub, spec.tone, min].join('|') : null;
+    key = typeof main === 'string' ? [main, spec.icon, min, act].join('|') : null;
   if (key !== null && el.mvKey === key) return el;
   el.mvKey = key;
-  const two = !!spec.sub;
-  el.className =
-    't-nm' + (two ? ' t-rows2' : '') + (spec.mid && !two ? ' mid-name' : '') + (min ? ' t-min-' + min : '');
+  el.className = 't-nm' + (spec.icon ? ' t-nm-ico' : '') + (min ? ' t-min-' + min : '') + (act ? ' t-nm-act' : '');
   const nodes: (Node | string)[] = [];
   if (spec.icon) nodes.push(svg(spec.icon));
   if (typeof main !== 'string') nodes.push(main);
-  else if (two) nodes.push(h('span', spec.mid ? 'mid-name' : '', main));
-  else if (spec.mid) {
-    const [a, b] = splitTail(main);
-    nodes.push(h('span', '', a), document.createTextNode(b));
-  } else nodes.push(document.createTextNode(main));
-  if (two) nodes.push(h('span', 't-nm-sub' + (spec.tone === 'warn' ? ' t-tone-warn' : ''), spec.sub));
+  else if (spec.icon) nodes.push(h('span', 't-nm-txt', main));
+  else nodes.push(act ? h('span', '', main) : document.createTextNode(main));
   el.replaceChildren(...nodes);
   return el;
 }
@@ -218,10 +233,11 @@ function playFlash(tile: Element): void {
   const root = tile.closest('.tile-list'),
     st = root && states.get(root);
   if (st?.busy) return void (st.later = tile);
-  tile.animate?.([{ boxShadow: 'var(--t-cur-flash)' }], {
+  const inset = !!tile.closest('.tile-inset');
+  tile.animate?.([{ boxShadow: inset ? 'var(--t-inset-cur-flash)' : 'var(--t-cur-flash)' }], {
     duration: 520,
     easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
-    pseudoElement: '::after',
+    ...(inset ? { pseudoElement: '::after' } : {}),
   });
 }
 export function setPicked(tile: Element, on: boolean): void {
@@ -273,7 +289,14 @@ export function hotTracker(
     const prev = hot;
     hot = next;
     if (prev) setHot(prev, false);
-    if (next) setHot(next, true);
+    if (next) {
+      for (const b of next.querySelectorAll<LazyButton>(':scope > .t-tr > button'))
+        if (b.mvIcon) {
+          b.append(svg(b.mvIcon));
+          delete b.mvIcon;
+        }
+      setHot(next, true);
+    }
     onHot?.(next, prev);
   }
   const busy = (): boolean => st.busy || !!scrolling?.();
@@ -304,7 +327,8 @@ export function hotTracker(
     if (busy()) return arm();
     set(under);
   };
-  const leave = (): void => {
+  const leave = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') return;
     inside = false;
     under = null;
     if (!busy()) set(null);
@@ -326,7 +350,7 @@ export function hotTracker(
   root.addEventListener('focusin', focusin);
   root.addEventListener('focusout', focusout);
   scroller.addEventListener('scroll', scroll, { passive: true });
-  return {
+  const handle: HotTrackerHandle = {
     get hot() {
       return hot;
     },
@@ -345,23 +369,6 @@ export function hotTracker(
       root.classList.remove('tile-list');
     },
   };
-}
-
-export function countNodes(tile: Element): number {
-  let n = 0;
-  const walk = (el: Element): void => {
-    for (const c of el.children) {
-      if (
-        c.localName === 'svg' ||
-        c.classList.contains('t-tr') ||
-        c.classList.contains('t-bk') ||
-        /^(?:img|canvas|video)$/.test(c.localName)
-      )
-        continue;
-      n++;
-      walk(c);
-    }
-  };
-  walk(tile);
-  return n;
+  (root as TileListEl).mvHot = handle;
+  return handle;
 }

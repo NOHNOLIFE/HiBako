@@ -7,6 +7,7 @@ import type { MetaStore } from './idbStore.ts';
 
 export const LAYOUT = 1;
 const KEY = 'dataDir',
+  PUBLICATION = 'autoBackupPublication',
   ROOT = 'HiBako',
   MANIFEST = 'hibako.json',
   WAIT = 3000;
@@ -29,18 +30,17 @@ const refOf = (h: FileSystemDirectoryHandle): DirRef => h as unknown as DirRef;
 const perm = (h: FileSystemDirectoryHandle): PermHandle => h as unknown as PermHandle;
 const named = (name: string, message = name) => Object.assign(new Error(message), { name });
 
+const notFound = (e: unknown) => (e as { name?: string } | null)?.name === 'NotFoundError';
 async function readManifest(dir: FileSystemDirectoryHandle): Promise<Manifest | null> {
-  try {
-    const m = JSON.parse(await (await (await dir.getFileHandle(MANIFEST)).getFile()).text()) as Manifest;
-    return m && m.app === 'HiBako' && typeof m.layout === 'number' ? m : null;
-  } catch {
-    return null;
-  }
+  const file = await folder(dir).read(MANIFEST);
+  if (!file?.size) return null;
+  const m = JSON.parse(await file.text()) as Manifest;
+  if (!m || m.app !== 'HiBako' || !Number.isInteger(m.layout) || m.layout < 1) throw named('DataDirInvalidError');
+  return m;
 }
 async function writeManifest(dir: FileSystemDirectoryHandle): Promise<void> {
-  const w = await (await dir.getFileHandle(MANIFEST, { create: true })).createWritable();
-  await w.write(JSON.stringify({ app: 'HiBako', layout: LAYOUT, created: Date.now() } satisfies Manifest, null, 2));
-  await w.close();
+  const manifest: Manifest = { app: 'HiBako', layout: LAYOUT, created: Date.now() };
+  await folder(dir).write(MANIFEST, new Blob([JSON.stringify(manifest, null, 2)]));
 }
 async function adopt(dir: FileSystemDirectoryHandle): Promise<FileSystemDirectoryHandle> {
   let root = dir,
@@ -63,32 +63,29 @@ const opfsRoot = async () => (await navigator.storage.getDirectory()).getDirecto
 async function granted(h: FileSystemDirectoryHandle): Promise<boolean> {
   const q = perm(h).queryPermission;
   if (!q) return true;
-  return (await withTimeout(q.call(h, { mode: 'readwrite' }), WAIT).catch(() => 'prompt')) === 'granted';
+  return (await withTimeout(q.call(h, { mode: 'readwrite' }), WAIT)) === 'granted';
 }
 
-function folder(dir: FileSystemDirectoryHandle): BackupFolder {
-  const notFound = (e: unknown) => (e as { name?: string } | null)?.name === 'NotFoundError';
+function folder(dir: FileSystemDirectoryHandle, writable = true): BackupFolder {
   return {
     async list() {
       const out: Array<{ name: string; size: number; modified: number }> = [];
       for await (const h of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
         if (h.kind !== 'file') continue;
-        try {
-          const f = await (h as FileSystemFileHandle).getFile();
-          out.push({ name: h.name, size: f.size, modified: f.lastModified });
-        } catch {}
+        const f = await withTimeout((h as FileSystemFileHandle).getFile(), WAIT);
+        out.push({ name: h.name, size: f.size, modified: f.lastModified });
       }
       return out;
     },
     async read(name) {
-      try {
-        return await (await dir.getFileHandle(name)).getFile();
-      } catch (e) {
+      const handle = await withTimeout(dir.getFileHandle(name), WAIT).catch((e) => {
         if (notFound(e)) return null;
         throw e;
-      }
+      });
+      return handle && withTimeout(handle.getFile(), WAIT);
     },
     async write(name, data) {
+      if (!writable) throw named('NoModificationAllowedError');
       const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
       try {
         await w.write(data);
@@ -99,6 +96,7 @@ function folder(dir: FileSystemDirectoryHandle): BackupFolder {
       }
     },
     async remove(name) {
+      if (!writable) throw named('NoModificationAllowedError');
       await dir.removeEntry(name).catch((e) => {
         if (!notFound(e)) throw e;
       });
@@ -162,7 +160,8 @@ export function createDataDir({ meta, channel: open }: DataDirDeps): DataDirHost
     if (prev && !(to && (await same(prev, to))))
       try {
         const old = await located(prev);
-        if (old && (await granted(old))) await old.removeEntry('cache', { recursive: true });
+        if (old && (await granted(old)) && (await readManifest(old))?.layout === LAYOUT)
+          await old.removeEntry('cache', { recursive: true });
       } catch {
       }
     await (next ? db().put(KEY, next) : db().delete(KEY));
@@ -174,22 +173,65 @@ export function createDataDir({ meta, channel: open }: DataDirDeps): DataDirHost
   async function rootDir(): Promise<FileSystemDirectoryHandle | null> {
     const s = await effective();
     const h = await located(s).catch(() => null);
-    if (!h || !(await granted(h))) return null;
+    if (!h || !(await granted(h).catch(() => false))) return null;
     root ??= (s?.kind === 'opfs' ? navigator.storage.getDirectory().then(adopt) : adopt(h)).catch(() => null);
     const r = await root;
     if (!r) root = null;
     return r;
   }
 
-  async function sub(name: string): Promise<BackupFolder | null> {
-    let h = await rootDir();
-    try {
-      for (const n of ['backups', name]) h = h && (await h.getDirectoryHandle(n, { create: true }));
-    } catch {
+  async function openBackups(write: boolean) {
+    const s = (await withTimeout(db().get(KEY), WAIT)) as Saved | undefined;
+    const child = async (parent: FileSystemDirectoryHandle, name: string) => {
+      try {
+        const open = parent.getDirectoryHandle(name, { create: write });
+        return await (write ? open : withTimeout(open, WAIT));
+      } catch (e) {
+        if (!write && notFound(e)) return null;
+        throw e;
+      }
+    };
+    const local = !s || s.kind === 'opfs';
+    const root = local ? hasOpfs() && (await child(await navigator.storage.getDirectory(), ROOT)) : s.handle;
+    if (!root) return null;
+    if (!(await granted(root))) {
+      if (write) throw named('NotAllowedError');
       return null;
     }
-    return h && folder(h);
+    const manifest = await readManifest(root);
+    if (!manifest) {
+      if (!local || !write) return null;
+      await writeManifest(root);
+    }
+    const newer = !!manifest && manifest.layout > LAYOUT;
+    if (newer && write) throw named('DataDirNewerError');
+    const backups = await child(root, 'backups');
+    if (!backups) return null;
+    return { root, open: (name: string) => child(backups, name) };
   }
+  const backupSession: DataDirHost['backupSession'] = async (write) => {
+    const location = await openBackups(write);
+    if (!location) return null;
+    const { root, open } = location,
+      auto = await open('auto');
+    if (!auto) return null;
+    const images = await open('images').catch(() => null);
+    return {
+      root: refOf(root),
+      readOnly: !write,
+      auto: folder(auto, write),
+      images: images && folder(images, write),
+      async recorded() {
+        const last = (await withTimeout(db().get(PUBLICATION), WAIT)) as
+          { root: FileSystemDirectoryHandle; snapshot: string } | undefined;
+        return last && (await withTimeout(root.isSameEntry(last.root), WAIT)) ? last.snapshot : null;
+      },
+      async record(snapshot) {
+        if (!write) throw named('NoModificationAllowedError');
+        await db().put(PUBLICATION, { root, snapshot });
+      },
+    };
+  };
 
   const host: DataDirHost = {
     async state(): Promise<DataDirState> {
@@ -238,8 +280,12 @@ export function createDataDir({ meta, channel: open }: DataDirDeps): DataDirHost
       }
       return h && refOf(h);
     },
-    backups: () => sub('auto'),
-    images: () => sub('images'),
+    backupSession,
+    async images() {
+      const location = await openBackups(false);
+      const images = await location?.open('images');
+      return images ? folder(images, false) : null;
+    },
     onChange(fn): Unsubscribe {
       fns.add(fn);
       return () => void fns.delete(fn);

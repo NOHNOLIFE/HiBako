@@ -2,6 +2,8 @@ import type { Book, Bookmark, EpochMs, MediaBookmark, PageName } from '../types/
 import type { Ctx } from '../types/ctx.ts';
 import type { TextResource } from '../types/provider.ts';
 import { extend } from '../core/lang.ts';
+import { appendMarks } from '../core/markcommands.ts';
+import { invalidateMarks } from '../core/markindex.ts';
 import { hasPbf } from '../core/sidecars.ts';
 import { withTimeout, idle } from '../core/async.ts';
 import { nameOf, autoName, nextNumber } from './names.ts';
@@ -133,8 +135,6 @@ export function install(ctx: Ctx): void {
   const todo = new Map<Book, boolean>();
   let running = false,
     wake = (): void => {};
-  const sorted = (book: Book, list: Bookmark[]): Bookmark[] =>
-    ctx.marks.list({ pages: book.pages, bookmarks: list }).map((x) => x.bm);
   async function one(book: Book, fresh: boolean): Promise<void> {
     let added = 0,
       changed = false,
@@ -154,20 +154,22 @@ export function install(ctx: Ctx): void {
         if ((e as { name?: string } | null)?.name === 'TimeoutError') break;
         continue;
       }
-      if (!ctx.books.has(book.id)) return;
+      if (ctx.books.get(book.id) !== book || !pageList(book).includes(page)) continue;
       const r = mergePbf(book.bookmarks, page.name, entries, page.pbf?.done, Date.now(), { word: ctx.t('bmWord') });
       if (r.added.length) {
-        book.bookmarks = sorted(book, [...book.bookmarks, ...r.added]);
+        book.bookmarks = appendMarks(book, r.added);
         added += r.added.length;
       }
+      if (r.renamed.length) invalidateMarks(book);
       if (r.added.length || r.renamed.length) changed = true;
       page.pbf = { ...page.pbf, size: file.size, mtime: file.lastModified, done: r.done };
       dirty = true;
     }
-    if (dirty) await ctx.persist(book);
-    if (changed) {
+    if (!dirty) return;
+    const saved = await ctx.persist(book);
+    if (changed && ctx.books.get(book.id) === book) {
       ctx.marks.changed(book);
-      if (added && book === ctx.current)
+      if (saved.ok && added && book === ctx.current)
         import('../ui/dom.ts').then(({ say }) => say(ctx.fmt('pbfAdded', { n: added })));
     }
   }

@@ -1,5 +1,6 @@
 import type { ByteSource, PackCache } from '../types/pack.ts';
 import { aborted, notReadable, readError } from './errors.ts';
+import { raced } from './source.ts';
 
 export const SLICES = { size: 16 << 20, ahead: 4 << 20, memory: 2, writes: 2 };
 const FILES = 8;
@@ -39,7 +40,8 @@ interface Front {
   ctl: AbortController | null;
   pumping: boolean;
   error: unknown;
-  closed: boolean;
+  life: AbortController;
+  readonly closed: boolean;
   waiters: Set<Waiter>;
   recent: Map<number, Blob>;
   files: Map<number, File>;
@@ -53,7 +55,11 @@ const clamp = (size: number, a: number, b: number): [number, number] => {
   const s = Math.max(0, Math.min(size, Math.floor(a)));
   return [s, Math.max(s, Math.min(size, Math.floor(b)))];
 };
-const bytesOf = async (blob: Blob): Promise<Uint8Array> => new Uint8Array(await blob.arrayBuffer());
+function check(signal: AbortSignal): void {
+  if (signal.aborted) throw aborted();
+}
+const bytesOf = async (blob: Blob, signal: AbortSignal): Promise<Uint8Array> =>
+  new Uint8Array(await raced(blob.arrayBuffer(), signal));
 
 export function createSlices(): Slices {
   const fronts = new Map<string, Front>();
@@ -71,15 +77,10 @@ export function createSlices(): Slices {
     return out;
   }
   function settle(f: Front): void {
-    for (const w of f.waiters)
-      if (w.from >= f.base && w.to <= f.pos) {
-        f.waiters.delete(w);
-        w.done(grab(f, w.from, w.to));
-      }
+    for (const w of f.waiters) if (w.from >= f.base && w.to <= f.pos) w.done(grab(f, w.from, w.to));
   }
   function failAll(f: Front, e: unknown): void {
     for (const w of f.waiters) w.fail(e);
-    f.waiters.clear();
   }
   function stopReader(f: Front): void {
     f.ctl?.abort();
@@ -104,9 +105,10 @@ export function createSlices(): Slices {
     if (!f.store || !cache) return;
     f.writes++;
     void cache
-      .put(f.pack, f.entry, off, blob)
+      .put(f.pack, f.entry, off, blob, f.life.signal)
       .catch(() => false)
       .finally(() => {
+        if (f.closed) return;
         f.writes--;
         const w = f.wake;
         f.wake = null;
@@ -155,77 +157,85 @@ export function createSlices(): Slices {
       f.pumping = false;
     }
   }
-  async function cached(f: Front, off: number, len: number, from: number, to: number): Promise<Uint8Array | null> {
+  async function cached(
+    f: Front,
+    off: number,
+    len: number,
+    from: number,
+    to: number,
+    signal: AbortSignal,
+  ): Promise<Uint8Array | null> {
     if (off === f.base && to <= f.pos) return grab(f, from, to);
     const mem = f.recent.get(off);
-    if (mem?.size === len) return bytesOf(mem.slice(from - off, to - off));
+    if (mem?.size === len) return bytesOf(mem.slice(from - off, to - off), signal);
     let file = f.files.get(off) ?? null;
-    if (!file && f.cache) {
-      file = await f.cache.get(f.pack, f.entry, off).catch(() => null);
-      if (file?.size !== len) file = null;
-      if (file) {
+    try {
+      if (!file && f.cache) {
+        file = await raced(f.cache.get(f.pack, f.entry, off), signal);
+        check(signal);
+      }
+      if (file?.size !== len) return null;
+      const data = await bytesOf(file.slice(from - off, to - off), signal);
+      check(signal);
+      if (!f.files.has(off)) {
         f.files.set(off, file);
         for (const k of f.files.keys()) if (f.files.size > FILES) f.files.delete(k);
       }
-    }
-    if (!file) return null;
-    try {
-      return await bytesOf(file.slice(from - off, to - off));
+      return data;
     } catch {
-      f.files.delete(off);
+      check(signal);
+      if (f.files.get(off) === file) f.files.delete(off);
       return null;
     }
   }
-  function fromFront(f: Front, from: number, to: number, signal?: AbortSignal): Promise<Uint8Array> {
+  function fromFront(f: Front, from: number, to: number, signal: AbortSignal): Promise<Uint8Array> {
+    check(signal);
     if (from < f.base) restart(f);
-    f.ahead = Math.max(f.ahead, Math.min(f.size, to + SLICES.ahead));
-    if (from >= f.base && to <= f.pos) return Promise.resolve(grab(f, from, to));
+    check(signal);
+    if (to <= f.pos) return Promise.resolve(grab(f, from, to));
     return new Promise<Uint8Array>((resolve, reject) => {
-      const stop = (): void => {
-        f.waiters.delete(w);
-        reject(aborted());
+      const finish = (data: Uint8Array | null, error?: unknown): void => {
+        if (!f.waiters.delete(w)) return;
+        signal.removeEventListener('abort', stop);
+        if (signal.aborted) return reject(aborted());
+        if (!data) return reject(error);
+        f.ahead = Math.max(f.ahead, Math.min(f.size, to + SLICES.ahead));
+        resolve(data);
       };
-      const w: Waiter = {
-        from,
-        to,
-        done(b) {
-          signal?.removeEventListener('abort', stop);
-          resolve(b);
-        },
-        fail(e) {
-          signal?.removeEventListener('abort', stop);
-          reject(e);
-        },
-      };
-      signal?.addEventListener('abort', stop, { once: true });
+      const stop = (): void => finish(null);
+      const w: Waiter = { from, to, done: (b) => finish(b), fail: (e) => finish(null, e) };
       f.waiters.add(w);
+      signal.addEventListener('abort', stop, { once: true });
+      if (signal.aborted) return stop();
       void pump(f);
     });
   }
-  async function read(f: Front, start: number, end: number, signal?: AbortSignal): Promise<Uint8Array> {
+  async function read(f: Front, start: number, end: number, signal: AbortSignal): Promise<Uint8Array> {
+    check(signal);
     const [a, b] = clamp(f.size, start, end),
       out = new Uint8Array(b - a);
-    f.last = a;
     for (let at = a; at < b;) {
-      if (signal?.aborted || f.closed) throw aborted();
       const off = at - (at % f.slice),
         len = Math.min(f.slice, f.size - off),
         to = Math.min(b, off + len);
-      let got = await cached(f, off, len, at, to);
+      let got = await cached(f, off, len, at, to, signal);
+      check(signal);
       if (!got) {
         if (f.error) throw f.error;
         if (at < f.base && f.recent.get(off)?.size === len) continue;
         got = await fromFront(f, at, to, signal);
+        check(signal);
       }
       out.set(got, at - a);
       at = to;
     }
+    f.last = a;
     return out;
   }
   function close(f: Front): void {
     if (f.closed) return;
-    f.closed = true;
     if (fronts.get(f.key) === f) fronts.delete(f.key);
+    f.life.abort();
     stopReader(f);
     failAll(f, aborted());
     f.unguard?.();
@@ -234,6 +244,7 @@ export function createSlices(): Slices {
     f.files.clear();
     f.parts = [];
     f.wake?.();
+    f.wake = null;
   }
 
   return {
@@ -259,7 +270,10 @@ export function createSlices(): Slices {
           ctl: null,
           pumping: false,
           error: null,
-          closed: false,
+          life: new AbortController(),
+          get closed() {
+            return this.life.signal.aborted;
+          },
           waiters: new Set(),
           recent: new Map(),
           files: new Map(),
@@ -272,30 +286,42 @@ export function createSlices(): Slices {
       }
       const front = f;
       front.cache ??= cache;
-      front.users++;
-      if (store) {
-        front.store++;
-        if (!front.unguard && front.cache)
+      if (store && !front.unguard && front.cache) {
+        try {
           front.unguard = front.cache.guard(pack, entry, () => [
             front.last - front.slice,
             front.last + 2 * front.slice,
           ]);
+        } catch (e) {
+          if (!front.users) close(front);
+          throw e;
+        }
       }
-      let done = false;
+      front.users++;
+      if (store) front.store++;
+      const lease = new AbortController();
+      const life = AbortSignal.any([front.life.signal, lease.signal]);
+      const scope = (signal?: AbortSignal): AbortSignal => (signal ? AbortSignal.any([life, signal]) : life);
       const source: ByteSource = {
         size: front.size,
         access: bs.access,
-        read: (a, b, signal) => read(front, a, b, signal),
+        read: (a, b, signal) => read(front, a, b, scope(signal)),
         stream(start = 0, signal) {
           let pos = clamp(front.size, start, front.size)[0];
+          const stream = new AbortController(),
+            active = AbortSignal.any([scope(signal), stream.signal]);
           return new ReadableStream<Uint8Array>(
             {
               async pull(ctl) {
+                check(active);
                 if (pos >= front.size) return ctl.close();
                 const n = Math.min(1 << 20, front.size - pos);
-                ctl.enqueue(await read(front, pos, pos + n, signal));
+                const chunk = await read(front, pos, pos + n, active);
+                check(active);
+                ctl.enqueue(chunk);
                 pos += n;
               },
+              cancel: () => stream.abort(),
             },
             { highWaterMark: 0 },
           );
@@ -307,14 +333,10 @@ export function createSlices(): Slices {
         reached: () => front.pos,
         broken: () => !!front.error,
         release() {
-          if (done) return;
-          done = true;
-          front.users--;
-          if (store && !--front.store) {
-            front.unguard?.();
-            front.unguard = null;
-          }
-          if (front.users <= 0) close(front);
+          if (lease.signal.aborted) return;
+          lease.abort();
+          if (store) front.store--;
+          if (!--front.users) close(front);
         },
       };
     },

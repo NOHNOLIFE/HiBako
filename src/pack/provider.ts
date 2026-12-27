@@ -1,6 +1,5 @@
 import type { Book, DirRef, FileRef, Page, Source } from '../types/model.ts';
 import type {
-  DirListing,
   FileStat,
   HeadResource,
   ImageBlobResource,
@@ -16,21 +15,24 @@ import type {
   SourceProvider,
   TextResource,
 } from '../types/provider.ts';
-import type { ByteSource, OpenPack, PackCache, PackEntry, PackReader, StreamHost } from '../types/pack.ts';
+import type { ByteSource, OpenPack, PackCache, PackEntry, StreamHost } from '../types/pack.ts';
 import type { Sliced } from './slices.ts';
 import { withTimeout } from '../core/async.ts';
+import { blobMedia, mediaLease } from '../core/resource.ts';
 import { fileOf, kindOf } from '../core/model.ts';
 import { sourceOf } from '../core/sources.ts';
+import { probeAll } from '../core/status.ts';
 import { isDead, isStuck, timed } from '../core/handles.ts';
-import { listDir, scan } from '../core/scan.ts';
-import { aborted, errName, notFound, notReadable, passwordError } from './errors.ts';
-import { createSlices } from './slices.ts';
-import { joinParts, packFingerprint, packIdentity, samePack } from './fingerprint.ts';
+import type { PackScanner } from '../core/scan.ts';
+import { inputParts, listDir, scan } from '../core/scan.ts';
+import { aborted, errName, isBrokenPack, notFound, notReadable, passwordError } from './errors.ts';
+import { createSessions } from './sessions.ts';
+import type { Session } from './sessions.ts';
+import type { CompareFiles } from './binding.ts';
 import { mimeOf } from './mime.ts';
-import { isPackDir, isPackRef, joinPath, packDriver, packTree } from './tree.ts';
-import type { PackDir, PackFile, PackTree } from './tree.ts';
-import { isPackName, packVolumes, spanMissing } from './volumes.ts';
-import { openZip } from './zip.ts';
+import { isPackDir, isPackRef, joinPath, packDriver } from './tree.ts';
+import type { PackDir, PackFile } from './tree.ts';
+import { verifiedPlans, volumeIssue } from './volumes.ts';
 
 export interface PackDeps {
   getFile(ref: FileRef): Promise<File>;
@@ -38,7 +40,9 @@ export interface PackDeps {
   stream: StreamHost;
   password(src: Source, fingerprint: string): Promise<string[]>;
   open?: OpenPack;
-  changed?(src: Source, fingerprint: string): void;
+  compare?: CompareFiles;
+  sources?(): Iterable<Source>;
+  changed?(src: Source, fingerprint: string, version: string, encrypted: boolean): void;
   broken?(src: Source): void;
   permission?(ref: FileRef, ask: boolean): Promise<RefPermission>;
 }
@@ -49,176 +53,32 @@ export const PACK_LIMITS = {
   bigMedia: 5 * 1024 ** 3,
   peek: 256 * 1024 ** 2,
 };
-const volumesNeeded = (e: unknown): number =>
-  +(/pack volumes missing: \d+ of (\d+)/.exec((e as Error)?.message ?? '')?.[1] ?? 0);
-export interface PackProvider extends SourceProvider {
+export interface PackProvider extends SourceProvider, PackScanner {
   readonly kind: 'pack';
-  listSource(src: Source, ask: boolean): Promise<DirListing>;
   unlock(src: Source, candidates: readonly string[]): Promise<string | null>;
   close(): void;
 }
 
-interface Session {
-  fp: string;
-  refs: FileRef[];
-  files: File[];
-  stamp: string;
-  reader: PackReader;
-  tree: PackTree;
-  release: () => void;
-  used: number;
-  checked: number;
-  pins: number;
-  pw?: string;
-  closed: boolean;
-}
-
-const stampOf = (files: readonly File[]): string => files.map((f) => f.size + ':' + f.lastModified).join('/');
 const toBuffer = (u8: Uint8Array): ArrayBuffer =>
   u8.buffer instanceof ArrayBuffer && u8.byteOffset === 0 && u8.byteLength === u8.buffer.byteLength
     ? u8.buffer
     : u8.slice().buffer;
-const byIdentity = (c: PackCache): PackCache => ({
-  get: (p, e, o) => c.get(packIdentity(p), e, o),
-  put: (p, e, o, d, signal) => c.put(packIdentity(p), e, o, d, signal),
-  guard: (p, e, near) => c.guard(packIdentity(p), e, near),
-  hold: (p) => c.hold(packIdentity(p)),
-  drop: (p) => c.drop(packIdentity(p)),
-  packs: () => c.packs(),
-  usage: () => c.usage(),
-  clear: () => c.clear(),
-});
-const once = (fn: () => void): (() => void) => {
-  let done = false;
-  return () => {
-    if (!done) ((done = true), fn());
-  };
-};
-
 export function createPackProvider(deps: PackDeps): PackProvider {
-  const sessions = new Map<string, Session>(),
-    alias = new Map<string, string>(),
-    opening = new Map<string, Promise<Session>>(),
-    slices = createSlices();
-  const openPack = deps.open ?? openZip;
-  const cacheOf = (): Promise<PackCache | null> =>
-    deps
-      .cache()
-      .then((c) => c && byIdentity(c))
-      .catch(() => null);
-  const touch = (s: Session): Session => ((s.used = performance.now()), s);
-  const filesOf = (refs: readonly FileRef[]): Promise<File[]> =>
-    Promise.all(refs.map((r) => timed(r, () => deps.getFile(r))));
-
-  function shut(s: Session): void {
-    if (s.closed) return;
-    s.closed = true;
-    if (sessions.get(s.fp) === s) sessions.delete(s.fp);
-    s.release();
-    slices.close(s.fp);
-    s.reader.close();
-  }
-  function evict(): void {
-    while (sessions.size > PACK_LIMITS.sessions) {
-      let old: Session | null = null;
-      for (const s of sessions.values()) if (!s.pins && (!old || s.used < old.used)) old = s;
-      if (!old) return;
-      shut(old);
-    }
-  }
-  async function drop(fp: string): Promise<void> {
-    await (await cacheOf())?.drop(fp).catch(() => {});
-  }
-  async function load(refs: FileRef[], files: File[], fp: string, title: string): Promise<Session> {
-    const reader = await openPack(files),
-      cache = await cacheOf();
-    const s: Session = {
-      fp,
-      refs,
-      files,
-      stamp: stampOf(files),
-      reader,
-      tree: packTree(reader.index, title, fp),
-      release: once(cache?.hold(fp) ?? (() => {})),
-      used: performance.now(),
-      checked: performance.now(),
-      pins: 0,
-      closed: false,
-    };
-    sessions.set(fp, s);
-    evict();
-    return s;
-  }
-  function dedupe(key: string, run: () => Promise<Session>): Promise<Session> {
-    const have = opening.get(key);
-    if (have) return have;
-    const p = run().finally(() => opening.delete(key));
-    opening.set(key, p);
-    return p;
-  }
-  function sessionFor(refs: FileRef[]): Promise<Session> {
-    const set = packVolumes(refs.map((r) => r.name))[0];
-    return dedupe(refs.map((r) => r.name).join('\n'), async () => {
-      const files = await filesOf(refs),
-        fp = await packFingerprint(set?.name ?? refs[0].name, joinParts(files)),
-        s = sessions.get(fp);
-      if (s && s.stamp === stampOf(files)) return touch(s);
-      if (s) {
-        shut(s);
-        await drop(fp);
-      }
-      return load(refs, files, fp, set?.title ?? refs[0].name);
-    });
-  }
-  function sessionOf(src: Source, report = true): Promise<Session> {
-    const refs = src.file,
-      stored = src.locator?.fingerprint;
-    if (src.locator?.provider !== 'pack' || !refs?.length) return Promise.reject(notFound('not a pack source'));
-    const key = stored ? (alias.get(stored) ?? stored) : '',
-      s = key ? sessions.get(key) : undefined;
-    if (s && performance.now() - s.checked < PACK_LIMITS.recheck) return Promise.resolve(touch(s));
-    return dedupe(key || refs.map((r) => r.name).join('\n'), async () => {
-      let files: File[];
-      try {
-        files = await filesOf(refs);
-      } catch (e) {
-        if (s && !s.closed && errName(e) === 'TimeoutError') return touch(s);
-        if (report && errName(e) === 'NotFoundError') deps.broken?.(src);
-        throw e;
-      }
-      const stamp = stampOf(files);
-      if (s && !s.closed && s.stamp === stamp) {
-        s.checked = performance.now();
-        return touch(s);
-      }
-      if (s) {
-        shut(s);
-        await drop(s.fp);
-      }
-      const set = packVolumes(refs.map((r) => r.name))[0],
-        fp = await packFingerprint(set?.name ?? refs[0].name, joinParts(files)),
-        have = sessions.get(fp);
-      let next: Session;
-      try {
-        next = have && have.stamp === stamp ? touch(have) : await load(refs, files, fp, set?.title ?? refs[0].name);
-      } catch (e) {
-        const n = errName(e);
-        if (report && (n === 'NotReadableError' || n === 'NotFoundError')) deps.broken?.(src);
-        throw e;
-      }
-      if (stored && fp !== stored) {
-        if (!s && !samePack(fp, stored)) await drop(stored);
-        alias.set(stored, fp);
-        deps.changed?.(src, fp);
-      }
-      return next;
-    });
-  }
-
+  const getFile = async (ref: FileRef) => {
+    if (!ref.temporary) return deps.getFile(ref);
+    const file = inputParts.get(ref);
+    if (!file) throw notFound();
+    return file;
+  };
+  const sessions = createSessions({ ...deps, getFile }, PACK_LIMITS),
+    { sessionOf } = sessions;
   async function locate(book: Book, page: Page, name?: string): Promise<{ s: Session; src: Source; f: PackFile }> {
     const src = sourceOf(book, page);
     if (!src) throw notFound();
-    const s = await sessionOf(src),
+    const s = await sessionOf(src).catch(async (e) => {
+        if (errName(e) === 'NotAllowedError' || errName(e) === 'SecurityError') await probeAll([book]);
+        throw e;
+      }),
       f = s.tree.file(joinPath(src.locator?.uri ?? '', name ?? fileOf(page)));
     if (!f) throw notFound();
     return { s, src, f };
@@ -263,7 +123,7 @@ export function createPackProvider(deps: PackDeps): PackProvider {
     }
   }
   function infoOf(s: Session, f: PackFile): ResourceInfo & { size: number; lastModified: number } {
-    const lastModified = f.entry.lastModified ?? Math.max(...s.files.map((x) => x.lastModified)),
+    const lastModified = f.entry.lastModified ?? s.modified,
       mime = mimeOf(f.name);
     return {
       name: f.name,
@@ -274,38 +134,40 @@ export function createPackProvider(deps: PackDeps): PackProvider {
     };
   }
   const typed = (blob: Blob, mime: string | undefined): Blob => (mime ? blob.slice(0, blob.size, mime) : blob);
-  function blobMedia(info: ResourceInfo, blob: Blob): MediaResource {
-    let url: string | null = null;
-    return {
-      ...info,
-      url: () => (url ??= URL.createObjectURL(blob)),
-      release() {
-        if (url === null) return;
-        URL.revokeObjectURL(url);
-        url = null;
-      },
-    };
-  }
   const driver = packDriver(async (f) => {
-    const s = sessions.get(f.tree.fp);
+    const s = sessions.forTree(f.tree);
     if (!s || s.closed) throw notFound('pack closed');
     if (f.entry.access !== 'direct') throw notReadable('pack entry is not stored');
     const bs = await s.reader.open(f.entry);
     return new File([bs.blob!], f.name, { lastModified: infoOf(s, f).lastModified, type: mimeOf(f.name) ?? '' });
   });
-  async function* groups(s: Session, dir: PackDir, opts?: ScanOptions): AsyncGenerator<ScanGroup> {
+  async function* groups(s: Session, dir: PackDir, opts?: ScanOptions, refs = s.refs): AsyncGenerator<ScanGroup> {
     const cut = dir.path.lastIndexOf('/'),
       title = s.tree.root.name,
       base = dir === s.tree.root ? '' : cut < 0 ? title : title + '/' + dir.path.slice(0, cut);
+    let held: ScanGroup | null = null;
     for await (const g of scan(dir, base, opts?.odd ?? null, driver)) {
       const { dir: d, ...rest } = g;
-      yield {
+      if (isPackDir(d))
+        for (const page of g.pages) {
+          const f = s.tree.file(joinPath(d.path, page.name));
+          if (f) page.lastModified = infoOf(s, f).lastModified;
+        }
+      if (held) yield held;
+      held = {
         ...rest,
-        locator: { provider: 'pack', uri: isPackDir(d) ? d.path : '', fingerprint: s.fp },
-        file: s.refs,
+        locator: {
+          provider: 'pack',
+          uri: isPackDir(d) ? d.path : '',
+          fingerprint: s.fp,
+          ...s.binding,
+          version: s.version,
+        },
+        file: refs,
         ...(s.reader.index.encrypted ? { encrypted: true as const } : {}),
       };
     }
+    if (held) yield { ...held, packEnd: true };
   }
   const issue = (opts: ScanOptions | undefined, x: PackIssue): void => {
     opts?.packIssues?.push(x);
@@ -325,20 +187,22 @@ export function createPackProvider(deps: PackDeps): PackProvider {
   return {
     kind: 'pack',
     async *scanEntries(entries, opts) {
-      const files = entries.filter((e): e is FileRef => e.kind === 'file' && isPackName(e.name)),
-        byName = new Map(files.map((f): [string, FileRef] => [f.name, f]));
-      for (const set of packVolumes(files.map((f) => f.name))) {
-        if (set.missing.length) {
-          issue(opts, { name: set.name, missing: set.missing });
+      const files = entries.filter((e): e is FileRef => e.kind === 'file'),
+        plans = await verifiedPlans(files, getFile);
+      for (const set of plans) {
+        opts?.signal?.throwIfAborted();
+        const problem = volumeIssue(set);
+        if (problem) {
+          issue(opts, problem);
           continue;
         }
         let s: Session;
         try {
-          s = await sessionFor(set.parts.map((n) => byName.get(n)!));
+          s = await sessions.scan(set, plans.length === 1, opts?.signal);
+          opts?.signal?.throwIfAborted();
         } catch (e) {
-          const need = set.kind === 'split' ? 0 : volumesNeeded(e),
-            missing = need ? spanMissing(set.name, set.parts, need) : [];
-          issue(opts, missing.length ? { name: set.name, missing } : { name: set.name, error: errName(e) ?? 'Error' });
+          opts?.signal?.throwIfAborted();
+          issue(opts, volumeIssue(set, e)!);
           continue;
         }
         if (opts?.packIssues) {
@@ -346,32 +210,32 @@ export function createPackProvider(deps: PackDeps): PackProvider {
           if (big || unsupported)
             issue(opts, { name: set.name, ...(big ? { big } : {}), ...(unsupported ? { unsupported } : {}) });
         }
-        yield* groups(s, s.tree.root, opts);
+        yield* groups(s, s.tree.root, opts, set.parts);
       }
     },
     async *scanDir(dir, opts) {
-      const s = isPackDir(dir) ? sessions.get(dir.tree.fp) : undefined;
+      const s = isPackDir(dir) ? sessions.forTree(dir.tree) : undefined;
       if (s && !s.closed && isPackDir(dir)) yield* groups(s, dir, opts);
     },
     scanLoose: async () => [],
     listDir: (dir, ask) => (isPackDir(dir) ? listDir(dir, ask, driver) : Promise.resolve('gone')),
-    async listSource(src, ask) {
-      for (let tries = 0; ; tries++) {
-        try {
-          const s = await sessionOf(src, false),
-            d = s.tree.dir(src.locator?.uri ?? '');
-          return d ? await listDir(d, false, driver) : 'gone';
-        } catch (e) {
-          const n = errName(e) ?? '';
-          if (['NotAllowedError', 'SecurityError'].includes(n)) {
-            if (!ask || tries || !deps.permission) return 'denied';
-            for (const r of src.file ?? [])
-              if ((await deps.permission(r, true).catch((): RefPermission => 'denied')) !== 'granted') return 'denied';
-            continue;
-          }
-          if (['NotFoundError', 'TimeoutError', 'NotReadableError'].includes(n)) return 'gone';
-          throw e;
-        }
+    async listSource(src, force) {
+      try {
+        const s = await sessionOf(src, false, force),
+          d = s.tree.dir(src.locator?.uri ?? '');
+        if (!d) return 'gone';
+        const result = await listDir(d, false, driver);
+        if (typeof result !== 'string')
+          result.times = new Map(
+            result.names.map((name) => [name, infoOf(s, s.tree.file(joinPath(d.path, name))!).lastModified]),
+          );
+        return result;
+      } catch (e) {
+        const n = errName(e);
+        if (n === 'NotAllowedError' || n === 'SecurityError') return 'denied';
+        if (isBrokenPack(e)) return 'broken';
+        if (n === 'NotReadableError' || n === 'TimeoutError' || n === 'AbortError') return 'retry';
+        throw e;
       }
     },
     probe: async () => {},
@@ -379,7 +243,7 @@ export function createPackProvider(deps: PackDeps): PackProvider {
     isStuck: (ref) => !isPackRef(ref) && isStuck(ref),
     async sameEntry(a, b) {
       if (a === b) return true;
-      return isPackRef(a) && isPackRef(b) && a.kind === b.kind && a.tree.fp === b.tree.fp && a.path === b.path;
+      return isPackRef(a) && isPackRef(b) && a.kind === b.kind && a.tree === b.tree && a.path === b.path;
     },
     async queryAccess(ref) {
       if (isPackRef(ref) || ref.kind !== 'file' || !deps.permission) return 'granted';
@@ -451,9 +315,15 @@ export function createPackProvider(deps: PackDeps): PackProvider {
       };
     },
     async openMedia(book, page, opts?: OpenOptions): Promise<MediaResource> {
-      const { s, src, f } = await locate(book, page),
-        info = infoOf(s, f),
-        cache = await cacheOf();
+      if (opts?.signal?.aborted) throw aborted();
+      const { s, src, f } = await locate(book, page);
+      const check = (): void => {
+        if (opts?.signal?.aborted || s.closed) throw aborted();
+      };
+      check();
+      const info = infoOf(s, f),
+        cache = await deps.cache().catch(() => null);
+      check();
       let sliced: Sliced | null = null;
       const pack: PackMediaInfo = {
         size: f.entry.size,
@@ -469,42 +339,36 @@ export function createPackProvider(deps: PackDeps): PackProvider {
       } catch (e) {
         throw tagged(e);
       }
-      if (opts?.signal?.aborted) throw aborted();
+      check();
       if (bs.blob) return blobMedia(info, typed(bs.blob, info.mime));
       if (!opts?.play && f.entry.size > PACK_LIMITS.peek)
         throw tagged(notReadable('pack entry too big to unpack for a frame'));
       const meta = { name: info.name, ...(info.mime ? { mime: info.mime } : {}) };
-      const register = () => {
-        sliced = bs.access === 'stream' ? slices.open(s.fp, f.entry.path, bs, cache, !!opts?.play) : null;
+      try {
+        sliced = bs.access === 'stream' ? s.slices.open(s.cacheKey, f.entry.path, bs, cache, !!opts?.play) : null;
         const st = deps.stream.url(sliced?.source ?? bs, meta);
-        if (!st) sliced?.release();
-        return st;
-      };
-      let st = register();
-      if (!st) throw tagged(notReadable('pack entry needs streaming playback'));
-      s.pins++;
-      let url = st.url;
-      const unpin = once(() => {
-        s.pins--;
-        evict();
-      });
-      return {
-        ...info,
-        pack,
-        url() {
-          if (!st) {
-            st = register();
-            if (st) url = st.url;
-          }
-          return url;
-        },
-        release() {
-          st?.release();
-          st = null;
-          sliced?.release();
-          unpin();
-        },
-      };
+        if (!st) throw notReadable('pack entry needs streaming playback');
+        s.pins++;
+        return mediaLease({
+          ...info,
+          pack,
+          url: () => st.url,
+          release() {
+            try {
+              st.release();
+            } finally {
+              try {
+                sliced?.release();
+              } finally {
+                sessions.unpin(s);
+              }
+            }
+          },
+        });
+      } catch (e) {
+        sliced?.release();
+        throw tagged(e);
+      }
     },
     async unlock(src, candidates) {
       const s = await sessionOf(src);
@@ -515,7 +379,7 @@ export function createPackProvider(deps: PackDeps): PackProvider {
       return null;
     },
     close() {
-      for (const s of [...sessions.values()]) shut(s);
+      sessions.close();
     },
   };
 }

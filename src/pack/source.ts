@@ -12,14 +12,14 @@ const range = (size: number, start: number, end: number): [number, number] => {
 };
 const guard = (s: ReadableStream<Uint8Array>, signal?: AbortSignal): ReadableStream<Uint8Array> =>
   signal ? s.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal }) : s;
-const raced = <T>(p: Promise<T>, signal?: AbortSignal): Promise<T> =>
+export const raced = <T>(p: Promise<T>, signal?: AbortSignal): Promise<T> =>
   !signal
     ? p
     : new Promise<T>((ok, no) => {
-        if (signal.aborted) return no(aborted());
         const stop = (): void => no(aborted());
-        signal.addEventListener('abort', stop, { once: true });
         p.then(ok, no).finally(() => signal.removeEventListener('abort', stop));
+        if (signal.aborted) stop();
+        else signal.addEventListener('abort', stop, { once: true });
       });
 
 export function directSource(blob: Blob): ByteSource {

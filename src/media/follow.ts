@@ -2,6 +2,7 @@ import type { Ctx } from '../types/ctx.ts';
 import type { MediaFileRef, MediaState } from './types.ts';
 import { extend } from '../core/lang.ts';
 import { point, pageList } from '../core/model.ts';
+import { pageNumber } from '../core/pageindex.ts';
 
 extend({
   locateFile: ['Locate', '定位', '場所へ移動', '위치로 이동'],
@@ -15,7 +16,7 @@ export function install(ctx: Ctx, S: MediaState): void {
   const refs: Array<WeakRef<HTMLElement>> = [],
     seen = new WeakSet<HTMLElement>();
   function paint(b: HTMLElement): void {
-    b.title = b.dataset.path ? t('locateFile') + '\n' + b.dataset.path : t('locateFile');
+    b.dataset.tip = b.dataset.path ? t('locateFile') + '\n' + b.dataset.path : t('locateFile');
   }
   function bind(b: HTMLElement): void {
     if (!seen.has(b)) {
@@ -32,11 +33,12 @@ export function install(ctx: Ctx, S: MediaState): void {
     }
   });
 
-  function front(tr: MediaFileRef): boolean {
+  S.watching = (tr) => {
     const book = ctx.current,
       view = viewOf();
-    if (!book || tr.book !== book) return false;
-    const i = pageList(book).indexOf(tr.page);
+    if (!book || tr?.book !== book || view.activity == null || ctx.transport.running) return false;
+    if (tr.kind === 'audio' && !view.single) return false;
+    const i = pageNumber(book, tr.page.name);
     if (i < 0 || ctx.fold.hidden(i)) return false;
     if (ctx.media.focus()?.i === i) return true;
     const starts = view.panes?.[0]?.starts ?? [];
@@ -44,40 +46,20 @@ export function install(ctx: Ctx, S: MediaState): void {
     const y = point(starts, { i, f: 0.5 }),
       top = view.top;
     return y >= top && y <= top + main.clientHeight;
-  }
-  const blocked = (): boolean => ctx.deck.on || !!S.full || ctx.transport.running;
+  };
   S.trail = (old) => {
     const p = S.track;
-    if (!p || !old || p === old || blocked() || !front(old) || ctx.motion.calm('locate') < SCROLLING) return;
-    Q().locate();
-  };
-  S.inFront = front;
-  S.leftFull = (first) => {
-    const p = S.track;
-    if (!first || !p || p === first) return false;
-    Q().locate();
-    return true;
+    if (!p || p === old || !S.watching(old) || ctx.motion.calm('locate') < SCROLLING) return;
+    if (!ctx.fold.hidden(pageNumber(p.book, p.page.name), p.book)) Q().locate();
   };
 
-  let held: MediaFileRef | null = null;
-  ctx.on('media', (key) => {
-    if (key !== 'deck') return;
-    const p = S.track;
-    if (ctx.deck.on) {
-      held = p && front(p) ? { book: p.book, page: p.page } : null;
-      return;
-    }
-    const from = held;
-    held = null;
-    if (from && p && (p.book !== from.book || p.page !== from.page)) Q().locate();
-  });
-
-  function locate(item?: MediaFileRef | null): void {
-    if (ctx.deck.on) {
-      held = null;
-      ctx.deck.exit();
-    }
-    Q().locate(item);
+  function locate(item: MediaFileRef | null = S.track): void {
+    if (!item) return;
+    ctx.fold.guard(item.book, pageList(item.book).indexOf(item.page), () => {
+      if (ctx.deck.on) ctx.deck.exit();
+      if (ctx.doc.on) ctx.doc.exit();
+      Q().locate(item);
+    });
   }
   ctx.media.follow = { locate, bind };
 }

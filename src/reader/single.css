@@ -1,4 +1,8 @@
-#reader.single-file .page:has(> img, > canvas) {
+#reader.single-file {
+  overflow: hidden;
+  touch-action: none;
+}
+#reader.single-file .page:not(.media, .doc, .is-load, .failed) {
   background: transparent;
 }
 #reader.single-file .page > img,
@@ -6,6 +10,272 @@
   position: absolute;
   inset: 0;
 }
-#reader.single-file.natural-size .page > img {
-  object-fit: scale-down;
+#reader .page.pannable > :is(img, canvas) {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--image-w);
+  height: var(--image-h);
+  max-width: none;
+  max-height: none;
+  transform: translate(var(--pan-x), var(--pan-y));
+}
+.pan-arrows {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pan-arrow.icon-btn {
+  position: absolute;
+  pointer-events: auto;
+  width: var(--bar-row);
+  height: var(--bar-row);
+  color: var(--ink-2);
+  background: transparent;
+  border-radius: var(--r-pill);
+}
+.pan-arrow .i {
+  background: var(--surf-veil);
+  border-radius: var(--r-pill);
+  color: var(--white);
+  stroke-width: 2;
+  filter: drop-shadow(0 1px 2px var(--scrim-drop));
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+.pan-arrow:hover .i {
+  opacity: 1;
+}
+.pan-arrows.pan-pulse .pan-arrow .i {
+  opacity: 1;
+  background: var(--accent);
+  color: var(--accent-ink);
+  animation: pan-pop 0.36s var(--ease);
+}
+.pan-arrows:not(.horizontal) .pan-arrow {
+  left: 50%;
+  translate: -50% 0;
+}
+.pan-arrows:not(.horizontal) .pan-arrow:first-child {
+  top: min(30%, var(--edge-head));
+  rotate: 180deg;
+}
+.pan-arrows:not(.horizontal) .pan-arrow:last-child {
+  bottom: min(30%, max(var(--bar-h), var(--edge-hot-b)));
+}
+.pan-arrows.horizontal .pan-arrow {
+  top: 50%;
+  translate: 0 -50%;
+}
+.pan-arrows.horizontal .pan-arrow:first-child {
+  left: min(30%, var(--edge-hot));
+  rotate: 90deg;
+}
+.pan-arrows.horizontal .pan-arrow:last-child {
+  right: min(30%, var(--edge-hot));
+  rotate: -90deg;
+}
+@keyframes pan-pop {
+  0% {
+    transform: scale(0.9);
+  }
+  35% {
+    transform: scale(1.38);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pan-arrows.pan-pulse .pan-arrow .i {
+    animation: none;
+  }
+}
+.turn-cue {
+  --pull: 0;
+  --span: 100vw;
+  --center: 50%;
+  position: fixed;
+  z-index: var(--z-float);
+  left: var(--center);
+  top: 100%;
+  translate: -50% -100%;
+  transform-origin: bottom;
+  width: min(90vw, 22rem);
+  height: clamp(28px, 5vmin, 40px);
+  color: var(--accent-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  user-select: none;
+}
+.turn-cue[data-side='top'] {
+  top: 0;
+  scale: 1 -1;
+}
+.turn-cue:is([data-side='left'], [data-side='right']) {
+  --span: 100vh;
+  top: var(--center);
+  left: 0;
+  rotate: 90deg;
+}
+.turn-cue[data-side='right'] {
+  left: 100%;
+  rotate: -90deg;
+}
+.turn-cue::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  background: var(--accent);
+  transform-origin: bottom;
+  opacity: 0.95;
+}
+.pan-limit {
+  height: clamp(36px, 6vmin, 50px);
+  animation: edge-pulse calc(2 * var(--dur-slow)) var(--ease) both;
+}
+.pan-limit.held {
+  --rest: 0.45;
+}
+.pan-limit.settled {
+  transform: scaleY(0.72);
+  opacity: 0.45;
+}
+@keyframes edge-pulse {
+  from {
+    transform: scale(0.52, 0.1);
+  }
+  28%,
+  44% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: scaleY(0.72);
+    opacity: var(--rest, 0);
+  }
+}
+.page-turn {
+  width: min(calc(var(--span) * 0.35), 176px);
+  height: clamp(44px, 8vmin, 64px);
+}
+.page-turn:not(.ready)::before {
+  opacity: calc(0.48 + 0.36 * var(--pull));
+  transform: scale(calc(0.58 + 0.42 * var(--pull)), calc(0.12 + 0.88 * var(--pull)));
+}
+.page-turn .i {
+  width: var(--sp-5);
+  height: var(--sp-5);
+  stroke-width: 2.5;
+  transform: translateY(calc((1 - var(--pull)) * 110%));
+  opacity: calc(var(--pull) * 2 - 0.28);
+}
+.page-turn.ready {
+  animation: edge-bump var(--dur) var(--ease);
+}
+@keyframes edge-bump {
+  38% {
+    transform: scale(1.08);
+  }
+}
+
+.book-turn {
+  --arc-h: clamp(102px, 19.5vh, 156px);
+  --rise: min(1.6 * var(--pull), 0.7 + 0.3 * var(--pull));
+  display: grid;
+  grid-template: 100% / repeat(2, minmax(0, 1fr));
+  width: min(31rem, 100vw - var(--sp-5));
+  height: var(--arc-h);
+  gap: var(--sp-3);
+  padding-block: var(--sp-5) var(--sp-2);
+}
+.book-turn::before {
+  width: 78rem;
+  left: 50%;
+  translate: -50% 0;
+  clip-path: shape(
+    from 0% 100%,
+    curve to 50% 0% with 15% 100% / 25% 0%,
+    curve to 100% 100% with 75% 0% / 85% 100%,
+    close
+  );
+  transform: scale(calc(0.58 + 0.42 * var(--rise)), calc(0.15 + 0.85 * var(--rise)));
+}
+.book-turn > * {
+  transform: translateY(calc((1 - var(--rise)) * var(--arc-h) * var(--shift, 1)));
+}
+.turn-cue[data-side='top'] > :not(svg) {
+  --shift: -1;
+  scale: 1 -1;
+}
+.turn-cover {
+  justify-self: end;
+  height: 100%;
+  max-width: 100%;
+  aspect-ratio: 1;
+  position: relative;
+  border-radius: var(--r-btn);
+  overflow: hidden;
+  --pos: center 25%;
+}
+.book-turn:not(.ready) .turn-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--shade-hi);
+}
+.book-turn strong {
+  justify-self: start;
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--fs-lg);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.book-turn .virt-name {
+  background: var(--surf-base);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-btn);
+}
+.turn-limit::before {
+  opacity: calc(0.32 + 0.6 * var(--pull));
+}
+.turn-limit span {
+  opacity: calc(3 * var(--pull) - 1.5);
+}
+.turn-cue.leaving {
+  animation: edge-back var(--dur-fast) var(--ease) forwards;
+}
+.turn-cue.released {
+  animation: edge-out var(--dur-fast) var(--ease) forwards;
+}
+@keyframes edge-back {
+  to {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+@keyframes edge-out {
+  to {
+    transform: scale(1.12);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .book-turn > *,
+  .book-turn::before,
+  .page-turn .i,
+  .page-turn:not(.ready)::before {
+    transform: none;
+  }
 }

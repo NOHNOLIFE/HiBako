@@ -1,22 +1,25 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { Book, ReadingAnchor } from '../types/model.ts';
-import type { ReadingPosKey } from '../types/prefs.ts';
+import { readingPositions } from '../core/readingPositions.ts';
 import type { ScanGroup } from '../types/provider.ts';
 import type { ExportOutcome } from '../core/exportrun.ts';
 import type { RepointRoot } from '../core/repoint.ts';
-import { frameMoves, placesOf, rebuildRecord, remapAnchor, remapRefs, repointCheck } from '../core/repoint.ts';
+import { frameMoves, placesOf, rebuildRecord, remapAnchor, repointCheck } from '../core/repoint.ts';
 import { handleGroups, scan } from '../core/scan.ts';
-import { books, persist } from '../core/books.ts';
-import { storage } from '../core/store.ts';
+import { books } from '../core/books.ts';
+import { commitRepoint } from '../core/repointcommit.ts';
+import { importSnapshot } from '../core/importcommit.ts';
+import { pagesChanged } from '../reader/bookevents.ts';
 import { emit } from '../core/events.ts';
 import { settle } from '../core/sources.ts';
 import { isVirtual } from '../core/virtual.ts';
 import { vtKey } from '../core/hib.ts';
 import { current, here } from '../reader/session.ts';
-import { arrange } from '../reader/sort.ts';
+import { sortDraft, sortRequests } from '../reader/sort.ts';
 import { forgetPages } from '../reader/thumbs.ts';
 import { packTitle } from '../pack/volumes.ts';
 import { enableBookHib } from './bookhib.ts';
+import { repointing } from './sweep.ts';
 
 export type RepointWhy = 'loose' | 'partial' | 'failed';
 export interface RepointReport {
@@ -25,11 +28,7 @@ export interface RepointReport {
 }
 
 let ctx: Ctx;
-const getPos = (b: Book): ReadingAnchor | null =>
-  (ctx.get as unknown as (key: ReadingPosKey) => ReadingAnchor | null)(`pos:${b.id}`);
-const putPos = (b: Book, pos: ReadingAnchor | null): void =>
-  (ctx.put as unknown as (key: ReadingPosKey, value: ReadingAnchor | null) => void)(`pos:${b.id}`, pos);
-
+const getPos = (b: Book): ReadingAnchor | null => readingPositions.get(b.id);
 async function scanOut(o: ExportOutcome): Promise<{ groups: ScanGroup[]; root: RepointRoot } | null> {
   const f = o.folder!,
     groups: ScanGroup[] = [];
@@ -46,47 +45,25 @@ async function scanOut(o: ExportOutcome): Promise<{ groups: ScanGroup[]; root: R
   return { groups, root: { at: 'folder', root: dir.name, title: dir.name, dir } };
 }
 
-function replace(old: Book, next: Book): void {
-  const o = old as unknown as Record<string, unknown>;
-  for (const k of Object.keys(o)) if (!(k in next)) delete o[k];
-  Object.assign(o, next);
-}
-
-async function moveFrames(moves: ReturnType<typeof frameMoves>): Promise<void> {
-  if (!moves.length) return;
-  const store = storage().thumbs,
-    items: Array<{ key: string; value: NonNullable<Awaited<ReturnType<typeof store.get>>> }> = [],
-    drop = new Set<string>();
-  for (const m of moves) {
-    const rec = await store.get(m.from).catch(() => undefined);
-    if (!rec?.blob) continue;
-    items.push({ key: m.to, value: rec });
-    if (m.move) drop.add(m.from);
-  }
-  for (const x of items) drop.delete(x.key);
-  if (items.length) await store.putMany(items);
-  for (const k of drop) await store.delete(k);
-  ctx.emit('thumbs', [...items.map((x) => x.key), ...drop]);
-}
-
 async function one(o: ExportOutcome): Promise<boolean> {
   const old = o.book;
-  if (books.get(old.id) !== old) return false;
+  if (books.get(old.id) !== old || o.hib?.updatedAt !== old.updatedAt) return false;
+  const snapshot = importSnapshot(old);
   const got = await scanOut(o).catch(() => null);
-  if (!got?.groups.length) return false;
-  const r = rebuildRecord(old, got.groups, got.root, o.plan!, o.hib!),
-    cur = current === old,
-    anchor = remapAnchor(cur ? (here() ?? getPos(old)) : getPos(old), r.table) ?? r.pos,
+  if (!got?.groups.length || !snapshot.valid()) return false;
+  const r = rebuildRecord(old, got.groups, got.root, o.plan!, o.hib!);
+  if ([...r.table.values()].some((v) => v == null)) return false;
+  settle(r.book);
+  if (!(await sortDraft(r.book, () => books.get(old.id) === old))) return false;
+  const anchor = remapAnchor(current === old ? (here() ?? getPos(old)) : getPos(old), r.table) ?? r.pos,
     moves = frameMoves(old, r.table, vtKey);
-  replace(old, r.book);
+  if (!(await commitRepoint(snapshot, r, anchor, moves))) return false;
+  sortRequests.delete(old);
   forgetPages(old.id + ':');
-  settle(old);
-  putPos(old, anchor);
   ctx.media.queue.remap(old.id, r.table);
-  const refs = remapRefs(ctx.virtual.list(), old.id, r.table);
-  await moveFrames(moves).catch(() => {});
-  for (const v of refs) await persist(v);
-  await arrange(old, false, cur ? anchor : undefined);
+  emit('renamed', old, r.table);
+  pagesChanged(old, ['sources', 'pages', 'bookmarks', 'sort'], anchor);
+  emit('marks', old);
   return true;
 }
 
@@ -104,10 +81,12 @@ export async function repoint(outs: readonly ExportOutcome[]): Promise<RepointRe
     for (const o of todo) {
       const was = placesOf(o.book),
         virtual = isVirtual(o.book);
+      repointing.add(o.book);
       const ok = await one(o).catch((e) => {
         console.warn(e);
         return false;
       });
+      repointing.delete(o.book);
       if (ok) report.done.push({ book: o.book, was, virtual });
       else report.kept.push({ book: o.book, why: 'failed' });
     }

@@ -1,5 +1,5 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { RestoreRow } from './restoreplan.ts';
+import type { RestoreRow } from '../core/recoveryplan.ts';
 import { allPages, keyOf } from '../core/sources.ts';
 import { extend } from '../core/lang.ts';
 import { t, title as bookTitle } from '../core/locale.ts';
@@ -7,7 +7,7 @@ import { $ as byId, make, safe } from '../ui/dom.ts';
 import { onClosed, modal } from '../ui/dialog.ts';
 import { getThumb, makeThumb } from '../reader/thumbs.ts';
 import { candCover } from './pairing.ts';
-import { defaultKey } from './bookcover.ts';
+import { defaultKey } from '../core/covers.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => byId(id) as T;
 
@@ -36,10 +36,17 @@ extend({
 modal({
   id: 'restore',
   titleId: 'restoreTitle',
-  html: `<p id="restoreHint" class="hint"></p><div id="restoreList" class="restore-list"></div><footer><span class="spacer"></span><button data-close data-t="cancel"></button><button id="restoreGo" class="primary"></button></footer>`,
+  html: `<p id="restoreHint" class="hint"></p><div id="restoreList" class="restore-list scroll-grid"></div><footer><button data-close data-t="cancel"></button><button id="restoreGo" class="primary"></button></footer>`,
 });
 let urls: string[] = [],
-  wired = false;
+  wired = false,
+  covers: Promise<unknown> = Promise.resolve();
+const inTurn = <T>(fn: () => Promise<T>): Promise<T | undefined> => {
+  const shown = urls,
+    task = covers.then(() => (shown === urls ? fn() : undefined));
+  covers = task.catch(() => {});
+  return task;
+};
 function release(): void {
   for (const u of urls) URL.revokeObjectURL(u);
   urls = [];
@@ -80,6 +87,7 @@ export function openRestore<R extends RestoreRow>(
   $('restoreTitle').textContent = title;
   $('restoreHint').textContent = hint;
   $('restoreGo').textContent = go;
+  const boxes = new Map<R, HTMLInputElement>();
   $('restoreList').replaceChildren(
     ...rows.map((p) => {
       const row = make(checks ? 'label' : 'div', 'match');
@@ -87,7 +95,7 @@ export function openRestore<R extends RestoreRow>(
         const box = make('input');
         box.type = 'checkbox';
         box.checked = !!p.cover;
-        p.box = box;
+        boxes.set(p, box);
         row.append(box);
       }
       const pages = (n: number) => n + ' ' + t('pages');
@@ -101,16 +109,13 @@ export function openRestore<R extends RestoreRow>(
           async () => (await getThumb(defaultKey(p.book.id)))?.url,
         ),
         make('span', 'arrow', '→'),
-        side(
-          t('addFolder'),
-          p.cand.title,
-          [pages(p.cand.names.length), p.cand.path].filter(Boolean).join(' · '),
-          async () => {
-            const th = await makeThumb(await candCover(ctx.resolver, p.cand.cover ?? p.cand), { width: 120 });
+        side(t('addFolder'), p.cand.title, [pages(p.cand.names.length), p.cand.path].filter(Boolean).join(' · '), () =>
+          inTurn(async () => {
+            const th = await makeThumb(await candCover(ctx.resolver, p.cand.cover ?? p.cand), { size: 120 });
             const u = URL.createObjectURL(th.blob);
             urls.push(u);
             return u;
-          },
+          }),
         ),
       );
       const why = make('span', 'why');
@@ -122,7 +127,7 @@ export function openRestore<R extends RestoreRow>(
     }),
   );
   $('restoreGo').onclick = safe(async () => {
-    const chosen = checks ? rows.filter((p) => p.box!.checked) : rows;
+    const chosen = checks ? rows.filter((p) => boxes.get(p)?.checked) : rows;
     dlg.close();
     if (chosen.length) await onGo(chosen);
   });

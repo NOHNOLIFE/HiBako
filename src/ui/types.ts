@@ -1,3 +1,5 @@
+import type { ListsApi } from '../types/panes.ts';
+
 export interface HoldRing {
   show(icon: string, label: string): void;
   done(icon: string, label: string): void;
@@ -9,6 +11,7 @@ export interface ConfirmOptions {
 }
 
 export interface UiCtx {
+  lists: ListsApi;
   main: HTMLElement;
   shelf: HTMLDialogElement;
   sayKey(key: string, ms?: number): void;
@@ -22,7 +25,4 @@ export interface UiCtx {
   safe<A extends unknown[]>(fn: (...args: A) => unknown): (...args: A) => Promise<void>;
   confirm(message: string, opts?: ConfirmOptions): Promise<boolean>;
   ring: HoldRing;
-  fade(el: HTMLElement, show: boolean): void;
-  showing(el: HTMLElement): boolean;
-  settled(el: HTMLElement): boolean;
 }

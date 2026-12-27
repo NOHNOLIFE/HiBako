@@ -4,17 +4,9 @@ import type { BarMarkSeek, MediaPlayer, MediaTimeline, PlayerApi } from './types
 import { clock } from '../core/model.ts';
 import { EMPTY, ownLine, length, files, at as axisAt, sig as sigOf } from '../core/timeline.ts';
 import { layoutBar } from '../core/barmarks.ts';
-import { list, isMedia } from '../marks/list.ts';
-import { lit, rangePop } from '../marks/rangepop.ts';
+import { rawMarks } from '../core/markindex.ts';
+import { collectPop, lit } from '../marks/collect.ts';
 
-interface BookMarkEntry {
-  bm: Bookmark;
-  i: number;
-}
-interface MediaMarkEntry {
-  bm: MediaBookmark;
-  i: number;
-}
 interface MarkButtonElement extends HTMLButtonElement {
   _file?: { book: Book | null | undefined; page: Page };
   _pct?: number;
@@ -25,9 +17,6 @@ interface MarksLayerElement extends HTMLDivElement {
   _marks?: MarkButtonElement[];
   _hot?: MarkButtonElement | null;
   _wired?: boolean;
-}
-interface RangeButtonElement extends HTMLButtonElement {
-  _range?: boolean;
 }
 export interface MarksShared {
   name(book: Book, bm: Bookmark): string;
@@ -64,18 +53,13 @@ export function install(ctx: Ctx, S: MarksShared): void {
     if (!layer) bar.append((layer = make('div', 'mv-marks')));
     wireBar(bar, layer);
     layer._seek = seek;
-    const sorted = new Map<Book, BookMarkEntry[]>(),
-      itemsOf = (bk: Book | null | undefined, pg: Page): MediaMarkEntry[] => {
-        if (!bk?.bookmarks?.length) return [];
-        let all = sorted.get(bk);
-        if (!all) sorted.set(bk, (all = list(bk) as BookMarkEntry[]));
-        return all.filter((x): x is MediaMarkEntry => x.i >= 0 && isMedia(x.bm) && x.bm.page === pg.name);
-      };
+    const itemsOf = (bk: Book | null | undefined, pg: Page): readonly MediaBookmark[] =>
+      bk ? rawMarks(bk).mediaMarks(pg.name) : [];
     const own = !tl,
       mine = d && page ? itemsOf(book, page) : [];
     if (own) tl = page ? ownLine(book, page, d) : EMPTY;
     const L = length(tl),
-      groups: Array<{ book?: Book | null | undefined; page: Page; items: MediaMarkEntry[] }> = own
+      groups: Array<{ book?: Book | null | undefined; page: Page; items: readonly MediaBookmark[] }> = own
         ? page && L
           ? [{ book, page, items: mine }]
           : []
@@ -86,7 +70,7 @@ export function install(ctx: Ctx, S: MarksShared): void {
     const sig =
       sigOf(tl) +
       '|' +
-      groups.map((g) => g.items.map((x) => [x.bm.id, x.bm.t, S.name(g.book!, x.bm)].join(',')).join(';')).join('/') +
+      groups.map((g) => g.items.map((x) => [x.id, x.t, S.name(g.book!, x)].join(',')).join(';')).join('/') +
       '|' +
       (fronts.length ? frontT : '');
     if (layer._sig === sig) return;
@@ -94,7 +78,7 @@ export function install(ctx: Ctx, S: MarksShared): void {
     hot(layer, null);
     const built = layoutBar(
       tl,
-      groups.map((g) => ({ book: g.book, page: g.page, items: g.items.map((x) => ({ t: x.bm.t, id: x.bm.id })) })),
+      groups.map((g) => ({ book: g.book, page: g.page, items: g.items.map((x) => ({ t: x.t, id: x.id })) })),
     );
     const out: HTMLElement[] = [],
       marks: MarkButtonElement[] = [];
@@ -103,9 +87,9 @@ export function install(ctx: Ctx, S: MarksShared): void {
       if (n.type === 'mark') {
         const g = groups[n.g],
           x = g.items[n.k],
-          nm = S.name(g.book!, x.bm),
+          nm = S.name(g.book!, x),
           name = nm ? ' · ' + nm : '',
-          tipText = clock(x.bm.t) + name,
+          tipText = clock(x.t) + name,
           b: MarkButtonElement = make('button', 'mv-mk mark');
         b.setAttribute('aria-label', tipText);
         b.style.left = at(n.left);
@@ -155,7 +139,7 @@ export function install(ctx: Ctx, S: MarksShared): void {
   function tip(b: MarkButtonElement | null): void {
     if (!tipEl?.isConnected) {
       tipEl = document.createElement('div');
-      tipEl.className = 'mv-tip';
+      tipEl.className = 'mv-tip surf';
       tipEl.popover = 'manual';
       tipEl.setAttribute('aria-hidden', 'true');
       document.body.append(tipEl);
@@ -202,10 +186,7 @@ export function install(ctx: Ctx, S: MarksShared): void {
     bar.addEventListener('pointermove', (e) => {
       if (e.pointerType !== 'touch' && !e.buttons) hot(layer, nearest(layer, e));
     });
-    bar.addEventListener('pointerleave', () => {
-      const f = document.activeElement;
-      hot(layer, f instanceof HTMLButtonElement && layer.contains(f) ? (f as MarkButtonElement) : null);
-    });
+    bar.addEventListener('pointerleave', () => hot(layer, null));
     bar.addEventListener(
       'pointerdown',
       (e) => {
@@ -228,12 +209,6 @@ export function install(ctx: Ctx, S: MarksShared): void {
       },
       true,
     );
-    layer.addEventListener('focusin', (e) =>
-      hot(layer, e.target instanceof Element ? e.target.closest<MarkButtonElement>('.mv-mk') : null),
-    );
-    layer.addEventListener('focusout', (e) => {
-      if (!(e.relatedTarget instanceof Node && layer.contains(e.relatedTarget))) hot(layer, null);
-    });
   }
   const drawFor = (
     bar: HTMLElement,
@@ -259,22 +234,17 @@ export function install(ctx: Ctx, S: MarksShared): void {
     player.decorate(drawPlayer);
     player.add({
       id: 'bookmark',
-      icon: 'bookmark',
+      icon: 'bookmark-add',
       label: 'bmAdd',
-      order: 20,
       click: (p) => ctx.safe(S.add)(p),
     });
     player.add({
       id: 'section',
       icon: 'bm-section',
       label: 'rangeMark',
-      order: 21,
       click: (p) => ctx.safe(S.markRange)(p),
-      state: (_p, _api, b: RangeButtonElement) => {
-        if (!b._range) {
-          b._range = true;
-          rangePop(ctx, b);
-        }
+      state: (p, _api, b) => {
+        collectPop(ctx, b, { file: () => p, range: () => S.markRange(p) });
         lit(ctx, b);
         return {};
       },

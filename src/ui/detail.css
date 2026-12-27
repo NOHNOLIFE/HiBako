@@ -1,0 +1,84 @@
+.detail {
+  width: var(--dlg-md);
+}
+.detail > header {
+  position: relative;
+  justify-content: center;
+  min-height: var(--row-lg);
+  padding: var(--sp-2) calc(var(--ctl) + var(--sp-4));
+}
+.detail > header > button {
+  position: absolute;
+  right: var(--sp-2);
+}
+.dt-body {
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: var(--sp-5);
+  padding: 0 var(--pad-dlg) var(--pad-dlg);
+}
+.dt-body:has(+ footer) {
+  padding-bottom: 0;
+}
+.dt-art {
+  align-self: center;
+  justify-self: center;
+  width: min(var(--dt-w, 100%), var(--dt-h, min(20rem, 50vh)) * var(--ar));
+}
+.dt-art[data-long='y'] {
+  --dt-h: 70vh;
+}
+.dt-body:has(> .dt-art[data-long='x']) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dt-body dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  gap: var(--sp-3) var(--sp-4);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.dt-body dt {
+  color: var(--ink-muted);
+}
+.dt-body dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.dt-body dd:has(> .dt-keys) {
+  display: flex;
+  gap: var(--sp-2);
+}
+.dt-body dd > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.dt-keys {
+  display: flex;
+  flex: none;
+  margin-block: calc((1lh - var(--ctl-xs)) / 2);
+  margin-right: calc((var(--ico-md) - var(--ctl-xs)) / 2);
+}
+.dt-keys > button {
+  width: var(--ctl-xs);
+  height: var(--ctl-xs);
+}
+.dt-keys .i {
+  width: var(--ico-md);
+  height: var(--ico-md);
+}
+.dt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin-block: calc((1lh - var(--chip)) / 2);
+}
+@media (max-width: 560px) {
+  .dt-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dt-art {
+    --dt-h: 30vh;
+  }
+}

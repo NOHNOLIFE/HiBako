@@ -1,43 +1,41 @@
 #addTo {
-  width: min(28rem, 94vw);
+  width: var(--dlg-sm);
 }
 .at-sum {
   flex: none;
   margin: 0;
-  padding: 0 22px 10px;
-  color: var(--muted);
-  font-size: 13px;
+  padding: 0 var(--pad-dlg) var(--sp-2);
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
   line-height: 1.5;
   user-select: text;
 }
 .at-list {
-  display: grid;
   flex: 0 1 auto;
-  gap: 2px;
-  min-height: 0;
-  margin: 0 12px;
-  padding: 4px;
-  overflow: auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-0);
+  margin: 0 var(--sp-3);
+  padding: var(--sp-1);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--raise);
+  border-radius: var(--r-grp);
+  background: var(--inlay);
 }
 .at-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 52px;
-  padding: 6px 10px;
+  gap: var(--sp-2);
+  min-height: var(--row-lg);
+  padding: var(--sp-2) var(--sp-2);
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--r-btn);
   cursor: default;
 }
 .at-item:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--hover);
 }
 .at-item[aria-selected='true'] {
-  border-color: color-mix(in srgb, var(--virt) 55%, transparent);
-  background: color-mix(in srgb, var(--virt) 16%, transparent);
+  border-color: var(--line3);
+  background: var(--press);
 }
 .at-cover {
   display: flex;
@@ -47,24 +45,19 @@
   width: 32px;
   height: 40px;
   overflow: hidden;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--virt);
-}
-.at-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+  border-radius: var(--r-btn);
+  background: var(--fill);
+  color: var(--ink-muted);
 }
 .at-cover .i {
-  width: 18px;
-  height: 18px;
+  width: var(--ico-lg);
+  height: var(--ico-lg);
 }
 .at-name {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--fs-md);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -74,7 +67,7 @@
 .at-input {
   flex: 1 1 0;
   min-width: 0;
-  height: 32px;
+  height: var(--ctl-sm);
 }
 .at-input[hidden] {
   display: none;
@@ -84,39 +77,19 @@
 }
 .at-count {
   flex: none;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 .at-where {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
-  padding: 12px 22px 0;
-  color: var(--muted);
-  font-size: 13px;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--pad-dlg) 0;
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
 }
 .at-where > span {
   margin-right: auto;
-}
-.at-where button {
-  height: 30px;
-  padding: 0 12px;
-  font-size: 13px;
-}
-.at-where button[aria-checked='true'] {
-  border-color: color-mix(in srgb, var(--virt) 55%, transparent);
-  background: color-mix(in srgb, var(--virt) 18%, transparent);
-  color: var(--text);
-}
-.at-actions {
-  display: flex;
-  flex: none;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 22px 18px;
-}
-.at-actions button {
-  min-width: 5.5rem;
 }

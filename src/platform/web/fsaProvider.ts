@@ -10,6 +10,7 @@ interface PermissionHandle {
   isSameEntry?(other: unknown): Promise<boolean>;
 }
 interface FsaDir extends DirRef, PermissionHandle {
+  resolve?(ref: unknown): Promise<string[] | null>;
   values(): AsyncIterableIterator<DirRef | FileRef>;
   getFileHandle(name: string): Promise<FileRef>;
 }
@@ -38,6 +39,7 @@ export function createFsaDriver(): FsDriver {
       const h = permOf(a);
       return h.isSameEntry ? h.isSameEntry(b) : Promise.resolve(false);
     },
+    resolve: (dir, ref) => dirOf(dir).resolve?.(ref) ?? Promise.resolve(null),
     readable: (ref) => typeof (ref as unknown as FsaFile).getFile === 'function',
   };
 }

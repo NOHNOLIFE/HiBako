@@ -1,23 +1,10 @@
 import type { Book, BookBase, Bookmark, MediaBookmark, Page, PageName, Seconds } from '../types/model.ts';
 
-export interface MarkItem {
-  i: number;
-  bm: Bookmark;
-  fold?: undefined;
-}
-export interface CrossMarkItem extends MarkItem {
-  book: Book;
-}
-export type FoldRunItem = MarkItem & { book?: Book };
-export interface FoldGroup<T = MarkItem> {
-  fold: T[];
-}
-export type FoldedEntry<T = MarkItem> = T | FoldGroup<T>;
+import type { FileRef, ListSource } from '../types/panes.ts';
+import type * as Shared from '../types/marks.ts';
+export type MarkItem = Shared.MarkItem;
+export type PageMarkSummary = Shared.PageMarkSummary;
 
-export interface BookMarkGroup {
-  book: Book;
-  items: MarkItem[];
-}
 export interface MarkRef {
   book: Book;
   id: string;
@@ -28,9 +15,10 @@ export interface RangeFront {
   f?: number;
   t?: Seconds;
 }
-export type MarkPos = { f: number; t?: undefined } | { t: Seconds; f?: undefined };
+export type MarkPos = { f: number; x?: number; t?: undefined } | { t: Seconds; f?: undefined };
 export interface HerePos {
   i: number;
+  x?: number;
   f: number;
   page: PageName;
   h: number;
@@ -46,18 +34,6 @@ export interface MediaTargetPos {
   h?: undefined;
 }
 export type TargetPos = HerePos | MediaTargetPos;
-export interface PageMarkTick {
-  f: number;
-  kind: 'mark';
-  id: string;
-}
-export interface PageMarkSummary {
-  n: number;
-  mark: true;
-  start: false;
-  end: false;
-  ticks: PageMarkTick[];
-}
 export interface OriginLook {
   shown: boolean;
   why: string;
@@ -72,21 +48,18 @@ export interface AddToItem {
 export interface AddToOptions {
   title?: string;
 }
-export type MarkHideFn = (item: MarkItem) => boolean;
-
 export interface MarksApi {
   list(book: Pick<BookBase, 'pages' | 'bookmarks'>): MarkItem[];
-  pages(book: Pick<BookBase, 'pages' | 'bookmarks'>): Map<number, PageMarkSummary>;
-  sig(m: PageMarkSummary): string;
-  badge(m: Pick<PageMarkSummary, 'n'>): HTMLSpanElement;
+  pages(book: Book): ReadonlyMap<number, PageMarkSummary>;
   thumbKey(book: Pick<BookBase, 'id'>, bm: Pick<Bookmark, 'id'>): string;
   isMedia: {
     (m: Bookmark | null | undefined): m is MediaBookmark;
     (m: MarkPos | null | undefined): m is { t: Seconds; f?: undefined };
     (m: { t?: unknown } | null | undefined): m is { t: Seconds };
   };
-  face(tile: HTMLElement, img: HTMLImageElement, book: Book, x: MarkItem, profile?: 'lite' | 'full'): void;
-  named(tile: HTMLElement, book: Book, bm: Bookmark): void;
+  face(tile: HTMLElement, book: Book, x: MarkItem, profile?: 'lite' | 'full'): void;
+  shape(): number;
+  nearest(): MarkRef | null;
   drawBar(
     bar: HTMLElement,
     book: Book | null,
@@ -96,30 +69,20 @@ export interface MarksApi {
     tl?: unknown,
   ): void;
   attachPlayer(player: unknown): void;
+  playing(file: () => FileRef | null): ListSource;
   where(book: Book, x: MarkItem): string;
   name(book: Book | null | undefined, bm: Bookmark | null | undefined): string;
-  edit(item: HTMLElement, book: Book | null | undefined, bm: Bookmark | null | undefined, after?: () => void): void;
-  release(el: HTMLElement): void;
   changed(book: Book): void;
+  add(player?: unknown): Promise<boolean>;
   markRange(player?: unknown): Promise<boolean> | undefined;
   target(player?: unknown): TargetPos | null;
+  spotHere(player?: unknown): (() => DOMRect | null) | null;
+  spotFile(file: FileRef): (() => DOMRect | null) | null;
   here(): HerePos | null;
   seat(i: number, pos: MarkPos | Bookmark): number;
   starts(): boolean;
   originLook(book: Book | null | undefined, page: Page): OriginLook;
   showOrigin(book: Book | null | undefined, page: Page, player?: unknown): boolean;
-  hides(book: Book | null | undefined): MarkHideFn | null;
-  folds<T extends object>(items: readonly T[], hidden: (item: T) => boolean): FoldedEntry<T>[];
-  foldItem(book: Book, run: readonly FoldRunItem[], cls: string): HTMLElement;
-}
-export interface ShelfMarksApi {
-  groups(): BookMarkGroup[];
-  go(book: Book, x: MarkItem): void;
-  thumbKey(book: Pick<BookBase, 'id'>, bm: Pick<Bookmark, 'id'>): string;
-  ratio(): string;
-  emptyKey(): string;
-  nearest(): MarkRef | null;
-  start(): MarkRef | null;
 }
 export interface RangeApi {
   mark(player?: unknown): Promise<boolean>;
@@ -128,10 +91,16 @@ export interface RangeApi {
   jump(): void;
 }
 
+export interface AddToApi {
+  open(items: AddToItem[], opts?: AddToOptions): Promise<Book | null>;
+  pick(): Promise<Book | null>;
+  file(item: AddToItem): Promise<Book | null>;
+  label(): string;
+}
+
 export interface MarksCtx {
   marks: MarksApi;
-  shelfmarks: ShelfMarksApi;
   range: RangeApi;
-  addTo: { open(items: AddToItem[], opts?: AddToOptions): Promise<Book | null> };
+  addTo: AddToApi;
   pbf: { check(books: readonly (Book | null | undefined)[] | null | undefined, fresh?: boolean): void };
 }

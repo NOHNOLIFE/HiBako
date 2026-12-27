@@ -19,7 +19,7 @@ export interface BarMarkLayout {
   nodes: BarMarkNode[];
 }
 
-export const GAP_MIN = 0.012;
+export const GAP_MIN = 0.025;
 const pct = (u: number, L: number): number => Math.min(100, Math.max(0, (u / L) * 100));
 
 export function layoutBar(tl: Timeline | null | undefined, groups: readonly BarMarkGroup[]): BarMarkLayout {
@@ -27,12 +27,15 @@ export function layoutBar(tl: Timeline | null | undefined, groups: readonly BarM
     nodes: BarMarkNode[] = [],
     gaps: number[] = [];
   if (!L) return { L, gaps, nodes };
-  const cuts = seps(tl),
-    edges = [0, ...cuts.map((s) => s.u), L];
-  cuts.forEach((s, k) => {
+  const min = L * GAP_MIN;
+  let last = 0;
+  for (const s of seps(tl)) {
     if (!s.file) nodes.push({ type: 'sep', left: pct(s.u, L) });
-    else if (s.u - edges[k] >= L * GAP_MIN && edges[k + 2] - s.u >= L * GAP_MIN) gaps.push((s.u / L) * 100);
-  });
+    else if (s.u - last >= min && L - s.u >= min) {
+      gaps.push((s.u / L) * 100);
+      last = s.u;
+    }
+  }
   groups.forEach((g, gi) => {
     g.items.forEach((x, k) => {
       const u = at(tl, g.book, g.page, x.t);

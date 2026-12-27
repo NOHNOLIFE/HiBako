@@ -1,8 +1,9 @@
-import type { Book, BookBase, DirRef, FolderPage, LoosePage, Page, PageName, Source } from '../types/model.ts';
+import type { Book, DirRef, LoosePage, Page, PageName, Source } from '../types/model.ts';
 import type { DirContent, ScanSub } from '../types/provider.ts';
-import { fileOf, natural, pairPbf, pairSubs } from './model.ts';
-import { allPages, keyOf, makePage } from './sources.ts';
-import { pairSource, pairSubsSource, bindPbf, addSubs, subEntries } from './sidecars.ts';
+import { planRefresh, observeSource } from './refresh.ts';
+import { fileOf } from './model.ts';
+import { allPages, keyOf } from './sources.ts';
+import { bindPbf, addSubs, subEntries } from './sidecars.ts';
 import { live, pbfLive, subLive } from './live.ts';
 import { looseMatch, addLooseSubs } from './loose.ts';
 
@@ -25,30 +26,9 @@ export function applyNames(
   reset = false,
   pbfFiles?: string[],
 ): ApplyNamesResult {
-  const names: string[] = Array.isArray(listing) ? listing : listing.names,
-    pbf: string[] | undefined = pbfFiles ?? (Array.isArray(listing) ? undefined : listing.pbf),
-    subFiles: string[] | undefined = Array.isArray(listing) ? undefined : listing.subs;
-  const now = new Set(names),
-    old = new Set<string>(),
-    total: number = allPages(book).length;
-  const keep = (p: Page): boolean => {
-    if (keyOf(p) !== s.key) return true;
-    const f: string = fileOf(p);
-    if (!now.has(f) || old.has(f)) return false;
-    old.add(f);
-    if (reset) delete p.lastModified;
-    return true;
-  };
-  (book as BookBase).pages = (book as BookBase).pages.filter(keep);
-  if (book.parked) (book as BookBase).parked = (book.parked as Page[]).filter(keep);
-  const fresh: FolderPage[] = [...now]
-    .filter((n) => !old.has(n))
-    .sort(natural)
-    .map((n) => makePage(s.key, n));
-  (book as BookBase).pages.push(...fresh);
-  if (pbf) pairSource(book, s, pairPbf(names, pbf));
-  const subs: boolean = !!subFiles && pairSubsSource(book, s, pairSubs(names, subFiles));
-  return { added: fresh.length, removed: total + fresh.length - allPages(book).length, subs };
+  const result = Array.isArray(listing) ? { names: listing, pbf: pbfFiles, subs: undefined } : listing;
+  const { added, removed, subs } = planRefresh(book, [{ ...observeSource(s), result, reset }]).apply();
+  return { added, removed, subs };
 }
 export function reconnect(book: Book, group: ReconnectGroup, s: Source | undefined = book.sources?.[0]): number {
   const byName = new Map<PageName, Page>(group.pages.map((p): [PageName, Page] => [p.name, p]));

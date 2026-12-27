@@ -11,7 +11,7 @@ export interface VRowsOptions<K, T extends string = string, E extends HTMLElemen
   fill(el: E, k: number): void;
 }
 export interface VRowsHandle<K, E extends HTMLElement = HTMLElement> {
-  paint(n: number, top: number, height: number): void;
+  paint(n: number, top: number, height: number, pin?: number): void;
   rowOf(id: K): E | undefined;
   clear(): void;
 }
@@ -35,10 +35,10 @@ export function vrows<K, T extends string = string, E extends HTMLElement = HTML
     if (!list) spare.set(ty, (list = []));
     if (list.length < SPARE) list.push(el);
   };
-  function paint(n: number, top: number, height: number): void {
+  function paint(n: number, top: number, height: number, pin = -1): void {
     const [from, to] = span(n, row, top, height, extra),
       used = new Set<E>();
-    for (let k = from; k < to; k++) {
+    function mount(k: number) {
       const id = key(k);
       let el = live.get(id);
       if (!el) {
@@ -52,6 +52,8 @@ export function vrows<K, T extends string = string, E extends HTMLElement = HTML
       used.add(el);
       if (el.parentNode !== host) host.append(el);
     }
+    for (let k = from; k < to; k++) mount(k);
+    if (pin >= 0 && pin < n && (pin < from || pin >= to)) mount(pin);
     for (const [id, el] of live)
       if (!used.has(el)) {
         live.delete(id);

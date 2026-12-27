@@ -1,82 +1,50 @@
-import { extend } from '../core/lang.ts';
-import { pageKind } from '../core/model.ts';
+import { avOf, pageKind } from '../core/model.ts';
 import { prefix } from '../core/prefs.ts';
-import { entry as decide, screenArea, deckRect, backRect, lastState, usableRect, restoreRect } from '../core/deck.ts';
-import type { DeckLastState } from '../core/deck.ts';
+import { lastState, usableRect, nearRect, sameRect, smallStage, STAGES, videoStage } from '../core/deck.ts';
+import { subsOf } from '../core/sidecars.ts';
+import { lastTrack } from '../core/lastseen.ts';
 import { isFrozen, storage } from '../core/store.ts';
+import { originOf } from '../core/virtual.ts';
 import { install as viewer } from './deckview.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type { LockHost, WindowHost } from '../types/platform.ts';
-import type { WindowRect, WindowSize } from '../types/prefs.ts';
-import type { DeckFile, DeckFrame, DeckLook, DeckViewHandle, MediaFileRef } from './types.ts';
+import type { WindowHost } from '../types/platform.ts';
+import type { Stage, WindowRect, WindowSize } from '../types/prefs.ts';
+import type { Page } from '../types/model.ts';
+import type { DeckEnterOptions, DeckFile, DeckFrame, DeckOpenOptions, DeckViewHandle, MediaFileRef } from './types.ts';
+import { fitRect } from '../ui/cue.ts';
+import { openPopovers } from '../ui/noticelayer.ts';
+import { frameFor } from '../ui/winsize.ts';
 
-extend({
-  deckClose: ['Exit player mode', '退出播放器模式', 'プレーヤーモードを終了', '플레이어 모드 종료'],
-});
-const FRAME_KEY = 'deckWindow',
-  MODE = prefix + 'deckMode',
-  LAST = prefix + 'deckLast',
-  WINDOW_LOCK = 'mangaview-window',
+const LAST = prefix + 'deckLast',
   SAVE_AFTER = 500,
-  VEIL_MS = 240;
+  SETTLE = 300;
 
-interface ModeRecord {
-  before: WindowRect | null;
-}
-
-const area = (): WindowRect | null => screenArea(globalThis.screen);
-const realFrame = ({ can, rect, apply }: WindowHost['frame']): DeckFrame => ({ can, rect, apply });
-function recorded(): ModeRecord | null {
-  try {
-    return JSON.parse(storage().session.get(MODE) ?? 'null') as ModeRecord | null;
-  } catch {
-    return null;
-  }
-}
-function record(v: ModeRecord | null): void {
-  try {
-    if (v) storage().session.set(MODE, JSON.stringify(v));
-    else storage().session.remove(MODE);
-  } catch {}
-}
-function remembered(): DeckLastState | null {
+const realFrame = ({ can, rect, apply, chrome }: WindowHost['frame']): DeckFrame => ({ can, rect, apply, chrome });
+function remembered() {
   try {
     return lastState(JSON.parse(storage().kv.get(LAST) ?? 'null'));
   } catch {
     return null;
   }
 }
-async function firstWindow(locks: LockHost | null): Promise<boolean> {
-  if (!locks) return true;
-  const held = await locks.holders(WINDOW_LOCK);
-  void locks.request(WINDOW_LOCK, { mode: 'shared' });
-  return !held;
+interface Waiting {
+  page: Page;
+  small: boolean;
+  at: WindowRect | null;
 }
-const reloaded = (): boolean => {
-  const nav = performance.getEntriesByType?.('navigation')?.[0] as PerformanceNavigationTiming | undefined;
-  const t = nav?.type;
-  return t === 'reload' || t === 'back_forward';
-};
-const KEEP = 'dialog,script,svg.sprite,#notice,#mv-park,#win-drag,[popover]';
-
 export function install(ctx: Ctx): void {
   const mount = viewer(ctx);
   const P: {
     view: DeckViewHandle | null;
-    before: WindowRect | null;
     frame: WindowRect | null;
     focus: Element | null;
-    inert: HTMLElement[];
     saving: number;
-  } = { view: null, before: null, frame: null, focus: null, inert: [], saving: 0 };
+    waiting: Waiting | null;
+  } = { view: null, frame: null, focus: null, saving: 0, waiting: null };
   const layer = ctx.make('div');
   layer.id = 'deckLayer';
   layer.hidden = true;
   document.body.append(layer);
-  ctx.prefs.add(FRAME_KEY);
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)'),
-    veil = ctx.make('div');
-  veil.id = 'deckVeil';
   const Q = () => ctx.media.queue,
     stage = () => ctx.media.stage,
     frame = () => ctx.deck.frame;
@@ -86,25 +54,86 @@ export function install(ctx: Ctx): void {
     },
     enter,
     exit,
-    entry: act,
-    look,
+    open,
     play,
-    mount,
+    stage: stageOf,
+    spot,
     frame: realFrame(ctx.host.windows.frame),
   };
 
-  function look(): DeckLook {
-    const on = !!P.view;
-    return { pressed: on, label: on ? 'deckClose' : 'deckPanel' };
+  function videoSize({ book, page }: MediaFileRef): WindowSize | null {
+    const el = ctx.player.list().find((p) => p.book === book && p.page === page)?.el;
+    if (el instanceof HTMLVideoElement && el.videoWidth) return { width: el.videoWidth, height: el.videoHeight };
+    return page.w && page.h ? { width: page.w, height: page.h } : null;
   }
-  function act(file?: DeckFile | null): void {
-    const w = decide({ on: !!P.view, kind: file?.kind ?? null });
-    if (w === 'exit') return exit();
-    enter(w === 'play' ? (file ?? null) : null);
+  function spot(file: MediaFileRef): DOMRect | null {
+    const p = ctx.media.track(),
+      box = P.view?.screen.parentElement;
+    if (!box || p?.book !== file.book || p.page !== file.page) return null;
+    const r = box.getBoundingClientRect(),
+      size = pageKind(file.page) === 'video' && videoSize(file);
+    return size ? fitRect(r, size.width, size.height) : r;
   }
-  function startOn(file: MediaFileRef): void {
+  const shownFile = (): MediaFileRef | null =>
+    Q().track() ??
+    Q()
+      .items()
+      .find((it) => !it.filtered) ??
+    null;
+  function stageOf(file: MediaFileRef | null = shownFile()): Stage {
+    if (file && pageKind(file.page) === 'video') return videoStage(videoSize(file));
+    return file && ctx.get('subs') !== false && subsOf(file.page).length ? STAGES.subs : STAGES.audio;
+  }
+  function fit(base: WindowRect, file: MediaFileRef | null, small: boolean): void {
+    P.waiting = null;
+    if (!P.view) return;
+    const f = file ?? shownFile(),
+      stage = stageOf(f),
+      to = frameFor(ctx, 'player', small ? smallStage(stage) : stage, base);
+    if (!sameRect(to, frame().rect())) frame().apply(to);
+    if (!f || pageKind(f.page) !== 'video' || videoSize(f)) return;
+    const wait: Waiting = { page: f.page, small, at: null };
+    P.waiting = wait;
+    setTimeout(() => (wait.at = frame().rect()), SETTLE);
+  }
+  layer.addEventListener(
+    'loadedmetadata',
+    (e) => {
+      const w = P.waiting,
+        tr = w && Q().track();
+      if (!w || !tr || tr.page !== w.page || !(e.target instanceof HTMLVideoElement) || !frame().can()) return;
+      const cur = frame().rect();
+      P.waiting = null;
+      if (!w.at || nearRect(w.at, cur)) fit(cur, tr, w.small);
+    },
+    true,
+  );
+
+  function open(file?: DeckFile | null, opts?: DeckOpenOptions): void {
+    const kind = file?.page ? (file.kind ?? pageKind(file.page)) : null;
+    if (file && (kind === 'video' || kind === 'audio')) {
+      const tr = Q().track(),
+        same = !!tr && tr.book === file.book && tr.page === file.page,
+        p = ctx.player.list().find((x) => x.book === file.book && x.page === file.page) ?? null,
+        curT = p ? ctx.player.api.time(p) : ctx.player.position(file.book, file.page)?.t;
+      if (opts?.pause && same && Q().playing()) Q().toggle();
+      ctx.openWindow({
+        book: file.book.id,
+        deck: {
+          book: file.book.id,
+          page: file.page.name,
+          ...(typeof curT === 'number' && Number.isFinite(curT) && curT > 0 ? { t: curT } : {}),
+          play: true,
+        },
+      });
+      return;
+    }
+    ctx.openWindow({ deck: {} });
+  }
+  function startOn(file: MediaFileRef, time?: number): void {
     const tr = Q().track();
-    if (!tr || tr.book !== file.book || tr.page !== file.page) Q().play({ book: file.book, page: file.page });
+    if (!tr || tr.book !== file.book || tr.page !== file.page)
+      Q().play({ book: file.book, page: file.page }, time != null ? { time } : undefined);
     else if (!Q().playing()) Q().toggle();
   }
   function play(file?: MediaFileRef | null): void {
@@ -114,51 +143,52 @@ export function install(ctx: Ctx): void {
     else enter(file);
   }
 
-  function enter(file: DeckFile | null = null, resume = false, at: WindowRect | null = null): void {
+  function enter(file: DeckFile | null = null, opts?: DeckEnterOptions): void {
+    if (ctx.doc.on) return;
     if (P.view) {
-      if (file) startOn(file);
+      if (file) startOn(file, opts?.time);
       return;
     }
+    const last = file || opts || Q().track() ? null : (lastTrack(ctx) ?? offered());
+    ctx.media.run.handover();
     if (ctx.transport.running) ctx.transport.stop();
-    const full = ctx.player.list().find((p) => ctx.media.isFull(p));
-    if (full) ctx.media.fullscreen(full);
     ctx.flush();
-    for (const el of document.querySelectorAll<HTMLElement>(':popover-open')) {
+    for (const el of openPopovers(document)) {
       try {
         el.hidePopover();
       } catch {}
     }
     P.focus = document.activeElement;
     const can = frame().can();
-    if (resume) P.before = recorded()?.before ?? null;
-    else {
-      P.before = can ? frame().rect() : null;
-      record({ before: P.before });
-    }
     layer.hidden = false;
-    P.inert = [...document.body.children].filter(
-      (el): el is HTMLElement => el instanceof HTMLElement && el !== layer && !el.inert && !el.matches(KEEP),
-    );
-    for (const el of P.inert) el.inert = true;
     ctx.view.pause();
-    P.view = mount(layer, { keys: window, resize: can });
-    stage().take(P.view.screen);
-    if (file) startOn(file);
-    P.frame = at;
-    const to = !can
-      ? null
-      : resume
-        ? restoreRect(at, frame().rect(), area())
-        : P.before
-          ? deckRect(ctx.get(FRAME_KEY), P.before, area())
-          : null;
-    if (to) frame().apply(to);
-    window.addEventListener('resize', onResize);
-    if (!resume) {
-      keepLast();
-      transition();
+    try {
+      P.view = mount(layer, can);
+    } finally {
+      layer.hidden = !P.view;
     }
+    stage().take(P.view.screen);
+    if (file) {
+      if (opts?.paused) Q().resume(file, opts.time);
+      else startOn(file, opts?.time);
+    } else if (last) void recall(last);
+    P.frame = opts?.cold ? (remembered()?.frame ?? null) : null;
+    if (can && (opts?.newWindow || P.frame)) fit(P.frame ?? frame().rect(), file, !P.frame);
+    window.addEventListener('resize', onResize);
+    keepLast();
     changed();
+  }
+
+  function offered(): MediaFileRef | null {
+    const book = ctx.current;
+    if (!book || Q().items().length) return null;
+    const i = avOf(book).find((i) => ctx.media.run.playable(book.pages[i]));
+    return ctx.media.here() ?? (i == null ? null : { book, page: book.pages[i] });
+  }
+  async function recall(file: MediaFileRef): Promise<void> {
+    const source = originOf(file.book, file.page)?.book;
+    if (source && ctx.packPass.pending(source) && !(await ctx.packPass.unlock(source))) return;
+    if (P.view && !Q().track()) Q().resume(file);
   }
 
   function exit(): void {
@@ -168,32 +198,22 @@ export function install(ctx: Ctx): void {
     window.removeEventListener('resize', onResize);
     clearTimeout(P.saving);
     P.saving = 0;
-    const before = P.before;
-    P.before = P.frame = null;
-    if (before && frame().can()) {
-      const cur = frame().rect();
-      keepSize(cur);
-      const back = backRect(before, cur, area());
-      if (back) frame().apply(back);
-    }
-    record(null);
+    P.frame = null;
+    P.waiting = null;
     view.destroy();
     stage().drop();
     layer.hidden = true;
-    for (const el of P.inert) el.inert = false;
-    P.inert = [];
-    ctx.view.resume();
+    ctx.route.sync();
     const back = P.focus;
     P.focus = null;
     if (back instanceof HTMLElement && back.isConnected && back !== document.body) back.focus({ preventScroll: true });
     else ctx.main.focus({ preventScroll: true });
     keepLast();
-    transition();
     changed();
   }
 
-  function keepLast(): void {
-    if (isFrozen()) return;
+  function keepLast(leaving = false): void {
+    if (isFrozen() || (!leaving && !document.hasFocus()) || ctx.doc.on) return;
     try {
       if (!P.view) {
         storage().kv.remove(LAST);
@@ -203,20 +223,8 @@ export function install(ctx: Ctx): void {
         const now = frame().rect();
         if (usableRect(now)) P.frame = now;
       }
-      storage().kv.set(LAST, JSON.stringify({ before: P.before, frame: P.frame }));
+      storage().kv.set(LAST, JSON.stringify({ frame: P.frame }));
     } catch {}
-  }
-
-  function transition(): void {
-    for (const a of veil.getAnimations()) a.cancel();
-    veil.remove();
-    if (reduced.matches || ctx.host.windows.isHidden()) return;
-    document.body.append(veil);
-    const fade = veil.animate([{ opacity: 1 }, { opacity: 1, offset: 0.25 }, { opacity: 0 }], {
-      duration: VEIL_MS,
-      easing: 'ease-out',
-    });
-    fade.onfinish = () => veil.remove();
   }
 
   function onResize(): void {
@@ -225,50 +233,26 @@ export function install(ctx: Ctx): void {
   }
   function save(): void {
     P.saving = 0;
-    if (P.view && P.before && frame().can()) keepSize(frame().rect());
     keepLast();
   }
-  function keepSize({ width, height }: WindowSize): void {
-    ctx.put(FRAME_KEY, { width, height });
-  }
-  ctx.host.windows.onPageHide(() => (P.saving ? save() : keepLast()));
+  window.addEventListener('blur', () => {
+    if (P.view) keepLast(true);
+  });
+  window.addEventListener('focus', () => {
+    if (P.view) keepLast();
+  });
+  ctx.host.windows.onPageHide(save);
 
   function changed(): void {
     ctx.emit('media', 'deck');
     ctx.player.refresh();
   }
+  ctx.route.on((page) => {
+    if (page === 'player' || !P.view) return;
+    P.waiting = null;
+    for (const el of openPopovers(layer)) el.hidePopover();
+  });
   ctx.on('media', (key) => {
     if (key === 'display') ctx.player.refresh();
-  });
-
-  const first = firstWindow(ctx.host.windows.locks),
-    refreshed = reloaded() ? recorded() : null;
-  if (!refreshed) record(null);
-  (async () => {
-    const alone = await first,
-      last = !refreshed && alone ? remembered() : null;
-    if (!refreshed && !last) return;
-    for (let i = 0; i < 200 && !ctx.started; i++) await new Promise<void>((r) => setTimeout(r, 50));
-    if (!ctx.started || P.view) return;
-    if (last) record({ before: last.before });
-    enter(null, true, last?.frame ?? null);
-  })();
-
-  ctx.player.add({
-    id: 'deck',
-    icon: 'deck',
-    label: 'deckPanel',
-    order: 30,
-    kinds: ['audio'],
-    click: (p) => act(p),
-    state: () => look(),
-  });
-  ctx.keys.push({
-    down(e) {
-      if (e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return false;
-      e.preventDefault();
-      if (!e.repeat) act(ctx.media.target());
-      return true;
-    },
   });
 }

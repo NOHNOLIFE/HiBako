@@ -1,16 +1,42 @@
-import type { BookId, DefaultSort, FavoritePlaylist, SearchPreset, ShelfFilter, ShelfSet } from './model.ts';
+import type {
+  BookId,
+  DefaultSort,
+  FavoritePlaylist,
+  PlaylistRun,
+  SearchPreset,
+  ShelfFilter,
+  NamedShelf,
+  TempPlaylist,
+  TempSearch,
+  TempShelf,
+} from './model.ts';
+import type { DocExt } from './doc.ts';
 
 export type Lang = 'en' | 'zh' | 'ja' | 'ko';
 export type PrefCategory = 'sync' | 'layout' | 'runtime';
 export type TileMode = 'fit' | 'fill' | 'masonry';
-export type ShelfView = 'shelf' | 'library' | 'all';
+export type ListView = TileMode | 'mix' | 'text';
+export type RowView = Exclude<ListView, TileMode>;
+export type ViewSize = 'normal' | 'compact';
+export type Density = ViewSize | 'roomy';
+export interface ListLook {
+  view: ListView;
+  size?: ViewSize;
+  one?: boolean;
+}
+export type LookKey = `look${'Reader' | 'Player' | 'Text'}${'L' | 'R'}` | 'lookPdf' | 'lookLibrary';
+export type ShelfView = 'shelf' | 'library';
+export type LibScope = 'library' | 'archive' | 'all';
+export type DocLeading = 'tight' | 'normal' | 'loose';
 export type PlayMode = 'comic' | 'mixed' | 'media';
 export type LoopMode = 'file' | 'book' | 'books';
 export type PlayScope = 'file' | 'list' | 'books';
-export type DeckPin = 'bar' | 'all' | 'none';
 export interface WindowSize {
   width: number;
   height: number;
+}
+export interface Stage extends WindowSize {
+  ratio?: true;
 }
 export interface PlayMerge {
   on: boolean;
@@ -21,34 +47,55 @@ export interface PlayMerge {
 export interface SyncPrefs {
   lang: Lang | null;
   defaultSort: DefaultSort;
-  edgeTop: boolean;
-  edgeBottom: boolean;
-  edgeLeft: boolean;
-  edgeRight: boolean;
+  gestureTop: boolean;
+  gestureBottom: boolean;
+  gestureLeft: boolean;
+  gestureRight: boolean;
+  gestureQuick: boolean;
   autoCheck: boolean;
   focusMode: boolean;
   packCacheMax: number;
   autoBackup: boolean;
+  docPdf: boolean;
+  docText: boolean;
 }
 
-export interface LayoutPrefs {
-  fit: boolean;
+export interface LayoutPrefs extends Record<LookKey, ListLook> {
+  fit: boolean | 'auto';
+  multiImage: boolean;
+  rtl: boolean;
   preview: boolean;
   width: number;
-  shelfDisplay: TileMode;
+  shelfTitles: boolean;
+  shelfProgress: boolean;
   shelfView: ShelfView;
+  libScope: LibScope;
   shelfPanel: boolean;
+  randomCount: number;
   shelfFilter: ShelfFilter | null;
   shelfPreset: string | null;
-  shelfSet: string | null;
+  shelf: string | null;
+  playlist: string | null;
   shelfmarks: boolean;
   shelfmarksWidth: number;
-  ovPagesView: TileMode | null;
-  ovMarksView: TileMode | null;
   cbPin: boolean;
-  deckWindow: WindowSize | null;
-  deckPin: DeckPin | null;
-  deckSide: number;
+  topPinLibrary: boolean;
+  barPinLibrary: boolean;
+  topPinReader: boolean;
+  topPinPlayer: boolean;
+  topPinText: boolean;
+  topPinOverview: boolean;
+  barPinOverview: boolean;
+  deckBarPin: boolean;
+  deckListPin: boolean;
+  docDark: boolean;
+  docZoom: { pdf: number; text: number };
+  docLeading: DocLeading;
+  docBarPin: boolean;
+  docMarksPin: boolean;
+  deckMarksPin: boolean;
+  docListPin: boolean;
+  docGrouped: boolean;
 }
 
 export interface RuntimePrefs {
@@ -63,6 +110,9 @@ export interface RuntimePrefs {
   playScope: PlayScope | null;
   playTypes: Array<'audio' | 'video'> | null;
   playMarked: boolean | null;
+  playGroup: boolean | null;
+  docTypes: DocExt[] | null;
+  docMarked: boolean | null;
   playMerge: PlayMerge | null;
   subs: boolean;
 }
@@ -83,7 +133,7 @@ export interface PrefAccess {
 }
 export interface PrefRegistry {
   sync<K extends SyncPrefKey>(key: K, apply: ((value: SyncPrefs[K]) => void) | null, def?: SyncPrefs[K]): PrefRegistry;
-  add<K extends LayoutPrefKey>(key: K, def?: LayoutPrefs[K]): PrefRegistry;
+  add<K extends LayoutPrefKey>(key: K, def?: LayoutPrefs[K], view?: boolean): PrefRegistry;
   runtime<K extends RuntimePrefKey>(key: K, def?: RuntimePrefs[K]): PrefRegistry;
   save(): void;
   has(key: string): boolean;
@@ -92,15 +142,20 @@ export interface PrefRegistry {
 export interface UserDataSchema {
   last: BookId | null;
   shelfPresets: SearchPreset[];
-  shelfSets: ShelfSet[];
+  tempSearches: TempSearch[];
+  namedShelves: NamedShelf[];
+  tempShelves: TempShelf[];
   playlists: FavoritePlaylist[];
+  tempPlaylists: TempPlaylist[];
+  docLists: FavoritePlaylist[];
+  tempDocLists: TempPlaylist[];
+  docListNow: string | null;
   recentTags: string[];
-  ua: string;
 }
 export type UserDataKey = keyof UserDataSchema;
 export type ReadingPosKey = `pos:${BookId}`;
 export interface DeviceDataSchema {
-  deckLast: { before: WindowRect | null; frame: WindowRect | null };
+  deckLast: { frame: WindowRect | null };
 }
 export interface WindowRect extends WindowSize {
   x: number;
@@ -109,7 +164,10 @@ export interface WindowRect extends WindowSize {
 
 export interface SessionSchema {
   'mv2:reset': '1';
-  'mv2:deckMode': { before: WindowRect | null };
+  'mv2:temp': { id: string; ids: BookId[]; fresh: boolean };
+  'mv2:tempList': { id: string; runs: PlaylistRun[]; fresh: boolean };
+  'mv2:tempSearch': { id: string; f: ShelfFilter; fresh: boolean };
+  [view: `mv2:view:${string}`]: unknown;
   'mv-reloaded': 'reset' | 'merge' | 'replace' | 'clear' | 'repoint';
   'mv-backup-result': [key: string, vars: Record<string, string | number>, relink: boolean];
 }

@@ -26,7 +26,7 @@ export const mergeOf = (v: unknown): PlayMerge => {
 };
 export const OVER = 1.2,
   SNAP = 0.1,
-  GROUP_MAX = 256;
+  GROUP_MAX = 1000;
 export const lengthOf = (ranges: readonly TimeRange[] | null | undefined): Seconds | null =>
   ranges ? ranges.reduce((s, r) => s + Math.max(0, r.b - r.a), 0) : null;
 export function slice(ranges: readonly TimeRange[], from: Seconds, to: Seconds, index: number): StitchSpan[] {
@@ -88,14 +88,16 @@ export function cuts(lens: readonly Seconds[], T: Seconds): TimeCut[] {
 export function stitch(
   items: readonly (readonly TimeRange[] | null)[],
   T: Seconds,
-  { force = false }: { force?: boolean } = {},
+  { force = false, waiting }: { force?: boolean; waiting?: (index: number) => boolean } = {},
 ): StitchSegment[] {
   const segs: StitchSegment[] = [],
     lens = items.map(lengthOf);
-  let run: number[] = [];
+  let run: number[] = [],
+    open = false;
   const flush = (): void => {
     if (!run.length) return;
-    if (force) {
+    if (open) for (const k of run) segs.push({ spans: whole(items[k], k), alone: true });
+    else if (force) {
       const offs: number[] = [];
       run.reduce((o, k) => (offs.push(o), o + lens[k]!), 0);
       let j = 0;
@@ -125,10 +127,14 @@ export function stitch(
       ))
         segs.push({ spans: run.slice(a, b).flatMap((k) => whole(items[k], k)), alone: b - a === 1 });
     run = [];
+    open = false;
   };
   items.forEach((ranges, k) => {
     const len = lens[k];
-    if (len == null || (!force && len >= T)) {
+    if (len == null && waiting?.(k)) {
+      open = true;
+      run.push(k);
+    } else if (len == null || (!force && len >= T)) {
       flush();
       segs.push({ spans: whole(ranges, k), alone: true });
     } else run.push(k);

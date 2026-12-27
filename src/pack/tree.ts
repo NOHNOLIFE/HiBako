@@ -14,7 +14,7 @@ export interface PackFile extends FileRef {
   readonly entry: PackEntry;
 }
 export interface PackTree {
-  readonly fp: string;
+  readonly session: string;
   readonly root: PackDir;
   dir(path: string): PackDir | null;
   file(path: string): PackFile | null;
@@ -25,12 +25,12 @@ export const isPackRef = (r: unknown): r is PackDir | PackFile => typeof r === '
 export const isPackDir = (r: unknown): r is PackDir => isPackRef(r) && r.kind === 'directory';
 export const joinPath = (dir: string, name: string): string => (dir ? dir + '/' + name : name);
 
-export function packTree(index: PackIndex, title: string, fp: string): PackTree {
+export function packTree(index: PackIndex, title: string, session: string): PackTree {
   const dirs = new Map<string, PackDir>(),
     files = new Map<string, PackFile>();
   let root: PackDir | null = null;
   const tree: PackTree = {
-    fp,
+    session,
     get root() {
       return root!;
     },
@@ -86,6 +86,7 @@ export function packDriver(getFile: (f: PackFile) => Promise<File>): FsDriver {
     queryPermission: async () => 'granted',
     requestPermission: async () => 'granted',
     isSameEntry: async (a, b) => a === b,
+    resolve: async () => null,
     readable: (ref) => isPackRef(ref),
   };
 }

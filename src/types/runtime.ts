@@ -13,10 +13,10 @@ interface SettingBase {
   id: string;
   group: string;
   panel?: 'storage';
-  hint?: string;
 }
 interface SettingRow extends SettingBase {
   label: string;
+  more?: string;
 }
 export interface SettingToggle extends SettingRow {
   type: 'toggle';
@@ -30,14 +30,18 @@ export interface SettingChoice extends SettingRow {
   set(value: unknown): void | Promise<void>;
 }
 export interface SettingButton extends SettingRow {
-  type: 'button';
+  type: 'button' | 'navigate';
   action?: string;
   icon?: string;
   danger?: boolean;
   run(): void | Promise<void>;
 }
+export interface SettingContent {
+  sync(): void;
+  activate?(): () => void;
+}
 export interface SettingCustom<C = unknown> extends SettingBase {
   type: 'custom';
-  render(ctx: C): Node;
+  render(ctx: C, row: HTMLElement): SettingContent;
 }
 export type SettingItem<C = unknown> = SettingToggle | SettingChoice | SettingButton | SettingCustom<C>;

@@ -1,38 +1,28 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, BookId, DirRef, ReadingAnchor } from '../types/model.ts';
+import type { Book, BookId, DirRef } from '../types/model.ts';
 import type { RefPermission } from '../types/provider.ts';
-import type { ReadingPosKey } from '../types/prefs.ts';
+import { parseReadingPosKey, readingPositions } from '../core/readingPositions.ts';
 import type { HibRoot, HibSigs, HibSync, HibWrite } from '../core/bookhib.ts';
 import type { HibDeps } from '../core/exportrun.ts';
 import { canHib, createHibSync, hibPlan, hibRoot, hibSigs, hibTarget, levelOf } from '../core/bookhib.ts';
 import { writeHib } from '../core/exportrun.ts';
-import { buildHib } from '../core/hib.ts';
+import { buildHib, openHib } from '../core/hib.ts';
 import { keepBook, keepKind } from '../core/thumbkeys.ts';
 import { normalize } from '../core/normalize.ts';
 import { storage } from '../core/store.ts';
-import { fileIn, timed } from '../core/handles.ts';
-import { digest, samePack } from '../core/match.ts';
+import { fsOf, timed } from '../core/handles.ts';
 import { extend } from '../core/lang.ts';
 import { say } from '../ui/dom.ts';
+import { openZip } from '../pack/zip.ts';
 import { zipWriter } from '../pack/zipwrite.ts';
-import { joinParts } from '../pack/fingerprint.ts';
+import { identify } from '../pack/binding.ts';
 
 declare const __MV_VERSION__: string;
 
 extend({
   bookHib: ['Save data with the book', '随书存档', '本と一緒にデータを保存', '책과 함께 데이터 저장'],
-  bookHibN: [
-    'Save data with the books ({n})',
-    '随书存档 {n}',
-    '本と一緒にデータを保存 {n}',
-    '책과 함께 데이터 저장 {n}',
-  ],
-  bookHibRetry: [
-    'Write the book’s save file now…',
-    '补写随书存档…',
-    '本の保存ファイルを今すぐ書き込む…',
-    '책의 저장 파일 지금 쓰기…',
-  ],
+  bookHibN: ['Save data with the books', '随书存档', '本と一緒にデータを保存', '책과 함께 데이터 저장'],
+  bookHibRetry: ['Save now', '补写存档', '今すぐ保存', '지금 저장'],
   bookHibOn: [
     'Saving data with “{name}”: hibako.hib next to its files is kept up to date',
     '已开启随书存档：《{name}》的数据会同步写到它旁边的 .hib 文件',
@@ -63,14 +53,14 @@ extend({
     '「{name}」のデータを一緒に保存するには、フォルダーへの書き込みを許可してください。',
     '「{name}」의 데이터를 함께 저장하려면 폴더 쓰기를 허용하세요.',
   ],
-  bookHibAllow: ['Allow…', '允许…', '許可…', '허용…'],
+  bookHibAllow: ['Allow', '允许', '許可', '허용'],
   bookHibPick: [
     'To save data with “{name}”, choose the folder that contains “{pack}” (the save file goes next to it).',
     '为《{name}》开启随书存档，请选择「{pack}」所在的文件夹（存档写在包旁边）。',
     '「{name}」のデータを一緒に保存するには、「{pack}」があるフォルダーを選んでください（保存ファイルはその隣に置きます）。',
     '「{name}」의 데이터를 함께 저장하려면 「{pack}」이 있는 폴더를 선택하세요(저장 파일은 그 옆에 둡니다).',
   ],
-  bookHibChoose: ['Choose folder…', '选择文件夹…', 'フォルダーを選ぶ…', '폴더 선택…'],
+  bookHibChoose: ['Choose folder', '选择文件夹', 'フォルダーを選ぶ', '폴더 선택'],
   bookHibNoPack: [
     '“{pack}” isn’t in that folder',
     '所选文件夹里没有「{pack}」',
@@ -84,6 +74,12 @@ extend({
     '今は保存ファイルを書き込めません。あとで書き込みます',
     '지금은 저장 파일을 쓸 수 없습니다. 나중에 씁니다',
   ],
+  bookHibNewer: [
+    'The save file of “{name}” comes from a newer version of the app and was left as it is. Update the app first.',
+    '《{name}》的随书存档来自更新的版本，没有覆盖。请先更新应用',
+    '「{name}」の保存ファイルは新しいバージョンのものなので、上書きしませんでした。先にアプリを更新してください',
+    '「{name}」의 저장 파일은 더 새로운 버전의 것이어서 덮어쓰지 않았습니다. 먼저 앱을 업데이트하세요',
+  ],
 });
 
 const LOCK = 'mv-bookhib',
@@ -94,15 +90,14 @@ type Note = { type: 'flush' } | { type: 'now'; ids: BookId[] };
 let ctx: Ctx | null = null,
   engine: HibSync | null = null,
   post: (n: Note) => void = () => {};
-const sigs = new Map<BookId, HibSigs>();
+const sigs = new Map<BookId, HibSigs>(),
+  warned = new Set<BookId>();
 
-const posOf = (id: BookId): ReadingAnchor | null =>
-  (ctx!.get as unknown as (key: ReadingPosKey) => ReadingAnchor | null)(`pos:${id}`);
 const deps = (): HibDeps => ({
   zip: zipWriter,
   thumb: (key) => storage().thumbs.get(key),
   version: __MV_VERSION__,
-  pos: (b) => posOf(b.id),
+  pos: (b) => readingPositions.get(b.id),
   now: () => Date.now(),
 });
 const access = (dir: DirRef, ask: boolean): Promise<RefPermission> =>
@@ -118,7 +113,7 @@ const sigsOf = (book: Book, root: HibRoot): HibSigs => {
   return hibSigs(
     buildHib(book, {
       pathOf: plan.pathOf,
-      pos: posOf(book.id),
+      pos: readingPositions.get(book.id),
       version: '',
       now: 0,
       ...(root.at === 'pack' && { pack: root.pack }),
@@ -136,6 +131,13 @@ async function writeBook(id: BookId): Promise<HibWrite> {
   if (!root) return 'skip';
   const { dir, name } = hibTarget(root);
   if (!dir || (await access(dir, false)) !== 'granted') return 'wait';
+  const io = fsOf(),
+    prior = await timed(dir, async () => io.getFile(await io.child(dir, name))).catch(() => null);
+  if (prior && (await openHib(openZip, prior))?.hib.newer) {
+    if (!warned.has(id)) say(ctx!.fmt('bookHibNewer', { name: ctx!.title(book) }));
+    warned.add(id);
+    return 'newer';
+  }
   const hib = await writeHib(
     ctx!.host.files.writeFolderAt(dir),
     name,
@@ -166,7 +168,7 @@ function thumbWritten(key: string): void {
   if (engine && kind && watched(id)) engine.touch(id, kind === 'custom' || kind === 'bm' ? 'soon' : 'late');
 }
 function posWritten(key: string): void {
-  const id = key.startsWith('pos:') ? key.slice(4) : null;
+  const id = parseReadingPosKey(key);
   if (engine && watched(id)) engine.touch(id, 'late');
 }
 const ids = (v: unknown): BookId[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -212,8 +214,9 @@ async function pickParent(book: Book, root: Extract<HibRoot, { at: 'pack' }>): P
   const folder = await c.host.files.pickWriteFolder({ id: LOCK }).catch(() => null),
     dir = folder?.ref?.();
   if (!dir) return null;
-  const files = await Promise.all(root.files.map((f) => fileIn(dir, f.name))).catch(() => null);
-  if (!files || !samePack(await digest(joinParts(files)), root.pack)) {
+  const io = fsOf(),
+    files = await Promise.all(root.files.map((f) => timed(dir, () => io.child(dir, f.name)))).catch(() => null);
+  if (!files || (await identify(root.files, files, (a, b) => io.isSameEntry(a, b))) !== 'same') {
     say(c.fmt('bookHibNoPack', { pack: root.name }));
     return null;
   }
@@ -225,7 +228,7 @@ async function grant(book: Book): Promise<boolean | null> {
   if (!root) return false;
   if (root.at === 'pack' && !root.parent) {
     const dir = await pickParent(book, root);
-    if (!dir) return null;
+    if (!dir || !root.files.every((f, i) => book.sources[0]?.file?.[i] === f)) return null;
     for (const s of book.sources) s.parent = dir;
     return true;
   }
@@ -243,9 +246,9 @@ export async function setBookHib(list: readonly Book[], on: boolean): Promise<vo
     const off = list.filter((b) => b.hibSync);
     for (const b of off) {
       delete b.hibSync;
+      if (!(await c.persist(b)).ok) return;
       engine?.drop(b.id);
       sigs.delete(b.id);
-      await c.persist(b);
     }
     if (off.length) say(c.fmt('bookHibOff', { n: off.length }));
     return;
@@ -260,7 +263,7 @@ export async function setBookHib(list: readonly Book[], on: boolean): Promise<vo
       continue;
     }
     b.hibSync = true;
-    await c.persist(b);
+    if (!(await c.persist(b)).ok) return;
     done.push(b);
   }
   if (denied) say(c.fmt('bookHibDenied', { n: denied }));
@@ -277,9 +280,10 @@ export async function retryBookHib(book: Book): Promise<void> {
   const ok = await grant(book);
   if (ok === false) say(c.fmt('bookHibDenied', { n: 1 }));
   if (!ok) return;
-  if (picks) await c.persist(book);
+  if (picks && !(await c.persist(book)).ok) return;
   const [r] = await writeNow([book.id]);
-  if (r) say(c.t(r === 'done' ? 'bookHibDone' : 'bookHibWait'));
+  if (r === 'newer') say(c.fmt('bookHibNewer', { name: c.title(book) }));
+  else if (r) say(c.t(r === 'done' ? 'bookHibDone' : 'bookHibWait'));
 }
 
 export async function enableBookHib(list: readonly Book[]): Promise<void> {
@@ -290,7 +294,7 @@ export async function enableBookHib(list: readonly Book[]): Promise<void> {
     if (!canHib(b)) continue;
     if (!b.hibSync) {
       b.hibSync = true;
-      await c.persist(b);
+      if (!(await c.persist(b)).ok) return;
     }
     ids.push(b.id);
   }
@@ -328,13 +332,11 @@ export function install(c: Ctx): void {
   });
   c.on('kv', posWritten);
   c.on('storage', posWritten);
-  const flush = () => {
+  windows.onVisibility((hidden) => {
+    if (!hidden) void engine?.retry();
+  });
+  windows.onPageHide(() => {
     if (engine) void engine.flush();
     else post({ type: 'flush' });
-  };
-  windows.onVisibility((hidden) => {
-    if (hidden) flush();
-    else void engine?.retry();
   });
-  windows.onPageHide(flush);
 }

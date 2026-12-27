@@ -1,15 +1,17 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { Book } from '../types/model.ts';
-import type { MotionApi, MotionCancelReason, MotionToOptions, PagePos } from './types.ts';
-import { glidePlan, slideStep, slideDone, approach, MAX_DT } from '../core/engine.ts';
-import { at, point } from '../core/model.ts';
+import type { MotionApi, MotionCancelReason, MotionToOptions, PageTarget, ViewTarget } from './types.ts';
+import { glidePlan, slideStep, turnSpan, slideDone, approach, MAX_DT } from '../core/engine.ts';
+import { targetInView } from '../core/selection.ts';
 import { stop as stopFling } from '../ui/dragscroll.ts';
 
 interface Slide {
-  goal: PagePos;
+  goal: PageTarget;
   end: boolean;
   y: number;
   focus: number | null;
+  cue: boolean;
+  cued: boolean;
   owner: string;
   done: (() => void) | null;
   cancel: ((why: MotionCancelReason) => void) | null;
@@ -19,6 +21,14 @@ const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 export function motion(ctx: Ctx): MotionApi {
   const { main } = ctx,
     view = ctx.view;
+  let hop: 'slide' | 'snap' | null = null,
+    spinner: HTMLElement | undefined;
+  function clearHop() {
+    hop = null;
+    spinner?.remove();
+    spinner = undefined;
+    view.discardPrepared();
+  }
   let pos = 0,
     seen: number | null = null,
     v = 0,
@@ -56,22 +66,33 @@ export function motion(ctx: Ctx): MotionApi {
     writer = null;
     if (slide) quit('user');
   }
-  function put(y: number, owner: string): void {
+  function put(y: number, owner: string, target?: ViewTarget): void {
     if (owner !== writer) {
       if (writer != null) moves++;
       writer = owner;
     }
-    pos = clampTop(y);
-    view.top = pos;
-    seen = view.top;
+    if (target) {
+      view.commit(target);
+      pos = seen = view.top;
+    } else {
+      pos = clampTop(y);
+      view.top = pos;
+      seen = view.top;
+    }
     stirred.set(owner, performance.now());
   }
-  const yOf = (s: { goal: PagePos; end: boolean }): number =>
-    s.end ? view.max : clampTop(point(view.panes[0].starts, s.goal) - H() / 2);
+  const yOf = (s: Slide): number => (s.end ? view.max : view.resolve(s.goal).top);
+  const fireCue = (s: Slide): void => {
+    if (s.cued || !s.cue || s.focus == null) return;
+    if (!view.panes[0].slots.has(s.focus)) return;
+    s.cued = true;
+    ctx.media.cue(s.focus);
+  };
   function quit(why: MotionCancelReason | null = null): void {
     const s = slide;
     if (!s) return;
     slide = null;
+    clearHop();
     cancelAnimationFrame(frame);
     frame = 0;
     view.goal = null;
@@ -81,6 +102,7 @@ export function motion(ctx: Ctx): MotionApi {
       s.cancel?.(why);
     } else {
       if (s.focus != null) ctx.media.land(s.focus);
+      fireCue(s);
       s.done?.();
     }
   }
@@ -89,8 +111,38 @@ export function motion(ctx: Ctx): MotionApi {
     if (!slide) return;
     sync();
     if (!slide) return;
-    const to = (slide.y = yOf(slide)),
-      r = slideStep(pos, v, to, Math.min(MAX_DT, now - t));
+    const to = (slide.y = yOf(slide));
+    if (hop) {
+      const snap = hop === 'snap';
+      const a = approach(to, Math.sign(to - pos), snap ? 0 : H());
+      if (!view.prepare(a.y, to)) {
+        if (!spinner && view.hooks.spin) {
+          spinner = view.hooks.spin();
+          spinner.style.position = 'fixed';
+          main.append(spinner);
+        }
+        frame = requestAnimationFrame(tick);
+        return;
+      }
+      hop = null;
+      spinner?.remove();
+      spinner = undefined;
+      v = a.v;
+      put(a.y, slide.owner, snap && slide.goal.x != null ? view.resolve(slide.goal, slide.focus) : undefined);
+      view.paint();
+      fireCue(slide);
+      t = now;
+      if (snap) return quit();
+      frame = requestAnimationFrame(tick);
+      return;
+    }
+    const r = slideStep(
+      pos,
+      v,
+      to,
+      (now - t) * (slide.owner === 'walk' ? 1.15 : 1),
+      slide.owner === 'turn' ? turnSpan(H()) : 0,
+    );
     t = now;
     v = r.v;
     if (!slideDone(r.y, r.v, to)) {
@@ -135,6 +187,8 @@ export function motion(ctx: Ctx): MotionApi {
       target,
       {
         focus = null,
+        cue = false,
+        keepInView = false,
         far = true,
         instant = false,
         owner = 'to',
@@ -145,20 +199,68 @@ export function motion(ctx: Ctx): MotionApi {
     ) {
       const starts = view.panes[0].starts;
       if (!view.book?.pages.length || starts.length !== view.book.pages.length + 1) return null;
+      if (typeof target !== 'number' && view.folded?.hide[target.i]) {
+        const own = view.book,
+          page = own.pages[target.i];
+        ctx.fold.guard(own, target.i, () => {
+          if (ctx.current === own && own.pages[target.i] === page)
+            M.to(target, { focus: target.i, cue, keepInView, owner, done, cancel });
+        });
+        return null;
+      }
       const fresh = view.book !== book;
       sync();
-      const h = H();
-      let baseGoal: { goal: PagePos; end: boolean };
-      if (typeof target === 'number') {
-        const y = clampTop(target);
-        baseGoal = { goal: at(starts, y + h / 2), end: y >= view.max - 0.5 && view.max > 0 };
-      } else baseGoal = { goal: view.onRow(target), end: false };
-      const s: Slide = { ...baseGoal, y: yOf(baseGoal), focus, owner, done, cancel };
+      const h = H(),
+        destination = view.resolve(target, focus);
+      focus = destination.focus;
       const was = slide;
+      if (
+        keepInView &&
+        !instant &&
+        !fresh &&
+        !view.single &&
+        focus != null &&
+        !view.folded?.hide[focus] &&
+        !(destination.goal.x != null && view.local(focus))
+      ) {
+        const vBottom = pos + h,
+          elTop = starts[focus],
+          elBottom = starts[focus + 1],
+          pointY =
+            typeof target !== 'number' && target.f != null && elBottom - elTop > h
+              ? elTop + target.f * (elBottom - elTop)
+              : null;
+        if (targetInView(elTop, elBottom, pos, vBottom, pointY)) {
+          if (was) {
+            clearHop();
+            slide = null;
+            was.cancel?.('taken');
+          }
+          stopFling();
+          cancelAnimationFrame(frame);
+          frame = 0;
+          v = 0;
+          view.goal = null;
+          ctx.media.land(focus);
+          if (cue) ctx.media.cue(focus);
+          done?.();
+          return view.top;
+        }
+      }
+      const s: Slide = {
+        goal: destination.goal,
+        end: destination.end,
+        y: destination.top,
+        focus,
+        cue,
+        cued: false,
+        owner,
+        done,
+        cancel,
+      };
       if (was) {
+        clearHop();
         slide = null;
-        cancelAnimationFrame(frame);
-        frame = 0;
         if (was.focus != null && focus == null) ctx.media.land(-1);
         was.cancel?.('taken');
       }
@@ -169,20 +271,36 @@ export function motion(ctx: Ctx): MotionApi {
       view.goal = s.y;
       view.follow();
       if (focus != null) ctx.media.land(focus, s.y);
-      if (instant || fresh || plan === 'jump' || view.single || calm?.matches || document.hidden) {
-        put(s.y, owner);
+      if (plan === 'hop' && !instant && !fresh && !view.single && !document.hidden && view.activity != null) {
+        cancelAnimationFrame(frame);
+        hop = destination.goal.x != null || calm?.matches ? 'snap' : 'slide';
+        tick(now);
+        return s.y;
+      }
+      if (
+        instant ||
+        fresh ||
+        view.activity == null ||
+        plan === 'jump' ||
+        view.single ||
+        destination.goal.x != null ||
+        calm?.matches ||
+        document.hidden
+      ) {
+        put(s.y, owner, typeof target === 'number' && !view.single ? undefined : destination);
+        s.y = seen ?? s.y;
         v = 0;
         t = now;
-        if (document.hidden) view.paint();
+        if (document.hidden || plan === 'hop' || (s.cue && s.focus != null && !view.panes[0].slots.has(s.focus)))
+          view.paint();
         quit();
         return s.y;
       }
-      if (plan === 'hop') {
-        const a = approach(s.y, Math.sign(s.y - pos), h);
-        if (Math.sign(v) !== Math.sign(a.v) || Math.abs(v) < Math.abs(a.v)) v = a.v;
-        put(a.y, owner);
-        t = now;
-      } else if (v === 0) t = now;
+      fireCue(s);
+      if (owner === 'turn' && was?.owner === 'turn' && frame) return s.y;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (v === 0) t = now;
       if (v !== 0 && now > t) tick(now);
       else frame = requestAnimationFrame(tick);
       return s.y;
@@ -191,6 +309,10 @@ export function motion(ctx: Ctx): MotionApi {
       if (slide && (owner === undefined || slide.owner === owner)) quit('stop');
     },
   };
+  main.addEventListener('wheel', () => M.stop(), { passive: true });
+  main.addEventListener('pointerdown', () => {
+    if (hop) M.stop();
+  });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden || !slide) return;
     put((slide.y = yOf(slide)), slide.owner);

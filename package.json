@@ -1,9 +1,9 @@
 {
-  "name": "mangaview",
+  "name": "hibako",
   "version": "2.2.38",
   "private": true,
   "type": "module",
-  "description": "HiBako (mangaview): a local-first PWA reader for images, video and audio.",
+  "description": "HiBako: a local-first PWA reader for images, video and audio.",
   "engines": {
     "node": ">=22.18"
   },
@@ -22,6 +22,7 @@
   "dependencies": {
     "@mediabunny/ac3": "^1.66.5",
     "@mediabunny/dts": "^1.66.5",
-    "mediabunny": "^1.66.5"
+    "mediabunny": "^1.66.5",
+    "pdfjs-dist": "^6.5.438"
   }
 }

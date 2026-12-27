@@ -16,10 +16,11 @@ export const samePack = (a: string | null | undefined, b: string | null | undefi
 export const coverName = (names: readonly string[]): string | null =>
   names.reduce<string | null>((a, b) => (a == null || natural(b, a) < 0 ? b : a), null);
 export function overlap<T>(a: Iterable<T>, b: Iterable<T>): number {
-  const A = new Set(a);
+  const A = new Set(a),
+    B = new Set(b);
   let n = 0;
-  for (const x of new Set(b)) if (A.has(x)) n++;
-  return n / Math.max(1, A.size + new Set(b).size - n);
+  for (const x of B) if (A.has(x)) n++;
+  return n / Math.max(1, A.size + B.size - n);
 }
 export const isMedia = (name: string): boolean => {
   const k = kindOf(name);
@@ -29,16 +30,19 @@ export interface SizedPage {
   name: string;
   size?: number;
 }
+type Sizes = ReadonlyMap<string, number | null>;
+const knownMedia = (p: SizedPage) => Number.isFinite(p?.size) && isMedia(p.name);
 export function mediaOverlap(
   pages: readonly SizedPage[] | null | undefined,
-  sizes: ReadonlyMap<string, number> | null | undefined,
+  sizes: Sizes | null | undefined,
+  count = sizes?.size,
 ): number | null {
-  if (!sizes?.size) return null;
-  const mine = (pages || []).filter((p) => Number.isFinite(p?.size) && isMedia(p.name));
+  if (!sizes || !count) return null;
+  const mine = (pages || []).filter(knownMedia);
   if (!mine.length) return null;
   let n = 0;
   for (const p of mine) if (sizes.get(p.name) === p.size) n++;
-  return n / Math.max(1, mine.length + sizes.size - n);
+  return n / Math.max(1, mine.length + count - n);
 }
 export interface GradeBook {
   title: string | null;
@@ -49,7 +53,8 @@ export interface GradeCand {
   title: string | null;
   names: readonly string[];
   hash?: string | null;
-  sizes?: ReadonlyMap<string, number>;
+  size?: number | null;
+  sizes?: Sizes;
 }
 export interface Grade {
   level: 0 | 1 | 2;
@@ -59,10 +64,18 @@ export interface Grade {
   media: number | null;
   score: number;
 }
-export function grade(book: GradeBook, cand: GradeCand): Grade {
+const AUTO = 0.9,
+  REVIEW = 0.6;
+export function planGrade(book: GradeBook, cand: GradeCand) {
   const same = norm(book.title) === norm(cand.title),
-    mine = book.fp?.cover?.hash;
-  const cover: boolean | null = mine && cand.hash ? mine === cand.hash : null;
+    fp = book.fp?.cover;
+  const cover = !fp?.hash
+    ? null
+    : cand.size != null && fp.size != null && cand.size !== fp.size
+      ? false
+      : cand.hash
+        ? fp.hash === cand.hash
+        : null;
   const files =
     same && cover === null
       ? overlap(
@@ -70,23 +83,39 @@ export function grade(book: GradeBook, cand: GradeCand): Grade {
           cand.names,
         )
       : 0;
-  const media = mediaOverlap(book.pages, cand.sizes);
-  const level =
-    same && (cover || (files >= 0.9 && (media ?? 1) >= 0.9)) ? 2 : cover || same || (media ?? 0) >= 0.6 ? 1 : 0;
+  const mine = (same ? files >= AUTO : !cover) ? book.pages.filter(knownMedia) : [];
+  const names = new Set(mine.length ? cand.names.filter(isMedia) : []);
+  const common = mine.filter((p) => names.has(p.name));
+  const possible = common.length / Math.max(1, mine.length + names.size - common.length) >= (same ? AUTO : REVIEW);
   return {
-    level,
-    same,
-    cover,
-    files,
-    media,
-    score: level * 10 + (cover ? 4 : 0) + (same ? 2 : 0) + files + (media ?? 0) * 2,
+    needed: possible ? common.map((p) => p.name) : [],
+    finish(sizes?: Sizes): Grade {
+      const media = !mine.length ? null : possible ? mediaOverlap(mine, sizes, names.size) : 0;
+      const level =
+        same && (cover || (files >= AUTO && (media ?? 1) >= AUTO))
+          ? 2
+          : cover || same || (media ?? 0) >= REVIEW
+            ? 1
+            : 0;
+      return {
+        level,
+        same,
+        cover,
+        files,
+        media,
+        score: level * 10 + (cover ? 4 : 0) + (same ? 2 : 0) + files + (media ?? 0) * 2,
+      };
+    },
   };
+}
+export function grade(book: GradeBook, cand: GradeCand): Grade {
+  return planGrade(book, cand).finish(cand.sizes);
 }
 export interface AssignPair {
   level: number;
   score: number;
-  source?: unknown;
-  book: unknown;
+  source?: { key?: string };
+  book: { id?: string };
   cand: unknown;
   merged?: boolean;
 }
@@ -95,7 +124,12 @@ export function assign<T extends AssignPair>(pairs: Iterable<T>): T[] {
     singles = new Set<unknown>(),
     used = new Map<unknown, Set<unknown>>(),
     out: T[] = [];
-  for (const p of [...pairs].sort((x, y) => y.score - x.score)) {
+  for (const p of [...pairs].sort(
+    (x, y) =>
+      y.score - x.score ||
+      (x.book.id ?? '').localeCompare(y.book.id ?? '') ||
+      (x.source?.key ?? '').localeCompare(y.source?.key ?? ''),
+  )) {
     const slot = p.source ?? p.book;
     if (!p.level || slots.has(slot)) continue;
     if (p.merged) {

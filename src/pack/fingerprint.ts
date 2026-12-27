@@ -8,7 +8,3 @@ export const packSize = (fp: string): number | null => {
   return m ? +m[1] : null;
 };
 export const packName = (fp: string): string | null => /^[^:]*:\d+:(.+)$/.exec(fp)?.[1] ?? null;
-export function pickPack<T>(fp: string, list: readonly T[], fpOf: (x: T) => string): T | undefined {
-  const hits = list.filter((x) => samePack(fpOf(x), fp));
-  return hits.find((x) => fpOf(x) === fp) ?? hits[0];
-}

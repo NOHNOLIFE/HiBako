@@ -11,9 +11,10 @@ import type {
   VirtualPage,
 } from '../types/model.ts';
 import { fileOf, pageKind, isAv } from './model.ts';
+import { isLoose, readablePage } from './live.ts';
 
 export type NonVirtualBook = FolderBook | LooseBook;
-export type CopyPageKey = 'w' | 'h' | 'd' | 'size' | 'lastModified' | 'bad' | 'vfail' | 'ac';
+export type CopyPageKey = 'w' | 'h' | 'd' | 'size' | 'lastModified' | 'bad' | 'vfail' | 'ac' | 'art';
 export interface PageOrigin {
   book: NonVirtualBook;
   page: Page;
@@ -26,23 +27,10 @@ export interface MakePageInput {
 }
 export type InsertWhere = 'start' | 'end';
 export type ReorderAt = number | 'start' | 'end';
-export interface DropCell {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  at: number;
-  end: number;
-}
-export interface DropSlot {
-  cell: number;
-  after: boolean;
-  at: number;
-}
 
 export const isVirtual = (book: Book | null | undefined): book is VirtualBook => !!book?.virtual;
 export const MANUAL = 'manual';
-export const COPY: readonly CopyPageKey[] = ['w', 'h', 'd', 'size', 'lastModified', 'bad', 'vfail', 'ac'];
+export const COPY: readonly CopyPageKey[] = ['w', 'h', 'd', 'size', 'lastModified', 'bad', 'vfail', 'ac', 'art'];
 let lookup: (id: BookId) => Book | undefined = () => undefined;
 export function bind(get: (id: BookId) => Book | undefined): void {
   lookup = get;
@@ -70,23 +58,33 @@ export const originOf = (book: Book, page: Page): PageOrigin | null =>
 export function fullOf(book: VirtualBook): VirtualPage[] {
   const list = book.parked?.length ? book.pages.concat(book.parked) : book.pages;
   if (!Array.isArray(book.order) || list.length < 2) return list;
-  const order = book.order;
-  const at = new Map(order.map((n, i): [PageName, number] => [n, i]));
-  const key = (p: VirtualPage, i: number): number => at.get(p.name) ?? order.length + i;
-  return list
-    .map((p, i): [VirtualPage, number] => [p, key(p, i)])
-    .sort((x, y) => x[1] - y[1])
-    .map((x) => x[0]);
+  const left = new Map(list.map((p) => [p.name, p])),
+    full: VirtualPage[] = [];
+  for (const name of book.order) {
+    const p = left.get(name);
+    if (p) {
+      full.push(p);
+      left.delete(name);
+    }
+  }
+  return full.concat([...left.values()]);
 }
 export function settleRefs(
   book: VirtualBook,
   ok: (orig: NonVirtualBook) => boolean = () => true,
   memo: Map<Book, boolean> = new Map(),
 ): boolean {
-  const full = fullOf(book);
+  return project(book, fullOf(book), ok, memo);
+}
+export function project(
+  book: VirtualBook,
+  full: readonly VirtualPage[],
+  ok: (orig: NonVirtualBook) => boolean,
+  memo: Map<Book, boolean> = new Map(),
+): boolean {
   const good = (p: VirtualPage): boolean => {
     const o = origin(p);
-    if (!o) return false;
+    if (!o || (isLoose(o.book) && !readablePage(o.page))) return false;
     let v = memo.get(o.book);
     if (v === undefined) memo.set(o.book, (v = ok(o.book)));
     return v;
@@ -96,7 +94,10 @@ export function settleRefs(
   for (const p of full) (good(p) ? vis : gone).push(p);
   const was = book.pages,
     changed = vis.length !== was.length || vis.some((p, i) => p !== was[i]);
-  if (changed) book.pages = vis;
+  if (changed) {
+    book.pages = vis;
+    delete book.folderTime;
+  }
   if (gone.length) book.parked = gone;
   else delete book.parked;
   book.order = full.map((p) => p.name);
@@ -130,12 +131,17 @@ export function makePages(items: readonly MakePageInput[]): VirtualPage[] {
       if (pa !== undefined) a = a === undefined ? pa : Math.max(a, pa);
       if (pb !== undefined) b = b === undefined ? pb : Math.min(b, pb);
       if (a !== undefined && b !== undefined && b <= a) [a, b] = [pa, pb];
-      if (a !== undefined && a > 0) rec.a = ms(a);
-      if (b !== undefined) rec.b = ms(b);
+      if (a !== undefined && ms(a) > 0) rec.a = ms(a);
+      if (b !== undefined && ms(b) > (rec.a ?? 0)) rec.b = ms(b);
     }
     out.push(rec);
   }
   return out;
+}
+const refId = ({ ref, a, b }: VirtualPage): string => JSON.stringify([ref.book, ref.page, a ?? 0, b ?? null]);
+export function newPages(book: VirtualBook | null, pages: readonly VirtualPage[]): VirtualPage[] {
+  const have = new Set(book ? fullOf(book).map(refId) : []);
+  return pages.filter((p) => !have.has(refId(p)) && have.add(refId(p)));
 }
 export const insertPages = <T>(full: readonly T[], add: readonly T[], where: InsertWhere = 'end'): T[] =>
   where === 'start' ? [...add, ...full] : [...full, ...add];
@@ -165,10 +171,8 @@ export function lay(
   ok?: (orig: NonVirtualBook) => boolean,
   memo?: Map<Book, boolean>,
 ): void {
-  book.order = full.map((p) => p.name);
-  book.pages = full;
-  delete book.parked;
-  settleRefs(book, ok, memo);
+  delete book.folderTime;
+  project(book, full, ok ?? (() => true), memo);
 }
 export function removePages(book: VirtualBook, names: Iterable<PageName>): number {
   const set = new Set(names),
@@ -176,32 +180,21 @@ export function removePages(book: VirtualBook, names: Iterable<PageName>): numbe
     kept = full.filter((p) => !set.has(p.name)),
     n = full.length - kept.length;
   if (!n) return 0;
+  delete book.folderTime;
   book.pages = book.pages.filter((p) => !set.has(p.name));
   if (book.parked) book.parked = book.parked.filter((p) => !set.has(p.name));
   book.order = kept.map((p) => p.name);
+  clearPageData(book, set);
+  return n;
+}
+export function clearPageData(book: Book, set: ReadonlySet<PageName>): void {
   book.bookmarks = (book.bookmarks ?? []).filter((m) => !set.has(m?.page));
   if (Array.isArray(book.mediaPos)) book.mediaPos = book.mediaPos.filter((x) => !set.has(x?.page));
   if (Array.isArray(book.subPick)) book.subPick = book.subPick.filter((x) => !set.has(x?.page));
-  return n;
+  if (book.docPos) book.docPos = book.docPos.filter((x) => !set.has(x?.page));
+  if (book.encPick) book.encPick = book.encPick.filter((x) => !set.has(x?.page));
 }
 export const lostNames = (book: Book): PageName[] => (book.parked ?? []).map((p) => p.name);
-export function dropSlot(cells: readonly DropCell[], x: number, y: number): DropSlot | null {
-  let best = -1,
-    near = Infinity;
-  cells.forEach((c, i) => {
-    const dx = Math.max(c.x - x, 0, x - (c.x + c.w)),
-      dy = Math.max(c.y - y, 0, y - (c.y + c.h)),
-      d = dx * dx + dy * dy;
-    if (d < near) {
-      near = d;
-      best = i;
-    }
-  });
-  if (best < 0) return null;
-  const c = cells[best],
-    after = x >= c.x + c.w / 2;
-  return { cell: best, after, at: after ? c.end + 1 : c.at };
-}
 export const movesPages = <T extends { name: PageName }>(
   full: readonly T[],
   visible: readonly T[],
@@ -216,19 +209,4 @@ export function stayAt(oldNames: readonly PageName[], newNames: readonly PageNam
   for (let j = i + 1; j < oldNames.length; j++) if (keep.has(oldNames[j])) return oldNames[j];
   for (let j = i - 1; j >= 0; j--) if (keep.has(oldNames[j])) return oldNames[j];
   return null;
-}
-export const referring = (virtuals: readonly VirtualBook[], id: BookId): VirtualBook[] =>
-  virtuals.filter((v) => fullOf(v).some((p) => p.ref?.book === id));
-export function dropOrigin(virtuals: readonly VirtualBook[], id: BookId): VirtualBook[] {
-  const out: VirtualBook[] = [];
-  for (const v of referring(virtuals, id)) {
-    removePages(
-      v,
-      fullOf(v)
-        .filter((p) => p.ref?.book === id)
-        .map((p) => p.name),
-    );
-    out.push(v);
-  }
-  return out;
 }

@@ -11,19 +11,19 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.75rem 1rem;
-  border-radius: 0.75rem;
-  background: rgb(0 0 0 / 0.45);
-  color: #fff;
-  font-size: 0.8125rem;
+  border-radius: var(--r-grp);
+  background: var(--surf);
+  color: var(--text);
+  font-size: var(--fs-sm);
   pointer-events: none;
   opacity: 0;
-  animation: mv-spin-in 0.2s ease-out var(--spin-delay, 300ms) forwards;
+  animation: mv-spin-in var(--dur) ease-out var(--spin-delay, 300ms) forwards;
 }
 .mv-spin-ring {
   width: 1.75rem;
   height: 1.75rem;
   border-radius: 50%;
-  border: 3px solid rgb(255 255 255 / 0.25);
+  border: 3px solid var(--line3);
   border-top-color: var(--accent);
   animation: mv-spin-turn 0.8s linear infinite;
 }
@@ -33,13 +33,13 @@
   align-items: center;
   gap: 0.125rem;
   min-width: 0;
-  max-width: 24rem;
+  max-width: min(100%, 24rem);
+  overflow-wrap: anywhere;
   text-align: center;
 }
 .mv-spin-sub {
-  font-size: 0.75rem;
-  opacity: 0.75;
-  overflow-wrap: anywhere;
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

@@ -1,0 +1,81 @@
+@property --near {
+  syntax: '<integer>';
+  inherits: false;
+  initial-value: 0;
+}
+:where(.pic) {
+  --off: max(var(--pic-ar) / var(--box-ar, 0.75), var(--box-ar, 0.75) / var(--pic-ar));
+  --near: clamp(0, (1.18 - var(--off)) * 9999, 1);
+  position: relative;
+  overflow: hidden;
+  background: var(--page-bg);
+}
+.pic > :is(img, canvas) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: var(--fit, cover);
+  object-position: var(--pos, center);
+  pointer-events: none;
+}
+@container style(--near: 1) {
+  .pic > :is(img, canvas) {
+    object-fit: cover;
+  }
+}
+.pic[data-long] {
+  --fit: cover;
+  --pos: 0 0;
+}
+.pic[data-long='mid'] {
+  --pos: center;
+}
+.pic[data-frame='pan'] {
+  --fit: cover;
+}
+.pic[data-frame='whole'] {
+  --near: 0;
+  --fit: contain;
+  --pos: center;
+}
+.has-pic > .pic-ph {
+  display: none;
+}
+
+.pic-ph {
+  position: absolute;
+  inset: 0;
+  background: center / var(--fit, cover) no-repeat;
+  pointer-events: none;
+}
+[data-ph='book'] > .pic-ph {
+  background-image: url('./art/book.svg');
+}
+[data-ph='audio'] > .pic-ph {
+  background-image: url('./art/audio.svg');
+}
+[data-ph='video'] > .pic-ph {
+  background-image: url('./art/video.svg');
+}
+[data-ph='pdf'] > .pic-ph {
+  background-image: url('./art/pdf.svg');
+}
+[data-ph='txt'] > .pic-ph {
+  background-image: url('./art/txt.svg');
+}
+[data-ph='md'] > .pic-ph {
+  background-image: url('./art/md.svg');
+}
+[data-ph='mark'] > .pic-ph {
+  background: url('./art/mark.svg') center / contain no-repeat #22272e;
+}
+[data-ph='bad'] > .pic-ph {
+  background:
+    url('./art/bad.svg') center / contain no-repeat,
+    #22272e;
+}
+:is([data-ph='pdf'], [data-ph='txt'], [data-ph='md']):not(.has-pic) ~ .t-br > .t-type {
+  display: none;
+}

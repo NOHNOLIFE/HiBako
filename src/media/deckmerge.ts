@@ -1,7 +1,7 @@
 import { extend } from '../core/lang.ts';
 import { MINUTES } from '../core/stitch.ts';
-import type { MergeMinutes } from '../core/stitch.ts';
-import { setLabel, keepFocus } from '../ui/dom.ts';
+import { iconButton, make, setLabel } from '../ui/dom.ts';
+import { select, toggle } from '../ui/form.ts';
 import { hoverPop } from '../ui/hoverpop.ts';
 import type { Ctx } from '../types/ctx.ts';
 
@@ -13,15 +13,9 @@ extend({
     '連結シークバー：{n} 分',
     '진행 바 합치기: {n}분',
   ],
-  deckMergeLength: ['Target length (minutes)', '目标时长（分钟）', '目標の長さ（分）', '목표 길이(분)'],
+  deckMergeSpan: ['Length', '时长', '長さ', '길이'],
   deckMergeMin: ['{n} min', '{n} 分钟', '{n} 分', '{n}분'],
   deckMergeForce: ['Cut strictly', '强制切分', '厳密に区切る', '엄격하게 자르기'],
-  deckMergeForceTip: [
-    'Cut every target length, long files too',
-    '按目标时长严格切分，超长的文件也切开',
-    '目標の長さごとに区切る（長いファイルも分割）',
-    '목표 길이마다 자르기(긴 파일도 분할)',
-  ],
   deckMergeReading: [
     'Reading lengths {k} / {n}',
     '正在读取时长 {k} / {n}',
@@ -30,95 +24,61 @@ extend({
   ],
 });
 
-export interface MergeButtonOptions {
-  root: HTMLElement;
-  watch?: boolean;
-  cls?: string;
-}
 export interface MergeButtonHandle {
   button: HTMLButtonElement;
-  pop: HTMLDivElement;
-  refresh(lang?: boolean): void;
-  open(): boolean;
-  hide(): void;
+  pop: HTMLElement;
+  refresh(): void;
   destroy(): void;
 }
 
-export function mergeButton(ctx: Ctx, { root, watch = true, cls = '' }: MergeButtonOptions): MergeButtonHandle {
-  const { t, fmt, make, icon } = ctx;
+export function mergeButton(ctx: Ctx): MergeButtonHandle {
+  const { t, fmt } = ctx;
   const M = () => ctx.media.merge;
-  const toggle = (): void => {
-    const m = M();
-    if (m.on) {
-      m.set({ on: false });
-      h.hide();
-    } else {
-      m.set({ on: true });
-      h.show();
-    }
-  };
-  const button = ctx.iconButton('merge-bar', t('deckMerge'), toggle, cls);
+  const flip = (): void => M().set({ on: !M().on });
+  const button = iconButton('merge-bar', t('deckMerge'), flip),
+    pop = make('div', 'cb-pop deck-merge-pop'),
+    note = make('small', 'deck-merge-note');
   button.dataset.id = 'merge';
-  keepFocus(button);
-  const pop = make('div', 'deck-pop deck-merge-pop'),
-    head = make('div', 'deck-merge-head'),
-    mins = make('div', 'deck-merge-mins'),
-    force = make('button', 'deck-merge-force'),
-    forceLabel = make('span'),
-    note = make('div', 'deck-merge-note');
-  const minBtns: Array<{ b: HTMLButtonElement; n: MergeMinutes }> = [];
-  for (const n of MINUTES) {
-    const b = make('button', 'deck-merge-min', String(n));
-    b.dataset.min = String(n);
-    b.addEventListener('click', () => M().set({ minutes: n }));
-    mins.append(keepFocus(b));
-    minBtns.push({ b, n });
-  }
-  force.append(icon('cut'), forceLabel);
-  force.addEventListener('click', () => M().set({ force: !M().force }));
-  keepFocus(force);
-  note.hidden = true;
-  pop.append(head, mins, force, note);
-  root.append(pop);
-  const h = hoverPop(button, pop, () => refresh());
-  const unwatch = watch ? M().watch() : () => {};
+  const main = toggle({ label: () => t('deckMerge'), get: () => M().on, set: flip }),
+    span = select({
+      label: () => t('deckMergeSpan'),
+      options: () => MINUTES.map((n) => ({ value: String(n), label: fmt('deckMergeMin', { n }) })),
+      get: () => String(M().minutes),
+      set: (v) => M().set({ on: true, minutes: MINUTES.find((n) => String(n) === v)! }),
+    }),
+    force = toggle({
+      label: () => t('deckMergeForce'),
+      get: () => M().on && M().force,
+      set: (v) => M().set({ on: true, force: v }),
+    });
+  pop.append(main.el, span.el, force.el, note);
+  const hover = hoverPop(button, pop, refresh);
+  const unwatch = M().watch();
 
-  function refresh(lang = false): void {
+  function refresh(): void {
     const m = M(),
-      on = m.on,
-      p = on ? m.pending : null;
-    button.setAttribute('aria-pressed', String(on));
+      p = m.on ? m.pending : null;
+    button.setAttribute('aria-pressed', String(m.on));
+    note.hidden = !p;
+    note.textContent = p ? fmt('deckMergeReading', { k: p.known, n: p.total }) : '';
     setLabel(
       button,
-      on ? fmt('deckMergeOn', { n: m.minutes }) + (m.force ? ' · ' + t('deckMergeForce') : '') : t('deckMerge'),
+      m.on ? fmt('deckMergeOn', { n: m.minutes }) + (m.force ? ' · ' + t('deckMergeForce') : '') : t('deckMerge'),
     );
-    const pend = p ? p.known + '/' + p.total : '';
-    if ((button.dataset.pending ?? '') !== pend) {
-      if (pend) button.dataset.pending = pend;
-      else delete button.dataset.pending;
-    }
-    if (lang || !head.textContent) head.textContent = t('deckMergeLength');
-    for (const { b, n } of minBtns) {
-      b.setAttribute('aria-pressed', String(n === m.minutes));
-      setLabel(b, fmt('deckMergeMin', { n }));
-    }
-    force.setAttribute('aria-pressed', String(m.force));
-    forceLabel.textContent = t('deckMergeForce');
-    setLabel(force, t('deckMergeForceTip'));
-    note.hidden = !p;
-    if (p) note.textContent = fmt('deckMergeReading', { k: p.known, n: p.total });
+    if (p) button.dataset.pending = p.known + '/' + p.total;
+    else delete button.dataset.pending;
+    main.sync();
+    span.sync();
+    force.sync();
   }
-  refresh(true);
+  refresh();
   return {
     button,
     pop,
     refresh,
-    open: (): boolean => h.open(),
-    hide: (): void => h.hide(),
     destroy() {
       unwatch();
-      h.hide();
-      pop.remove();
+      hover.hide();
     },
   };
 }

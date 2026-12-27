@@ -1,3 +1,7 @@
+import type { BookBase, Source } from '../types/model.ts';
+import { COPY } from './virtual.ts';
+import type { CopyPageKey } from './virtual.ts';
+
 type Rec = object;
 const at = (rec: Rec, k: string): unknown => (rec as Record<string, unknown>)[k];
 export interface Print {
@@ -17,6 +21,12 @@ const plain = (v: object) => {
   const p = Object.getPrototypeOf(v);
   return p === Object.prototype || p === null;
 };
+export function copyFields<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(copyFields) as T;
+  if (value && typeof value === 'object' && plain(value))
+    return Object.fromEntries(Object.entries(value).map(([key, x]) => [key, copyFields(x)])) as T;
+  return value;
+}
 function mix(c: number) {
   a = Math.imul(a ^ c, 2654435761);
   b = Math.imul(b ^ c, 1597334677);
@@ -25,7 +35,7 @@ function str(s: string) {
   mix(s.length);
   for (let i = 0; i < s.length; i++) mix(s.charCodeAt(i));
 }
-function walk(v: unknown): void {
+function walk(v: unknown, omit?: ReadonlySet<string>): void {
   switch (typeof v) {
     case 'string':
       mix(1);
@@ -56,7 +66,7 @@ function walk(v: unknown): void {
   if (Array.isArray(v)) {
     mix(8);
     mix(v.length);
-    for (let i = 0; i < v.length; i++) walk(v[i]);
+    for (let i = 0; i < v.length; i++) walk(v[i], omit);
     return;
   }
   if (plain(v as object)) {
@@ -66,6 +76,7 @@ function walk(v: unknown): void {
     let sa = 0,
       sb = 0;
     for (const k in v as object) {
+      if (omit?.has(k)) continue;
       const x = (v as Record<string, unknown>)[k];
       if (x === undefined) continue;
       a = pa;
@@ -97,17 +108,20 @@ function walk(v: unknown): void {
 }
 const pack = (x: number, y: number) => (x >>> 0) * 2097152 + (y >>> 11);
 export function print(v: unknown): Print {
+  return fingerprint(v);
+}
+function fingerprint(v: unknown, omit?: ReadonlySet<string>): Print {
   a = 0x811c9dc5;
   b = 0x9e3779b9;
   sid = 0;
-  walk(v);
+  walk(v, omit);
   const l = pack(a, b);
   if (!sid) return { l, s: l };
   mix(sid);
   return { l, s: pack(a, b) };
 }
 const NONE = print(undefined);
-const idOf = (x: Entry) => (x.id ?? x.page) as string | number;
+const idOf = (x: Entry) => (x.id ?? x.page ?? x.key) as string | number;
 const keyed = (v: unknown): v is Entry[] =>
   Array.isArray(v) &&
   v.every(
@@ -115,7 +129,7 @@ const keyed = (v: unknown): v is Entry[] =>
   ) &&
   new Set(v.map(idOf)).size === v.length;
 const flat = (v: unknown): v is unknown[] => Array.isArray(v) && v.every((x) => x === null || typeof x !== 'object');
-function field(v: unknown): Print {
+export function field(v: unknown): Print {
   const f = print(v);
   if (Array.isArray(v) && v.length) {
     if (flat(v)) f.v = [...v];
@@ -159,6 +173,8 @@ function entries(base: Map<string | number, Print>, mine: Entry[], theirs: Entry
   for (const m of mine) if (!seen.has(idOf(m)) && !base.has(idOf(m))) out.push(m);
   return out;
 }
+const STRUCTURE = new Set(['pages', 'parked', 'order']);
+const OPTIONAL = new Set(['docPos', 'encPick']);
 export interface Merged {
   out: Record<string, unknown>;
   take: string[];
@@ -180,8 +196,12 @@ export function merge(base: Base, mine: Rec, theirs: Rec, keys: Iterable<string>
     }
     edited.push(k);
     let v = at(mine, k);
-    if (t.l !== was.l && t.l !== m.l) {
-      const tv = at(theirs, k);
+    if (!STRUCTURE.has(k) && t.l !== was.l && t.l !== m.l) {
+      let tv = at(theirs, k);
+      if (OPTIONAL.has(k)) {
+        v ??= [];
+        tv ??= [];
+      }
       if (flat(v) && flat(tv)) v = union(was.v ?? [], v, tv);
       else if (keyed(v) && keyed(tv)) v = entries(was.e ?? new Map(), v, tv);
       if (v !== at(mine, k)) joined.push(k);
@@ -199,9 +219,96 @@ export function changes(base: Base, mine: Rec, theirs: Rec): string[] {
   }
   return out;
 }
+const measuredKeys = new Set<string>(COPY);
+type PageTable = Pick<BookBase, 'sources' | 'pages'>;
+const binding = ({ key, path, dir, file, locator }: Source) => [
+  key,
+  path,
+  dir?.name,
+  file?.map((f) => f.name),
+  locator,
+];
+export function layout(table: PageTable): Print {
+  const pages = fingerprint(table.pages, measuredKeys);
+  return {
+    l: print([pages.l, table.sources.map(binding)]).l,
+    s: print([pages.s, table.sources.map((s) => [binding(s), s.dir, s.file])]).s,
+  };
+}
+export interface PageBasis {
+  layout: Print;
+  values: Partial<Record<CopyPageKey, unknown[]>>;
+}
+export function pageBasis(table: PageTable, shape = layout(table)): PageBasis {
+  const values: PageBasis['values'] = {};
+  for (let i = 0; i < table.pages.length; i++) {
+    const p = table.pages[i];
+    for (const k of COPY) if (p[k] !== undefined) (values[k] ??= [])[i] = p[k];
+  }
+  return { layout: shape, values };
+}
+export function mergePages(
+  base: PageBasis,
+  local: object,
+  remote: PageTable,
+  rebound = false,
+  shape = layout(local as PageTable),
+) {
+  const mine = local as PageTable,
+    edited = shape.s !== base.layout.s;
+  if (edited && (rebound || layout(remote).l !== base.layout.l)) return null;
+  if (rebound) return remote.pages;
+  const from = edited ? remote.pages : mine.pages,
+    to = edited ? mine.pages : remote.pages;
+  const left = new Map(mine.sources.map((s) => [s.key, print(binding(s)).l])),
+    right = new Map(remote.sources.map((s) => [s.key, print(binding(s)).l]));
+  let indices: Map<string, number> | undefined,
+    out = to;
+  for (let j = 0; j < to.length; j++) {
+    const p = to[j];
+    if (from[j]?.name !== p.name) indices ??= new Map(from.map((x, i) => [x.name, i]));
+    const i = indices ? indices.get(p.name) : j;
+    if (i === undefined) continue;
+    const m = from[i];
+    let next = p;
+    for (const k of COPY) {
+      const old = base.values[k]?.[i];
+      if (m[k] === old || m[k] === p[k] || (edited && p[k] !== old)) continue;
+      if (next === p) {
+        if (
+          left.get(p.src ?? '') !== right.get(p.src ?? '') ||
+          fingerprint(p, measuredKeys).l !== fingerprint(m, measuredKeys).l ||
+          (p.lastModified !== base.values.lastModified?.[i] && p.lastModified !== m.lastModified) ||
+          (p.size !== base.values.size?.[i] && p.size !== m.size)
+        )
+          break;
+        if (out === to) out = to.slice();
+        next = out[j] = { ...p };
+      }
+      if (m[k] === undefined) delete next[k];
+      else Reflect.set(next, k, m[k]);
+    }
+  }
+  return out;
+}
+function patchPages(old: Record<string, unknown>[], next: Record<string, unknown>[]): boolean {
+  if (old.length !== next.length) return false;
+  const diff: number[] = [];
+  for (let i = 0; i < old.length; i++) {
+    if (print(old[i]).l === print(next[i]).l) continue;
+    if (fingerprint(old[i], measuredKeys).l !== fingerprint(next[i], measuredKeys).l) return false;
+    diff.push(i);
+  }
+  for (const i of diff)
+    for (const k of COPY)
+      if (next[i][k] === undefined) delete old[i][k];
+      else old[i][k] = next[i][k];
+  return true;
+}
 export function adopt(target: Rec, k: string, value: unknown): void {
   const t = target as Record<string, unknown>,
     old = t[k];
+  if (k === 'pages' && Array.isArray(old) && Array.isArray(value) && patchPages(old, value)) return;
   if (value === undefined) {
     delete t[k];
     return;

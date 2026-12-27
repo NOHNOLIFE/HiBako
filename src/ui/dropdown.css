@@ -1,0 +1,65 @@
+.dropdown {
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+}
+.dropdown-face {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.dropdown-btn:not(.tb, .cb-btn, .dial-value) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  max-width: 12rem;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+}
+button.dropdown-btn:not(.tb, .cb-btn, .dial-value)[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+.dropdown-btn .i {
+  flex: none;
+  width: var(--ico-sm);
+  height: var(--ico-sm);
+  color: var(--ink-muted);
+}
+.dropdown-menu {
+  max-height: min(26rem, var(--pop-space, 100vh));
+}
+.dropdown-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+}
+.dropdown-menu:popover-open:not([data-placed]) {
+  visibility: hidden;
+}
+.menu-pop.dropdown-menu button.dropdown-item {
+  flex: none;
+  justify-content: space-between;
+  min-height: var(--ctl-sm);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.menu-pop.dropdown-menu button.dropdown-item:not(:disabled):hover {
+  background: var(--hover);
+}
+.menu-pop.dropdown-menu button.dropdown-item[aria-checked='true'] {
+  background: var(--accent-soft);
+}
+.menu-pop.dropdown-menu button.dropdown-item[aria-checked='true']:not(:disabled):hover {
+  background: var(--accent-soft-hi);
+}
+button.dropdown-item .i {
+  display: none;
+  flex: none;
+  width: var(--ico-sm);
+  height: var(--ico-sm);
+  color: var(--accent);
+}
+button.dropdown-item[aria-checked='true'] .i {
+  display: block;
+}

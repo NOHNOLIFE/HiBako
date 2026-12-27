@@ -1,34 +1,28 @@
 import { pageKind } from '../core/model.ts';
 import type { Book, Page } from '../types/model.ts';
+import { onNewWindow } from './newwin.ts';
 
 export interface MediaTarget {
   book: Book;
   page: Page;
+  el?: Element | null;
 }
 export interface MiddleCtx {
-  deck: { play(target: MediaTarget): unknown };
+  deck: { open(target: MediaTarget): unknown };
 }
 
 export function middle<T extends MediaTarget = MediaTarget>(
   box: HTMLElement,
   resolve: (target: Element) => T | null | undefined,
   ctx: MiddleCtx,
-): void {
-  const file = (e: MouseEvent): T | null => {
-    if (e.button !== 1 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return null;
-    const f = e.target instanceof Element ? (resolve(e.target) ?? null) : null;
+): () => void {
+  return onNewWindow((target) => {
+    if (!box.contains(target)) return null;
+    const f = resolve(target) ?? null;
     if (!f?.page) return null;
     const kind = pageKind(f.page);
-    return kind === 'video' || kind === 'audio' ? f : null;
-  };
-  box.addEventListener('mousedown', (e) => {
-    if (file(e)) e.preventDefault();
-  });
-  box.addEventListener('auxclick', (e) => {
-    const f = file(e);
-    if (!f) return;
-    e.preventDefault();
-    e.stopPropagation();
-    ctx.deck.play(f);
+    if (kind !== 'video' && kind !== 'audio') return null;
+    const anchor = f.el ?? target.closest('.mv-card, .page[data-name]') ?? target;
+    return { el: anchor, kind: 'deck', run: () => ctx.deck.open(f) };
   });
 }

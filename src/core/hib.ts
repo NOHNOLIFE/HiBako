@@ -3,6 +3,8 @@ import type {
   BookId,
   Bookmark,
   CustomCover,
+  DocPosEntry,
+  EncPickEntry,
   EpochMs,
   MediaPosEntry,
   Page,
@@ -15,8 +17,11 @@ import type {
 } from '../types/model.ts';
 import type { OpenPack, PackEntry, PackReader } from '../types/pack.ts';
 import { digestHead, HEAD_BYTES } from './match.ts';
-import { pageKind, pageList } from './model.ts';
+import { pageKind, pageList, isDocMark } from './model.ts';
 import { origin } from './virtual.ts';
+import { encOf } from './docreader.ts';
+import { allPages } from './sources.ts';
+import { readingAnchor } from './readingPositions.ts';
 
 export const HIB_EXT = '.hib';
 export const HIB_NAME = 'hibako.hib';
@@ -33,7 +38,9 @@ export interface HibBookmark {
   id: string;
   file: HibPath;
   f?: number;
+  x?: number;
   t?: Seconds;
+  at?: number;
   name?: string;
   named?: true;
   created: EpochMs;
@@ -46,6 +53,15 @@ export interface HibMediaPos {
 export interface HibSubPick {
   file: HibPath;
   f: string;
+}
+export interface HibDocPos {
+  file: HibPath;
+  at: number;
+  text?: string;
+}
+export interface HibEncPick {
+  file: HibPath;
+  enc: string;
 }
 export interface HibRange {
   file: HibPath;
@@ -76,6 +92,7 @@ export interface HibThumbs {
 export interface HibPos {
   file: HibPath;
   f: number;
+  x?: number;
 }
 export interface HibBook {
   title?: string | null;
@@ -86,6 +103,8 @@ export interface HibBook {
   bookmarks?: HibBookmark[];
   mediaPos?: HibMediaPos[];
   subPick?: HibSubPick[];
+  docPos?: HibDocPos[];
+  encPick?: HibEncPick[];
   pages?: HibRange[];
   customCover?: HibCover;
 }
@@ -140,7 +159,10 @@ export function buildHib(book: Book, opts: BuildHibOptions): HibFile {
       const t = timeOf(m.page, m.t);
       if (t == null) continue;
       x.t = t;
-    } else if (m.f != null) x.f = m.f;
+    } else if (m.f != null) {
+      x.f = m.f;
+      if (m.x != null) x.x = m.x;
+    } else if (isDocMark(m)) x.at = m.at;
     else continue;
     if (m.name != null) x.name = m.name;
     if (m.named) x.named = true;
@@ -158,6 +180,17 @@ export function buildHib(book: Book, opts: BuildHibOptions): HibFile {
     const file = pathOf(e.page),
       f = file == null ? null : subOf(e.page, e.f);
     if (file != null && f != null) subPick.push({ file, f });
+  }
+  const docPos: HibDocPos[] = [];
+  for (const e of book.docPos ?? []) {
+    const file = pathOf(e.page);
+    if (file != null) docPos.push({ file, at: e.at, ...(e.text && { text: e.text }) });
+  }
+  const encPick: HibEncPick[] = [];
+  for (const p of allPages(book)) {
+    const enc = pageKind(p) === 'doc' ? encOf(book, p) : undefined,
+      file = enc ? pathOf(p.name) : null;
+    if (enc && file != null) encPick.push({ file, enc });
   }
   const pages: HibRange[] = [];
   for (const p of pageList(book)) {
@@ -179,6 +212,8 @@ export function buildHib(book: Book, opts: BuildHibOptions): HibFile {
     bookmarks,
     mediaPos,
     subPick,
+    ...(docPos.length && { docPos }),
+    ...(encPick.length && { encPick }),
     pages,
   });
   const cc = book.customCover,
@@ -199,7 +234,8 @@ export function buildHib(book: Book, opts: BuildHibOptions): HibFile {
     book: hb,
   };
   const posFile = opts.pos ? pathOf(opts.pos.name) : null;
-  if (opts.pos && posFile != null) out.pos = { file: posFile, f: opts.pos.f };
+  if (opts.pos && posFile != null)
+    out.pos = { file: posFile, f: opts.pos.f, ...(opts.pos.x != null && { x: opts.pos.x }) };
   if (opts.pack) out.pack = opts.pack;
   if (opts.packs && Object.keys(opts.packs).length) out.packs = { ...opts.packs };
   if (opts.thumbs && Object.keys(opts.thumbs).length) out.thumbs = opts.thumbs;
@@ -270,12 +306,17 @@ function list<T>(v: unknown, one: (x: Obj) => T | null): T[] | undefined {
 }
 function bookmarkOf(x: Obj): HibBookmark | null {
   if (!str(x.id) || !x.id || !str(x.file) || !num(x.created)) return null;
-  const media = num(x.t);
-  if (media === num(x.f)) return null;
-  if (media && !str(x.name)) return null;
+  const media = num(x.t),
+    doc = num(x.at);
+  if (Number(media) + Number(num(x.f)) + Number(doc) !== 1) return null;
+  if ((media || doc) && !str(x.name)) return null;
   const m: HibBookmark = { id: x.id, file: x.file, created: x.created };
   if (media) m.t = x.t as number;
-  else m.f = x.f as number;
+  else if (doc) m.at = x.at as number;
+  else {
+    m.f = x.f as number;
+    if (num(x.x) && x.x >= 0 && x.x <= 1) m.x = x.x;
+  }
   if (str(x.name)) m.name = x.name;
   if (x.named === true) m.named = true;
   if (num(x.updatedAt)) m.updatedAt = x.updatedAt;
@@ -299,10 +340,18 @@ function bookOf(v: unknown): HibBook {
   const bookmarks = list(v.bookmarks, bookmarkOf),
     mediaPos = list(v.mediaPos, (x) => (str(x.file) && num(x.t) && x.t >= 0 ? { file: x.file, t: x.t } : null)),
     subPick = list(v.subPick, (x) => (str(x.file) && str(x.f) ? { file: x.file, f: x.f } : null)),
+    docPos = list(v.docPos, (x) =>
+      str(x.file) && num(x.at) && x.at >= 0
+        ? { file: x.file, at: x.at, ...(str(x.text) && x.text && { text: x.text }) }
+        : null,
+    ),
+    encPick = list(v.encPick, (x) => (str(x.file) && str(x.enc) && x.enc ? { file: x.file, enc: x.enc } : null)),
     pages = list(v.pages, rangeOf);
   if (bookmarks) b.bookmarks = bookmarks;
   if (mediaPos) b.mediaPos = mediaPos;
   if (subPick) b.subPick = subPick;
+  if (docPos) b.docPos = docPos;
+  if (encPick) b.encPick = encPick;
   if (pages) b.pages = pages;
   const c = v.customCover;
   if (isObj(c) && num(c.r) && c.r > 0 && num(c.at)) {
@@ -359,7 +408,8 @@ export function parseHib(text: string): HibFile | null {
   if (str(v.id) && v.id) out.id = v.id;
   if (num(v.updatedAt)) out.updatedAt = v.updatedAt;
   const p = v.pos;
-  if (isObj(p) && str(p.file) && num(p.f)) out.pos = { file: p.file, f: p.f };
+  if (isObj(p) && str(p.file) && num(p.f))
+    out.pos = { file: p.file, f: p.f, ...(num(p.x) && p.x >= 0 && p.x <= 1 && { x: p.x }) };
   if (str(v.pack) && v.pack) out.pack = v.pack;
   if (isObj(v.packs)) {
     const packs: Record<HibPath, string> = {};
@@ -381,6 +431,8 @@ export interface HibPatch {
   bookmarks?: Bookmark[];
   mediaPos?: MediaPosEntry[];
   subPick?: SubPickEntry[];
+  docPos?: DocPosEntry[];
+  encPick?: EncPickEntry[];
   ranges?: Array<{ page: PageName; a?: Seconds; b?: Seconds }>;
   customCover?: CustomCover;
 }
@@ -406,7 +458,15 @@ export function readHib(hib: HibFile, opts: { pageOf(file: HibPath): PageName | 
       const base = { id: m.id, page, created: m.created, ...(m.updatedAt != null && { updatedAt: m.updatedAt }) },
         named = m.named ? { named: true as const } : {};
       if (m.t != null) out.push({ ...base, t: m.t, name: m.name ?? '', ...named });
-      else if (m.f != null) out.push({ ...base, f: m.f, ...(m.name != null && { name: m.name }), ...named });
+      else if (m.f != null)
+        out.push({
+          ...base,
+          f: m.f,
+          ...(m.x != null && { x: m.x }),
+          ...(m.name != null && { name: m.name }),
+          ...named,
+        });
+      else if (m.at != null) out.push({ ...base, at: m.at, name: m.name ?? '', ...named });
     }
     patch.bookmarks = out;
   }
@@ -426,6 +486,22 @@ export function readHib(hib: HibFile, opts: { pageOf(file: HibPath): PageName | 
     }
     patch.subPick = out;
   }
+  if (b.docPos) {
+    const out: DocPosEntry[] = [];
+    for (const e of b.docPos) {
+      const page = pageOf(e.file);
+      if (page != null) out.push({ page, at: e.at, ...(e.text && { text: e.text }) });
+    }
+    patch.docPos = out;
+  }
+  if (b.encPick) {
+    const out: EncPickEntry[] = [];
+    for (const e of b.encPick) {
+      const page = pageOf(e.file);
+      if (page != null) out.push({ page, enc: e.enc });
+    }
+    patch.encPick = out;
+  }
   if (b.pages) {
     const out: NonNullable<HibPatch['ranges']> = [];
     for (const r of b.pages) {
@@ -439,7 +515,7 @@ export function readHib(hib: HibFile, opts: { pageOf(file: HibPath): PageName | 
     patch.customCover = { bm: cc.bm, r: cc.r, at: cc.at };
   else if (cc && cc.bm == null && hib.thumbs?.custom) patch.customCover = { bm: null, r: cc.r, at: cc.at };
   const posPage = hib.pos ? pageOf(hib.pos.file) : null;
-  return { patch, pos: hib.pos && posPage != null ? { name: posPage, f: hib.pos.f } : null };
+  return { patch, pos: hib.pos ? readingAnchor({ name: posPage, f: hib.pos.f, x: hib.pos.x }) : null };
 }
 
 export function hibWins(

@@ -1,13 +1,16 @@
-import type { Book, BookId, Place, SearchPreset, ShelfFilter } from '../types/model.ts';
-import type { TileMode } from '../types/prefs.ts';
-import type { HotTrackerHandle } from '../ui/tilekit.ts';
+import type { Book, BookId, SearchPreset, ShelfFilter, TempSearch } from '../types/model.ts';
+import type { LibScope, ListView, RowView } from '../types/prefs.ts';
+import type { ActionAt, BulkGroups, BulkItem } from '../types/panes.ts';
+import type { Tier } from '../core/tilespec.ts';
+import type { TempInfo, TempStore } from '../core/tempstore.ts';
 import type { PresetStore } from './presetstore.ts';
 import type { ShelfViewTab } from './types.ts';
+
+export type TempSearchInfo = TempInfo<TempSearch>;
 
 export interface ShelfCounts {
   shelf: number;
   library: number;
-  all: number;
   expired: number;
 }
 
@@ -23,7 +26,6 @@ export interface SetFilterOptions {
 export interface SetActiveOptions {
   focus?: boolean;
   scroll?: 'center' | 'nearest' | null;
-  pointer?: boolean;
 }
 
 export interface TagCount {
@@ -41,7 +43,7 @@ export interface ChipOptions {
 
 export interface CardEl extends HTMLElement {
   _pick: HTMLButtonElement;
-  _sig?: string;
+  _fill?: string;
   _cover?: HTMLSpanElement;
   _hash?: string | null;
   _text?: boolean;
@@ -55,11 +57,17 @@ export interface ShelfState {
   cardChanged(book: Book): void;
   drawSoon(reason: string): void;
   view: ShelfViewTab;
+  reveal?: BookId;
+  scope: LibScope;
   lift(list: Book[]): Book[];
   arrangeAs(list: Book[]): Book[];
   saveAll(list: Book[], keys?: string[]): Promise<void>;
   toTop(list: Book[]): Promise<void>;
-  move(list: Book[], place: Place): Promise<void>;
+  toBottom(list: Book[]): Promise<void>;
+  reorder(list: Book[]): Promise<void> | void;
+  shelve(list: Book[]): Promise<void>;
+  unshelve(list: Book[]): Promise<void>;
+  archive(list: Book[], on: boolean): Promise<void>;
   inOrder(list: Book[]): Book[];
   drawSortBtn(): void;
   queue<T>(fn: () => T | PromiseLike<T>): Promise<T | void>;
@@ -68,6 +76,7 @@ export interface ShelfState {
   picFresh(book: Book): boolean;
   F: ShelfFilter;
   presets: PresetStore<SearchPreset>;
+  tempSearch: TempStore<ShelfFilter, TempSearch>;
   inView(book: Book, view?: ShelfViewTab, expired?: (book: Book) => boolean): boolean;
   storeFilter(): void;
   flushFilter(): void;
@@ -79,50 +88,59 @@ export interface ShelfState {
   describe(filter: ShelfFilter): string;
   shown: Book[];
   activeId: BookId | null;
-  viewMode: TileMode;
+  viewMode: ListView;
   grid: HTMLDivElement;
   empty: HTMLDivElement;
   nodes: Map<BookId, CardEl>;
-  setViewMode(mode: unknown): void;
-  place(animate?: boolean): void;
+  setLook(): void;
+  place(): void;
   relayoutSoon(): void;
   mark(el: CardEl, on: boolean): void;
   setActive(id: BookId | null, opts?: SetActiveOptions): void;
-  unpin?: () => void;
-  hot: HotTrackerHandle;
+  unpin(): void;
+  tier(): Tier;
+  picking(): boolean;
+  pickedBooks(): Book[];
+  clearPicks(): void;
+  batch(): Book[] | null;
   freshProgress(): void;
   tools?: (el: CardEl) => void;
-  attachPeek(): void;
+  openBook(book: Book): void;
   ratioOf(book: Book): number;
   sig(book: Book): string;
-  card(book: Book): CardEl;
+  card(book: Book, row: RowView | null): CardEl;
   fill(el: CardEl, book: Book): void;
+  kindSig(book: Book): string;
+  kindChip(book: Book): HTMLElement | null;
+  showDetail(book: Book): void;
+  editSources(book: Book): void;
   cardActions(book: Book, expired: boolean, lost: number): HTMLSpanElement;
+  solo(book: Book): readonly BulkItem[];
   queueable(book: Book, expired: boolean): boolean;
   addToQueue(list: Book[]): void;
-  menuFor(): BookId | null;
+  docable(book: Book, expired: boolean): boolean;
+  addToDocs(list: Book[]): void;
   closeMenu(): void;
   actionKey(book: Book, expired: boolean, lost: number): string;
   rateButton(book: Book): HTMLButtonElement;
   closeRate(): void;
-  openRate(book: Book, btn: HTMLElement): void;
+  openRate(list: readonly Book[], anchor: HTMLElement | null): void;
   rating?: () => BookId | null;
-  picked: Set<BookId>;
-  picking(): boolean;
-  paintPick(el: CardEl): void;
-  clearPicks(): void;
-  prunePicks(): void;
-  pickedBooks(): Book[];
-  drawBulk(counts?: ShelfCounts): void;
+  bulkMenu(chosen: Book[]): BulkGroups;
+  removeBooks(list: Book[]): Promise<void>;
+  addToShelf(list: readonly Book[], at: ActionAt): void;
   panelOpen(): boolean;
   drawFilterUI(): void;
   clearFilters(): void;
+  syncDrawer(): void;
+  showBar(): void;
   syncPresets(): void;
   drawSets(): void;
+  toggleSets(): void;
+  toggleScope(): void;
   editName(book: Book): void;
   allTags(filter?: (book: Book) => boolean): Array<[string, TagCount]>;
   chip(tag: string, opts?: ChipOptions): HTMLButtonElement | HTMLSpanElement;
-  editTags(book: Book): void;
-  restoreOne(book: Book): Promise<void>;
-  restoreBatch(): Promise<void>;
+  editTags(list: readonly Book[]): void;
+  restoreOne(book: Book): Promise<unknown>;
 }

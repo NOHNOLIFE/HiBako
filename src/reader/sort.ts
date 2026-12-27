@@ -1,31 +1,39 @@
-import type { Book, BookBase, DefaultSort, ReadingAnchor, SortMode } from '../types/model.ts';
+import type { Book, BookBase, DefaultSort, SortMode } from '../types/model.ts';
 import { ownSort, needsSort } from '../core/model.ts';
 import { isVirtual } from '../core/virtual.ts';
 import { sortPlan, applySort, missingTimes } from '../core/sortplan.ts';
 import { emit } from '../core/events.ts';
-import { readMissingTimes, dirOf } from '../core/sources.ts';
+import type { Ctx } from '../types/ctx.ts';
+import { ensurePageTimes } from '../core/pagetimes.ts';
+import { dirOf } from '../core/sources.ts';
 import { t } from '../core/locale.ts';
 import { extend } from '../core/lang.ts';
 import { get, put, prefs } from '../core/prefs.ts';
-import { books, persist } from '../core/books.ts';
-import { $, safe, say, sayKey } from '../ui/dom.ts';
+import { books, persist, requireSaved } from '../core/books.ts';
+import { $, iconButton, make, safe, sayKey, setLabel } from '../ui/dom.ts';
 import { current, here, reloadView, savePos } from './session.ts';
-import { sortItem } from '../ui/sortmenu.ts';
-import { modal } from '../ui/dialog.ts';
+import { segments } from '../ui/form.ts';
+import { FILE_LINES, sortRows } from '../ui/sortmenu.ts';
+import { morePop } from '../ui/hoverpop.ts';
+import type { SortKey } from '../types/panes.ts';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => $(id) as T;
 const q = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) =>
   root.querySelector(sel) as T;
-const qa = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) =>
-  root.querySelectorAll<T>(sel);
 const cur = () => current as Book | null;
 
 extend({
   sortVirtual: [
-    'Virtual books keep a manual order. Arrange it in the full-screen thumbnails',
-    '虚拟书按手动顺序排列，在全屏缩略图里调整',
-    '仮想ブックは手動の並び順です。全画面サムネイルで調整してください',
-    '가상 책은 수동 순서로 정렬됩니다. 전체 화면 썸네일에서 조정하세요',
+    'Collections keep a manual order. Hold an item and drag to arrange',
+    '收藏夹按手动顺序排列，按住一项拖动即可调整',
+    'コレクションは手動の並び順です。項目を長押ししてドラッグで調整できます',
+    '컬렉션은 수동 순서로 정렬됩니다. 항목을 길게 눌러 끌어서 조정하세요',
+  ],
+  sortIsDefault: [
+    'This is where the default itself is set',
+    '这里设置的就是默认排序',
+    'ここで設定するのが既定順です',
+    '여기서 설정하는 것이 기본 정렬입니다',
   ],
   followSort: ['Use default', '跟随默认排序', '既定順を使う', '기본 정렬 따르기'],
   readingTimes: ['Reading modification times…', '正在读取文件修改时间…', '更新日時を取得中…', '수정 시간을 읽는 중…'],
@@ -36,129 +44,134 @@ extend({
     '수정 시간을 알 수 없는 파일은 마지막에 표시합니다.',
   ],
 });
-const MODES: readonly SortMode[] = ['nameAsc', 'nameDesc', 'timeAsc', 'timeDesc', 'shuffle'];
-export let defaultSort: DefaultSort;
+let ctx: Ctx;
+let defaultSort: DefaultSort;
 export const sortRequests = new WeakMap<Book, symbol>();
-export async function arrange(book: Book, manual = false, anchor?: ReadingAnchor | null): Promise<void> {
+export async function sortDraft(book: Book, active: () => boolean) {
+  const def = defaultSort,
+    plan = sortPlan(book, def);
+  if (plan.times && (await ensurePageTimes(book, book.pages, { active, stat: ctx.resolver.stat })) === 'cancelled')
+    return false;
+  if (!active() || (!plan.own && def !== defaultSort)) return false;
+  applySort(book, plan, def, dirOf(book));
+  return true;
+}
+export function sortIfNeeded(book: Book): void {
+  if (needsSort(book, defaultSort)) void safe(arrange)(book);
+}
+async function arrange(book: Book, manual = false, retry = true): Promise<void> {
   const plan = sortPlan(book, defaultSort, manual),
     { mode } = plan;
   (book as BookBase).sort = plan.own;
   const request = Symbol();
   sortRequests.set(book, request);
   const active = () =>
-    sortRequests.get(book) === request && books.has(book.id) && mode === (ownSort(book) ?? defaultSort.mode);
+    sortRequests.get(book) === request && books.get(book.id) === book && mode === (ownSort(book) ?? defaultSort.mode);
   if (plan.times) {
     if (book === cur()) {
-      if (!manual) reloadView(anchor);
+      if (!manual) reloadView();
       sayKey('readingTimes');
     }
-    await persist(book);
-    await readMissingTimes(book, active);
+    requireSaved(await persist(book));
+    if (
+      (await ensurePageTimes(book, book.pages, {
+        stat: ctx.resolver.stat,
+        active,
+        ...(book !== cur() && { turn: () => ctx.disk.turn() }),
+      })) === 'cancelled'
+    )
+      return;
     if (!active()) return;
-    anchor = undefined;
     if (book === cur() && missingTimes(book)) sayKey('unknownTimes');
     else if (byId('notice').textContent === t('readingTimes')) byId('notice').textContent = '';
   }
-  if (book === cur() && anchor === undefined) anchor = here() as ReadingAnchor | null;
+  const anchor = book === cur() ? here() : null;
   const changed = applySort(book, plan, defaultSort, dirOf(book));
   if (book === cur()) {
     reloadView(anchor);
     savePos();
   }
   if (changed) emit('marks', book);
-  await persist(book);
+  const result = await persist(book);
+  if (retry && result.status === 'conflict' && active()) return arrange(book, manual, false);
+  requireSaved(result);
 }
-export const sortOptions = modal({
-  id: 'sortOptions',
-  titleId: 'sortTitle',
-  titleKey: 'sort',
-  html: `<div class="segmented" role="group" data-aria="sortScope"><button type="button" data-scope="folder" data-t="folderSort"></button><button type="button" data-scope="global" data-t="globalSort"></button></div><div class="options" id="sortList"></div>`,
-});
-const note = document.createElement('p');
-let scope: 'folder' | 'global' = 'folder';
-const virtualLocked = () => scope === 'folder' && isVirtual(cur());
-export function showSortChoices(): void {
+type Scope = 'folder' | 'global';
+type Choice = SortMode | 'default';
+export async function sortBy(scope: Scope, mode: Choice): Promise<void> {
   const book = cur();
-  const global = scope === 'global';
-  const selected = global ? defaultSort.mode : ((book ? ownSort(book) : null) ?? 'default');
-  const def = q('[data-mode="default"]', sortOptions);
-  def.hidden = global;
-  byId('defaultSortName').textContent = t(defaultSort.mode);
-  const locked = virtualLocked();
-  for (const btn of qa<HTMLButtonElement>('[data-mode]', sortOptions)) {
-    btn.setAttribute('aria-pressed', String(!locked && btn.dataset.mode === selected));
-    btn.toggleAttribute('data-locked', locked);
-    if (locked) {
-      btn.setAttribute('aria-disabled', 'true');
-      btn.title = t('sortVirtual');
-    } else {
-      btn.removeAttribute('aria-disabled');
-      btn.removeAttribute('title');
-    }
-  }
-  note.hidden = !locked;
-  for (const btn of qa<HTMLButtonElement>('[data-scope]', sortOptions)) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.scope === scope));
-    btn.disabled = btn.dataset.scope === 'folder' && !book;
+  if (scope === 'global') {
+    if (mode === 'default' || (mode === defaultSort.mode && mode !== 'shuffle')) return;
+    defaultSort = { mode, revision: crypto.randomUUID() };
+    put('defaultSort', defaultSort);
+    if (book && !isVirtual(book) && ownSort(book) === null) await arrange(book);
+  } else if (book) {
+    (book as BookBase).sort = mode === 'default' ? null : mode;
+    await arrange(book, mode !== 'default');
   }
 }
-export function openSort(): void {
-  scope = cur() ? 'folder' : 'global';
-  showSortChoices();
-  sortOptions.showModal();
-  q('.options [aria-pressed=true]', sortOptions).focus();
-}
-export function install(): void {
-  byId('sortList').replaceChildren(
-    sortItem('default', 'followSort', { sub: { id: 'defaultSortName' }, check: true }),
-    ...MODES.map((m) => sortItem(m, m, { check: true })),
-  );
-  note.className = 'sort-note';
-  note.dataset.t = 'sortVirtual';
-  note.textContent = t('sortVirtual');
-  note.hidden = true;
-  byId('sortList').after(note);
-  for (const b of byId('sortList').children) {
-    const btn = b as HTMLElement;
-    btn.dataset.mode = btn.dataset.sort;
+export function sortKey(): SortKey {
+  let scope: Scope = 'folder';
+  const btn = iconButton('sort', '', () => {}),
+    pop = make('div', 'deck-pop sort-pop'),
+    scopes = segments<Scope>({
+      options: [
+        { value: 'folder', label: () => t('folderSort') },
+        { value: 'global', label: () => t('globalSort') },
+      ],
+      get: () => scope,
+      set(v) {
+        scope = v;
+        fill();
+      },
+    }),
+    rows = sortRows<Choice>(
+      [['followSort', 'default'], ...FILE_LINES, ['shuffle', 'shuffle']],
+      safe(async (mode: Choice) => {
+        if (mode !== 'shuffle') panel.hide();
+        await sortBy(scope, mode);
+        sync();
+      }),
+      (mode) => {
+        if (scope === 'global') return mode === 'default' ? t('sortIsDefault') : null;
+        return isVirtual(cur()) ? t('sortVirtual') : null;
+      },
+    ),
+    defaultName = make('small');
+  btn.dataset.id = 'sort';
+  q('[data-sort="default"]', rows.el).append(defaultName);
+  pop.append(scopes.el, rows.el);
+  const panel = morePop(btn, pop, () => t('sort'));
+  function fill(): void {
+    const book = cur();
+    scopes.sync();
+    scopes.el.setAttribute('aria-label', t('sortScope'));
+    rows.sync(scope === 'global' ? defaultSort.mode : isVirtual(book) ? null : ((book && ownSort(book)) ?? 'default'));
+    defaultName.textContent = rows.label(defaultSort.mode);
   }
+  function sync(): void {
+    setLabel(btn, t('sort'));
+    if (panel.open()) fill();
+  }
+  pop.addEventListener('beforetoggle', (e) => {
+    if (e.newState !== 'open') return;
+    scope = 'folder';
+    fill();
+  });
+  return { btn, pop, sync };
+}
+export function install(c: Ctx): void {
+  ctx = c;
   prefs.sync(
     'defaultSort',
     (value) => {
       if (!value?.mode) return;
       defaultSort = value;
-      if (sortOptions.open) showSortChoices();
+      ctx.lists.changed('right');
       const book = cur();
-      if (book && ownSort(book) === null && needsSort(book, defaultSort)) safe(arrange)(book);
+      if (book && ownSort(book) === null) sortIfNeeded(book);
     },
     { mode: 'nameAsc', revision: 0 },
   );
   defaultSort = get('defaultSort');
-  sortOptions.onclick = safe(async (e: MouseEvent) => {
-    const target = e.target instanceof Element ? e.target : null;
-    const picked = target?.closest<HTMLElement>('[data-scope]');
-    if (picked) {
-      scope = picked.dataset.scope as 'folder' | 'global';
-      showSortChoices();
-      return;
-    }
-    const choice = target?.closest<HTMLElement>('[data-mode]');
-    if (!choice) return;
-    const mode = choice.dataset.mode as SortMode | 'default';
-    if (virtualLocked()) return say(t('sortVirtual'));
-    sortOptions.close();
-    if (scope === 'global') {
-      if (mode === 'default' || (mode === defaultSort.mode && mode !== 'shuffle')) return;
-      defaultSort = { mode, revision: crypto.randomUUID() };
-      put('defaultSort', defaultSort);
-      const book = cur();
-      if (book && !isVirtual(book) && ownSort(book) === null) await arrange(book);
-    } else {
-      const book = cur();
-      if (book) {
-        (book as BookBase).sort = mode === 'default' ? null : mode;
-        await arrange(book, mode !== 'default');
-      }
-    }
-  });
 }

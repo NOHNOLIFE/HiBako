@@ -1,251 +1,400 @@
 import type { Ctx } from '../types/ctx.ts';
 import { extend } from '../core/lang.ts';
-import { toggle } from '../panels/settings.ts';
-import { t } from '../core/locale.ts';
-import { $, make, icon, fade, showing, openDialog } from '../ui/dom.ts';
-import { morePop } from '../ui/hoverpop.ts';
+import { lastDoc, lastTrack } from '../core/lastseen.ts';
+import { storage } from '../core/store.ts';
+import { readingId } from './resume.ts';
+import { fmt, t, title } from '../core/locale.ts';
+import { GLOBAL_TOOLS } from '../core/globaltools.ts';
+import { $, shelf, say } from '../ui/dom.ts';
+import { onNewWindow, onCloneWindow } from '../ui/newwin.ts';
+import { pageNumber } from '../core/pageindex.ts';
 import { virtMark } from '../ui/virtmark.ts';
-import { overflow } from '../core/overflow.ts';
+import { topBar, toolButton } from '../ui/topbar.ts';
+import { bottomBar } from '../ui/bottombar.ts';
+import { keyRow } from '../ui/keyrow.ts';
+import { edgePage, edgeRefresh } from '../ui/gesture.ts';
+import { isTyping } from '../ui/keyfocus.ts';
+import { ambient } from '../ui/ambient.ts';
+import { createRoute } from '../ui/route.ts';
 import { isVirtual } from '../core/virtual.ts';
-import { updateProgress } from './shell.ts';
-import { edgeReveal, leaveWatch, cachedInset, atEdge } from './edge.ts';
-
-export interface ToolButtonOptions {
-  act: string;
-  icon: string;
-  label: string;
-  before?: string;
-  after?: string;
-  pressed?: boolean;
-}
-const byId = <T extends HTMLElement = HTMLElement>(id: string) => $(id) as T;
-const q = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) =>
-  root.querySelector(sel) as T;
-const qa = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) =>
-  root.querySelectorAll<T>(sel);
+import { clock, shownName, stem } from '../core/model.ts';
+import { artBook } from '../media/art.ts';
+import { reading, updateProgress, toolsState } from './shell.ts';
+import { EDGE_PREFS, edgeDocked, edgesChanged, pinClass, registerEdge } from '../ui/edgepins.ts';
+import type { Book, Page } from '../types/model.ts';
+import type { MainPage, PageId, PageLook, SheetPage } from '../types/route.ts';
+import type { ReadFocus } from '../media/types.ts';
 
 extend({
-  tbEdgeTop: [
-    'Show the toolbar at the top edge',
-    '鼠标移到顶缘时弹出工具栏',
-    '上端でツールバーを表示',
-    '위쪽 가장자리에서 도구 모음 표시',
+  rtShelfAt: ['Book {n} of {m}', '第 {n} / {m} 本', '{m} 冊中 {n} 冊目', '{m}권 중 {n}번째'],
+  rtNoDoc: [
+    'No document to open yet',
+    '还没有可打开的文档',
+    '開ける文書がまだありません',
+    '아직 열 수 있는 문서가 없습니다',
   ],
 });
-export const DWELL = 120,
-  LEAVE = 450;
-export const bar = byId('bar'),
-  toolbar = byId('toolbar'),
-  tab = byId('tab'),
-  heading = byId('barTitle');
-const row = q('.bar-tools', bar);
-const flow: HTMLElement[] = [...row.children] as HTMLElement[];
-const isTool = (el: Node): el is HTMLElement => el instanceof HTMLElement && el.classList.contains('tb');
-const keyOf = (el: HTMLElement): string | undefined => el.dataset.act ?? el.dataset.id;
-export const COLLAPSE = [
-  'github',
-  'help',
-  'clone',
-  'files',
-  'folder',
-  'fit',
-  'sort',
-  'refresh',
-  'shelfmarks',
-  'preview',
-  'full',
-];
-const TB_W = 40,
-  GAP = 2,
-  SEP_W = 9 + GAP;
-const moreBtn = make('button', 'tb bar-more'),
-  morePanel = make('div', 'bar-more-pop');
-moreBtn.dataset.id = 'more';
-{
-  const label = make('span', '', t('more'));
-  label.dataset.t = 'more';
-  moreBtn.append(icon('more'), label);
-}
-bar.append(morePanel);
-const moreH = morePop(moreBtn, morePanel);
-export function addToolButton({
-  act,
-  icon: name,
-  label,
-  before,
-  after,
-  pressed = false,
-}: ToolButtonOptions): HTMLButtonElement {
-  const b = make('button', 'tb'),
-    text = make('span', '', t(label));
-  b.dataset.act = act;
-  if (pressed) b.setAttribute('aria-pressed', 'false');
-  text.dataset.t = label;
-  b.append(icon(name), text);
-  const ref = q(`[data-act="${before ?? after}"]`, bar);
-  if (before) ref.before(b);
-  else ref.after(b);
-  flow.splice(flow.indexOf(ref) + (before ? 0 : 1), 0, b);
-  layout();
-  return b;
-}
-let placed = '';
-function layout(): void {
-  if (bar.hidden || !row.clientWidth) return;
-  const live = flow.filter((el) => isTool(el) && !el.hidden),
-    order = COLLAPSE.map((k) => live.findIndex((el) => keyOf(el) === k)).filter((i) => i >= 0),
-    seps = flow.filter((el): boolean => !isTool(el)),
-    groups: HTMLElement[][] = [[]];
-  for (const el of flow) {
-    if (!isTool(el)) groups.push([]);
-    else if (!el.hidden) groups.at(-1)!.push(el);
+const shelfEl = shelf,
+  TINT = 'mv2:view:tint',
+  BODY: Record<PageId, string> = {
+    library: '#books',
+    reader: '#reader .strip',
+    player: '.deck-stage',
+    text: '.dr-stage',
+    marks: '.overview[open] > .ov-scroll',
+    thumbs: '.overview[open] > .ov-scroll',
+  };
+const OWNER: Record<string, readonly PageId[]> = {
+  shelf: ['library'],
+  deckLayer: ['player'],
+  docReader: ['text'],
+  shelfmarks: ['reader', 'player', 'text'],
+  preview: ['reader', 'player', 'text'],
+};
+function wear(page: PageId): void {
+  for (const el of document.body.children) {
+    if (
+      !(el instanceof HTMLElement) ||
+      !el.matches('#shelf,#deckLayer,#docReader,#reader,#empty,#emptyNote,#hud,#preview,#shelfmarks,#foldNote')
+    )
+      continue;
+    const away = !(OWNER[el.id] ?? ['reader']).includes(page);
+    if (away ? el.inert : !el.classList.contains('page-away')) continue;
+    el.inert = away;
+    el.classList.toggle('page-away', away);
   }
-  const kept = (out: Set<number>, x: HTMLElement[]) => x.filter((el) => !out.has(live.indexOf(el))),
-    sepCount = (out: Set<number>) => Math.max(0, groups.filter((x) => kept(out, x).length).length - 1),
-    solve = (out: Set<number>) =>
-      overflow({
-        widths: live.map(() => TB_W),
-        order,
-        avail: row.clientWidth - sepCount(out) * SEP_W,
-        gap: GAP,
-        more: TB_W,
-      });
-  let out = new Set<number>();
-  for (let n = 0; n < 5; n++) {
-    const next = solve(out);
-    if (next.size === out.size && [...next].every((i) => out.has(i))) break;
-    out = next;
-  }
-  const place = () => {
-    const sig = flow
-      .map((el) => (!isTool(el) ? '|' : el.hidden ? 'h' : out.has(live.indexOf(el)) ? 'c' : 'v'))
-      .join('');
-    if (sig === placed) return;
-    placed = sig;
-    let any = false;
-    groups.forEach((x, i) => {
-      const has = kept(out, x).length > 0;
-      if (i) seps[i - 1].hidden = !(any && has);
-      any ||= has;
-    });
-    const focus =
-      bar.contains(document.activeElement) && document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    row.replaceChildren(
-      ...flow.filter((el) => !isTool(el) || !out.has(live.indexOf(el))),
-      ...(out.size ? [moreBtn] : []),
+}
+const leaf = (page: Page): string => {
+  const full = shownName(page);
+  return stem(full.slice(full.lastIndexOf('/') + 1));
+};
+let focused: ReadFocus | null = null;
+function look(ctx: Ctx, page: MainPage): PageLook | null {
+  if (page === 'library') {
+    const book = ctx.current,
+      list = ctx.readingList(),
+      n = book ? list.indexOf(book) + 1 : 0;
+    return (
+      book && {
+        book,
+        ratio: n ? n / list.length : null,
+        name: title(book),
+        place: n ? fmt('rtShelfAt', { n, m: list.length }) : '',
+      }
     );
-    morePanel.replaceChildren(...flow.filter((el) => isTool(el) && out.has(live.indexOf(el))));
-    if (!out.size) moreH.hide();
-    if (focus?.isConnected) focus.focus({ preventScroll: true });
-  };
-  place();
-  for (const k of order) {
-    if (row.scrollWidth <= row.clientWidth) break;
-    if (!out.has(k)) {
-      out.add(k);
-      place();
-    }
   }
-}
-let barTimer: ReturnType<typeof setTimeout> | undefined;
-export function showBar(open: boolean): void {
-  clearTimeout(barTimer);
-  fade(bar, open);
-  if (!open) moreH.hide();
-  toolbar.classList.toggle('open', open);
-  tab.setAttribute('aria-expanded', String(open));
-  if (open) updateProgress();
-}
-export function bindBar(): void {
-  tab.onclick = () => {
-    const keyboard = document.activeElement === tab;
-    showBar(true);
-    if (keyboard) bar.querySelector<HTMLElement>('.tb:not([hidden])')?.focus();
+  if (page === 'reader') {
+    const book = ctx.current;
+    return (
+      book && {
+        book,
+        page: focused?.book === book ? book.pages[focused.i] : null,
+        ratio: reading.ratio,
+        name: title(book),
+        place: reading.text,
+      }
+    );
+  }
+  if (page === 'player') {
+    const queue = ctx.media?.queue;
+    if (!queue) return null;
+    const track = queue.track(),
+      item = track ?? lastTrack(ctx),
+      el = track && ctx.media.track(),
+      total = el ? ctx.player.api.duration(el) : null,
+      now = el && total ? ctx.player.api.time(el) : 0;
+    if (!item) return null;
+    return {
+      book: item.book,
+      page: item.page,
+      ratio: total ? now / total : null,
+      name: leaf(item.page),
+      place: total ? `${clock(now)} / ${clock(total)}` : '',
+      live: queue.playing(),
+    };
+  }
+  const now = ctx.doc?.current,
+    book = now && ctx.books.get(now.book),
+    doc = now && book ? { book, page: book.pages[pageNumber(book, now.page)] } : lastDoc(ctx),
+    at = ctx.doc?.position;
+  if (!doc?.page) return null;
+  const here = at?.page === doc.page.name && at.book === doc.book.id ? at : null;
+  return {
+    book: doc.book,
+    page: doc.page,
+    ratio: here?.ratio ?? null,
+    name: leaf(doc.page),
+    place: here?.text,
   };
-  toolbar.onpointerenter = (e) => {
-    clearTimeout(barTimer);
-    if (e.pointerType === 'mouse' && !showing(bar)) showBar(true);
-  };
-  toolbar.onpointerleave = () => {
-    clearTimeout(barTimer);
-    if (!toolbar.querySelector(':focus-visible')) barTimer = setTimeout(() => showBar(false), 450);
-  };
-  (toolbar as ToolbarFocusOut).onfocusout = () =>
-    queueMicrotask(() => {
-      if (!toolbar.contains(document.activeElement) && !toolbar.matches(':hover')) showBar(false);
-    });
 }
-type ToolbarFocusOut = HTMLElement & { onfocusout?: () => void };
-function cloneWindow(ctx: Ctx): void {
-  ctx.flush();
-  ctx.prefs.save();
-  ctx.host.windows.openCopy();
-}
-export function install(ctx: Ctx): void {
-  ctx.actions.clone = () => cloneWindow(ctx);
-  const tips = () => {
-    for (const el of qa('.tb', bar)) el.title = el.querySelector('span')?.textContent ?? '';
-  };
-  tips();
-  new ResizeObserver(layout).observe(row);
-  new MutationObserver((list) => {
-    if (list.some((m) => isTool(m.target))) layout();
-  }).observe(bar, { attributes: true, attributeFilter: ['hidden'], subtree: true });
-  const topInset = cachedInset(() => tab.getBoundingClientRect().top - 8);
-  const sides = [$('panel'), $('shelfmarks')];
-  const overSide = (x: number): boolean =>
-    sides.some((el) => {
-      if (!el || el.hidden) return false;
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && x >= r.left && x <= r.right;
-    });
-  let auto = false;
-  const leaving = leaveWatch({
-    leave: LEAVE,
-    inside: (e) => e.target instanceof Node && toolbar.contains(e.target),
-    idle: () => !toolbar.matches(':hover') && !toolbar.querySelector(':focus-visible'),
-    close: () => showBar(false),
-  });
-  const { stay } = leaving;
-  new MutationObserver(() => {
-    if (bar.hidden) {
-      auto = false;
-      stay();
-    } else layout();
-  }).observe(bar, { attributes: true, attributeFilter: ['hidden'] });
 
-  edgeReveal(ctx, {
-    side: 'top',
-    dwell: DWELL,
-    allow: () => bar.hidden && !openDialog() && ctx.get('edgeTop', true),
-    near: (e) => atEdge('top', e, topInset()) && !overSide(e.clientX),
-    open() {
-      showBar(true);
-      auto = true;
+function leave(ctx: Ctx): void {
+  if (ctx.transport.running) {
+    ctx.media.run.handover();
+    ctx.transport.stop();
+  }
+  ctx.flush();
+  ctx.view.pause();
+}
+
+export function createToolbar(ctx: Ctx) {
+  const keys = keyRow([{ id: 'fit', el: toolButton('fit', 'fit', { act: 'fit' }), tier: 1 }], {
+    ctx,
+    page: 'reader',
+    collapse: [],
+  });
+  let over: { page: PageId; sheet: SheetPage } | null = null;
+  const route = createRoute({
+    current: () =>
+      over?.sheet.live()
+        ? over.page
+        : shelfEl.open
+          ? 'library'
+          : ctx.doc?.on
+            ? 'text'
+            : ctx.deck?.on
+              ? 'player'
+              : 'reader',
+    look: (page) => look(ctx, page),
+    cover: (book, page) => ctx.pic.find(book, page).then((pic) => pic?.url ?? null),
+    draw: (box, book, page) => ctx.pic.show(box, book, page),
+    drop: (box) => ctx.pic.drop(box),
+    can: (page, base) =>
+      page === 'marks' || page === 'thumbs'
+        ? !!ctx.started && !!ctx.overview?.[page].can()
+        : page === 'text' && ctx.doc && !ctx.doc.on
+          ? !!lastDoc(ctx)
+          : true,
+    go(page, base) {
+      if (ctx.route.current() === 'reader') leave(ctx);
+      wear(page);
+      queueMicrotask(() => wear(ctx.route.current()));
+      over?.sheet.close();
+      over = null;
+      if (page === 'marks' || page === 'thumbs') {
+        const sheet = ctx.overview![page];
+        over = { page, sheet };
+        return sheet.open();
+      }
+      if (page === 'library') return ctx.actions.shelf();
+      const doc = page === 'text' && !ctx.doc.on ? lastDoc(ctx) : null;
+      if (doc) return ctx.doc.open(doc.book, pageNumber(doc.book, doc.page.name));
+      if (shelfEl.open) shelfEl.close();
+      if (page !== 'text' && ctx.doc.on) ctx.doc.exit();
+      if (page === 'reader') {
+        if (ctx.deck.on) ctx.deck.exit();
+      } else if (page === 'player') {
+        ctx.deck.enter();
+      } else if (!ctx.doc.on) say(t('rtNoDoc'));
     },
   });
-  document.addEventListener('pointermove', (e) => {
-    if (auto && !bar.hidden && e.pointerType === 'mouse') leaving.watch(e);
+  const view = topBar({
+    root: $('toolbar') as HTMLElement,
+    route,
+    globals: GLOBAL_TOOLS.map(([act, name, label]) => toolButton(name, label, { act })),
+    opened: () => updateProgress(),
+    ids: {
+      bar: 'bar',
+      heading: 'barTitle',
+      name: 'bookTitle',
+      meta: 'bookMeta',
+    },
   });
-  const openShelf = () => ctx.actions.shelf?.();
-  heading.addEventListener('click', openShelf);
-  heading.addEventListener('keydown', (e) => {
-    if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat) return;
-    e.preventDefault();
-    e.stopPropagation();
-    openShelf();
+  ctx.route = route;
+  ctx.topBar = view;
+  ctx.bottomBar = bottomBar(ctx);
+  return { view, keys };
+}
+
+export function install(ctx: Ctx, { view, keys }: ReturnType<typeof createToolbar>): void {
+  const { bar } = view,
+    { route } = ctx;
+  ctx.actions.clone = () => {
+    const doc = ctx.doc.current,
+      track = ctx.media.queue.track();
+    if (shelfEl.open) ctx.openWindow({ clone: true, openShelf: { view: ctx.shelfView(), scope: ctx.get('libScope') } });
+    else if (doc) ctx.openWindow({ clone: true, book: doc.book, doc: { page: doc.page, at: doc.at } });
+    else if (ctx.deck.on)
+      ctx.openWindow({
+        clone: true,
+        deck: track ? { book: track.book.id, page: track.page.name, t: ctx.media.track()?.el.currentTime } : {},
+      });
+    else ctx.openWindow({ clone: true });
+  };
+  view.tips();
+  view.bind({ hover: () => !ctx.get('gestureTop') });
+  const topPin = (page: PageId): boolean => ctx.get(EDGE_PREFS[page].top) === true;
+  const applyPin = (keep?: boolean): void => {
+    for (const page of Object.keys(EDGE_PREFS) as PageId[]) pinClass('top', page, edgeDocked(ctx, page, 'top'));
+    view.pin(edgeDocked(ctx, route.current(), 'top'), keep);
+  };
+  const refit = () => ctx.started && applyPin();
+  addEventListener('resize', refit);
+  document.addEventListener('fullscreenchange', refit);
+  for (const page of Object.keys(EDGE_PREFS) as PageId[]) {
+    if (page !== 'thumbs') ctx.prefs.add(EDGE_PREFS[page].top, false);
+    if (page === 'marks') ctx.prefs.add(EDGE_PREFS[page].bottom, false);
+    registerEdge(page, 'top', {
+      pinned: () => topPin(page),
+      pin(on) {
+        ctx.put(EDGE_PREFS[page].top, on);
+        applyPin();
+        edgesChanged();
+      },
+    });
+  }
+  onCloneWindow(() => ctx.actions.clone());
+  onNewWindow((target) => {
+    const page = target.closest<HTMLElement>('.rt-btn')?.dataset.page;
+    if (!page || !bar.contains(target)) return null;
+    const el = target.closest('.rt-btn')!;
+    if (page === 'library') return { el, kind: 'window', run: () => ctx.openWindow({ openShelf: {} }) };
+    if (page === 'player') return { el, kind: 'deck', run: () => ctx.openWindow({ deck: {} }) };
+    if (page === 'text') {
+      const doc = lastDoc(ctx);
+      if (doc)
+        return { el, kind: 'window', run: () => ctx.openWindow({ book: doc.book.id, doc: { page: doc.page.name } }) };
+    }
+    if (page === 'reader') return { el, kind: 'window', run: () => ctx.openWindow() };
+    if ((page === 'marks' || page === 'thumbs') && ['library', 'reader'].includes(route.base()))
+      return { el, kind: 'window', run: () => ctx.openWindow({ openOverview: page }) };
+    return null;
   });
-  ctx.on('lang', tips);
-  const refresh = q('.tb[data-act="refresh"]', bar);
+  for (const event of ['docList', 'books', 'reading', 'shelves'] as const) ctx.on(event, () => route.touch());
+  ctx.on('lang', () => {
+    view.tips();
+    view.paintRoute();
+  });
   const virt: HTMLElement = virtMark('bar-virt');
   virt.hidden = true;
-  byId('bookTitle').before(virt);
-  ctx.on('select', (book) => {
-    refresh.hidden = isVirtual(book);
-    virt.hidden = !isVirtual(book);
-    byId('bookTitle').classList.toggle('virt-name', isVirtual(book));
+  view.name.before(virt);
+  const { session } = storage();
+  let tinted: Book | null | undefined,
+    read: string | null | undefined,
+    heard: Page | null = null;
+  function shade(): void {
+    const book = tinted;
+    void (book ? route.cover(book) : Promise.resolve(null)).then((url) => {
+      if (book === tinted) ambient(url);
+    });
+  }
+  function tint(book: Book | null): void {
+    if (book === tinted) return;
+    tinted = book;
+    session.set(TINT, book?.id ?? '');
+    shade();
+  }
+  route.watch((page, cover) => {
+    if (cover) return void (cover === tinted && shade());
+    if (!page && !read && route.current() === 'text') tint(route.look('text')?.book ?? null);
   });
-  toggle(ctx, { id: 'edgeTop', group: 'edge', label: 'tbEdgeTop' });
+  route.on((page) => {
+    const kept = tinted === undefined && ctx.books.get(session.get(TINT) ?? '');
+    if (read === undefined) read = readingId(ctx);
+    if (tinted) return;
+    const base = route.base(),
+      now = route.look(base);
+    tint(kept || (base === 'player' ? artBook(now?.book, now?.page) : (now?.book ?? null)));
+  });
+  ctx.on('media', (key) => {
+    if (key !== 'track' && key !== 'state') return;
+    const track = ctx.media.queue.track();
+    if (!track || track.page === heard || !(heard || track.playing)) return;
+    heard = track.page;
+    if (ctx.deck.on && !shelfEl.open) tint(artBook(track.book, track.page));
+  });
+  function paintDeck(): void {
+    const tr = ctx.media.queue.track(),
+      full = tr ? shownName(tr.page) : '';
+    view.name.textContent = tr ? leaf(tr.page) : t('deckPanel');
+    view.name.dataset.tip = view.heading.dataset.tip = full || t('deckPanel');
+    view.meta.textContent = tr ? title(tr.book) : '';
+  }
+  function paintIdentity(): void {
+    if (shelfEl.open) {
+      const tab = shelfEl.querySelector<HTMLElement>('[aria-selected=true]');
+      view.name.textContent =
+        view.heading.dataset.tip =
+        view.name.dataset.tip =
+          tab?.textContent?.trim() || t('rtLibrary');
+      view.meta.textContent = $('shelfCount')?.textContent ?? '';
+      return;
+    }
+    if (ctx.deck.on) return paintDeck();
+    toolsState();
+    updateProgress();
+  }
+  ctx.on('select', (book) => {
+    virt.hidden = !isVirtual(book);
+    view.name.classList.toggle('virt-name', isVirtual(book));
+    route.sync();
+    if ((book?.id ?? null) !== read || !tinted) tint(book);
+    read = book?.id ?? null;
+    route.touch();
+    edgeRefresh();
+  });
+  ctx.on('cover', (book) => route.touch(undefined, book));
+  ctx.on('media', (key) => {
+    if (key === 'deck') {
+      route.sync();
+      paintIdentity();
+    } else if (key === 'track' && ctx.deck.on && !shelfEl.open) paintDeck();
+    if (key === 'track' || key === 'time' || key === 'state' || key === 'deck') route.touch('player');
+    if (key === 'focus') {
+      focused = ctx.media.focus();
+      route.touch('reader');
+    }
+  });
+  ctx.on('shelfview', paintIdentity);
+  new MutationObserver(() => {
+    if (shelfEl.open) paintIdentity();
+  }).observe($('shelfCount')!, { childList: true });
+  new MutationObserver(() => route.sync()).observe(shelfEl, { attributes: true, attributeFilter: ['open'] });
+  let last = route.current();
+  route.on((page) => {
+    const from = last,
+      at = route.pages.indexOf(from),
+      reading = page === 'reader';
+    last = page;
+    if (!reading) leave(ctx);
+    if (page !== 'text') ctx.doc.stop();
+    wear(page);
+    const moved = ctx.started && from !== page;
+    applyPin(moved);
+    ctx.bottomBar.turn(page, moved);
+    if (reading) ctx.view.resume();
+    if (ctx.started) {
+      const moving = document.querySelector<HTMLElement>(BODY[page]);
+      moving
+        ?.getAnimations()
+        .filter((a) => a.id === 'page')
+        .forEach((a) => a.cancel());
+      if (moving && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const style = getComputedStyle(moving);
+        moving.animate(
+          [
+            { transform: `translateX(${at < 0 ? 0 : Math.sign(at - route.pages.indexOf(page)) * 2}%)`, opacity: 0.3 },
+            { transform: 'none', opacity: 1 },
+          ],
+          {
+            id: 'page',
+            duration: parseFloat(style.getPropertyValue('--dur')),
+            easing: style.getPropertyValue('--ease').trim(),
+          },
+        );
+      }
+    }
+    if (reading && document.activeElement === document.body) ctx.main.focus({ preventScroll: true });
+    paintIdentity();
+    edgePage(moved ? from : undefined);
+  });
+  const TURN: Record<string, boolean | undefined> = { z: false, '[': false, '{': false, x: true, ']': true, '}': true };
+  addEventListener('keydown', (e) => {
+    const target = e.target instanceof Element ? e.target : null,
+      overview = TURN[e.key.toLowerCase()];
+    if (overview === undefined || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || !ctx.started) return;
+    if (isTyping(target) || target?.closest('[popover]') || document.querySelector('dialog:modal')) return;
+    e.preventDefault();
+    if (!e.repeat) route.turn(overview, e.shiftKey ? -1 : 1);
+  });
 }

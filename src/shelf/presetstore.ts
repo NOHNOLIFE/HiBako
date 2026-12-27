@@ -11,7 +11,7 @@ export interface PresetStore<T extends PresetItem> {
   setCurrent(id: string | null): void;
   save(change: (list: T[]) => void): void;
   reload(): void;
-  watch(after: () => void): void;
+  watch(after: (prev: T | undefined) => void): void;
 }
 type RawRecord = Record<string, unknown>;
 type PresetListKey = { [K in UserDataKey]: UserDataSchema[K] extends PresetItem[] ? K : never }[UserDataKey];
@@ -68,8 +68,9 @@ export function presetStore<K extends PresetListKey, CK extends PresetCurrentKey
     watch(after) {
       ctx.on('storage', (k) => {
         if (k !== key) return;
+        const prev = cur ? list.find((p) => p.id === cur) : undefined;
         store.reload();
-        after();
+        after(prev);
       });
     },
   };

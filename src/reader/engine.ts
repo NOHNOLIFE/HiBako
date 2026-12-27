@@ -2,16 +2,29 @@ import type { Ctx } from '../types/ctx.ts';
 import type { Book, Page } from '../types/model.ts';
 import type { PlayMode } from '../types/prefs.ts';
 import type { MediaRun, Walker } from './autoscroll.ts';
-import { scrollSpeed, MAX_DT, pageInterval, pagePlan, pageAfter, nextBook, WAIT } from '../core/engine.ts';
+import {
+  scrollSpeed,
+  travel,
+  MAX_DT,
+  pageInterval,
+  restTime,
+  pageAction,
+  pageAfter,
+  ReadingProgress,
+  WAIT,
+} from '../core/engine.ts';
+import { planBook } from '../core/reading.ts';
 import { pageKind, pageList } from '../core/model.ts';
 import { stop as stopFling } from '../ui/dragscroll.ts';
-import { walker, docks } from './autoscroll.ts';
-import { say } from '../ui/dom.ts';
+import { walker, observe } from './autoscroll.ts';
+import { navigating } from './keys.ts';
+import { panning } from './pan.ts';
 
 interface SinglePlaying {
   i: number;
   page: Page;
   since: number;
+  sample?: number;
 }
 
 export function install(ctx: Ctx): void {
@@ -21,19 +34,23 @@ export function install(ctx: Ctx): void {
     frame = 0,
     prev: number | null = null,
     own: Book | null = null,
-    idle = 0,
-    lastY: number | null = null,
+    progress = new ReadingProgress(),
+    waiting = 0,
     flat: boolean | null = null,
     cur: number | null = null,
     elapsed = 0,
     playing: SinglePlaying | null = null;
-  const skip = new Set<number>();
-
-  const isImage = (pg: Page): boolean => pageKind(pg) === 'image';
+  const crossPlan = (list: Book[], book: Book) =>
+    planBook(list, book, 1, (b) => (fits(b) ? b : null), { order: (l) => ctx.shelves.order(l), includeCurrent: true });
   const fits = (book: Book | null | undefined): boolean => !!book?.pages.length && ctx.fold.fits(book);
 
   function tick(now: number): void {
+    step(now);
+    if (!mode) return;
+    cancelAnimationFrame(frame);
     frame = requestAnimationFrame(tick);
+  }
+  function step(now: number): void {
     const dt = prev == null ? 0 : now - prev;
     prev = now;
     const book = ctx.current;
@@ -43,67 +60,89 @@ export function install(ctx: Ctx): void {
       if (flat != null) {
         if (single) walk.halt();
         walk.reset();
+        playing = null;
+        progress = new ReadingProgress();
       }
       flat = single;
       cur = null;
       elapsed = 0;
     }
-    if (single) return paged(dt, book);
-    const y = ctx.view.top;
-    if (lastY != null && Math.abs(y - lastY) > 0.5) idle = 0;
-    lastY = y;
-    if (walk.playing) idle = 0;
+    if (ctx.view.activity == null || navigating() || panning()) return;
+    if (single) return paged(now, dt, book);
     walk.tick(now);
   }
-  function paged(dt: number, book: Book): void {
-    const i = ctx.single.index();
-    if (i < 0) return;
-    if (playing && i === playing.i) return watchPage(book);
-    playing = null;
-    if (cur !== i) return arrive(book, i, cur == null);
-    elapsed += Math.min(MAX_DT, Math.max(0, dt));
-    if (elapsed >= pageInterval(ctx.transport.scrollRate)) advance(book);
+  function action(book: Book, i: number) {
+    const page = book.pages[i];
+    return pageAction(mode ?? 'mixed', pageKind(page) === 'image', M().playable(page), ctx.fold.hidden(i, book));
   }
-  function arrive(book: Book, i: number, auto: boolean): void {
-    cur = i;
-    elapsed = 0;
-    const kind = pagePlan({ n: book.pages.length, ...planOf(book) })[i];
-    if (kind === 'play' && !(auto && skip.has(i))) return playPage(book, i);
-    if (!kind && auto) advance(book);
+  function paged(now: number, dt: number, book: Book): void {
+    const i = ctx.single.index();
+    if (i < 0) return ended(book);
+    if (playing && i === playing.i && playing.page === book.pages[i]) return watchPage(book, now);
+    playing = null;
+    if (cur !== i) {
+      const auto = cur == null,
+        kind = action(book, i);
+      cur = i;
+      elapsed = waiting = 0;
+      if (kind === 'play') return playPage(book, i);
+      if (!kind && auto) advance(book);
+      return;
+    }
+    const kind = pageKind(book.pages[i]),
+      image = kind === 'image',
+      state = ctx.view.display(i),
+      step = Math.min(MAX_DT, Math.max(0, dt));
+    if (state === 'wait') {
+      waiting += step;
+      if (waiting >= WAIT) advance(book);
+      return;
+    }
+    if (state === 'failed') return advance(book);
+    elapsed += step * ctx.transport.boost;
+    const rate = ctx.transport.scrollRate;
+    const local = ctx.view.local(i);
+    if (local && local.left > 0) {
+      if (step) ctx.view.pan(i, travel(scrollSpeed(ctx.transport.speed('scroll')), step) * local.dir);
+      elapsed = 0;
+      return;
+    }
+    if (elapsed < (image || mode !== 'mixed' ? pageInterval(rate) : restTime(rate) * ctx.view.groupSize(i))) return;
+    if ((image || kind === 'doc') && action(book, i) === 'show') progress.note('display');
+    advance(book);
   }
   function advance(book: Book): void {
-    const r = pageAfter(pagePlan({ n: book.pages.length, ...planOf(book) }), cur ?? -1);
+    let last = ctx.view.groupEnd(cur ?? -1);
+    if (cur != null) {
+      for (let i = cur + 1; i <= last; i++) {
+        if (!ctx.fold.hidden(i, book) && ctx.view.local(i)) {
+          last = i - 1;
+          break;
+        }
+      }
+    }
+    const r = pageAfter(book.pages.length, last, (i) => action(book, i));
     if (r.type === 'end') return ended(book);
-    idle = 0;
     ctx.single.go(r.i);
     cur = r.i;
-    elapsed = 0;
+    elapsed = waiting = 0;
     if (r.type === 'play') playPage(book, r.i);
-  }
-  function planOf(book: Book): { stops: Set<number>; away: Set<number> } {
-    const ok = docks(ctx, book, mode ?? undefined),
-      stops = new Set<number>(),
-      away = new Set<number>();
-    book.pages.forEach((pg, i) => {
-      if (ok(i)) stops.add(i);
-      else if (mode === 'comic' ? !isImage(pg) : mode === 'media') away.add(i);
-    });
-    return { stops, away };
   }
   function playPage(book: Book, i: number): void {
     playing = { i, page: book.pages[i], since: performance.now() };
     M().play(playing.page, 'scroll', true);
   }
-  function watchPage(book: Book): void {
+  function watchPage(book: Book, now: number): void {
     if (!playing) return;
-    const s = M().state(playing.page) ?? 'away';
-    if (s === 'playing' || (s === 'wait' && performance.now() - playing.since < WAIT)) return;
+    const s = observe(ctx, playing, now);
     if (s === 'paused') return finish();
+    progress.note(s === 'away' ? 'skip' : s);
+    if (s === 'play' || s === 'wait') return;
     if (s === 'done' && ctx.transport.loop === 'file') {
-      playing.since = performance.now();
+      playing.since = now;
+      playing.sample = undefined;
       return M().play(playing.page, 'scroll');
     }
-    skip.add(playing.i);
     cur = playing.i;
     playing = null;
     advance(book);
@@ -112,43 +151,42 @@ export function install(ctx: Ctx): void {
     if (!book || !walk) return finish();
     const tr = ctx.transport,
       cross = tr.loop === 'books';
-    if (++idle > 2 + (cross ? ctx.readingList(book).length : 0)) return finish();
+    const list = cross ? ctx.readingList(book) : [];
+    if (progress.exhausted(list.length)) return finish();
     if (!cross) return restart();
-    const list = ctx.readingList(book),
-      to = nextBook(list, book, true, fits);
+    const to = crossPlan(list, book);
     if ((!to || to === book) && ctx.fold.on && list.some((b) => b !== book)) {
-      say(ctx.fold.text('none'));
+      ctx.fold.none();
       return finish();
     }
     if (!to) return finish();
     if (to === book) return restart();
     own = to;
-    skip.clear();
+    const owner = walk;
     walk.reset();
     ctx.select(to, { auto: true });
     queueMicrotask(() => {
-      if (ctx.current !== to || !mode) return;
+      if (ctx.current !== to || !mode || walk !== owner) return;
       if (ctx.single.active) firstPage();
       else if (mode === 'media') walk?.first(true);
-      else ctx.motion.to(0, { owner: 'auto', instant: true });
+      else walk?.top(true);
     });
   }
   function firstPage(): void {
     const book = ctx.current;
     if (!book) return;
-    const r = pageAfter(pagePlan({ n: book.pages.length, ...planOf(book) }), -1);
+    const r = pageAfter(book.pages.length, -1, (i) => action(book, i));
     cur = null;
     ctx.single.go(r.type === 'end' ? 0 : r.i);
   }
   function restart(): void {
-    skip.clear();
     stopFling();
     cur = null;
     if (ctx.single.active) return firstPage();
     if (!walk) return;
     walk.reset();
     if (mode === 'media') walk.first();
-    else walk.go(0);
+    else walk.top();
   }
 
   function begin(name: PlayMode): boolean {
@@ -156,7 +194,7 @@ export function install(ctx: Ctx): void {
     if (!book?.pages.length) return false;
     const was = mode;
     mode = name;
-    if (!fits(book) && !(ctx.transport.loop === 'books' && nextBook(ctx.readingList(book), book, true, fits))) {
+    if (!fits(book) && !(ctx.transport.loop === 'books' && crossPlan(ctx.readingList(book), book))) {
       mode = was;
       return false;
     }
@@ -164,21 +202,19 @@ export function install(ctx: Ctx): void {
     stopFling();
     walk?.halt();
     prev = null;
-    idle = 0;
-    lastY = null;
+    progress = new ReadingProgress();
     playing = null;
     flat = null;
     cur = null;
     walk = walker(ctx, {
-      dir: 1,
-      auto: true,
-      speed: (H) => scrollSpeed(ctx.transport.scrollRate, H),
       ended: () => ended(ctx.current),
       stopped: finish,
+      progress: (event) => progress.note(event),
     });
     if (name !== 'comic' && !ctx.single.active) {
       const page = M().first();
       if (page) walk.hold(pageList(book).indexOf(page));
+      else walk.stay();
     }
     frame = requestAnimationFrame(tick);
     return true;
@@ -189,6 +225,7 @@ export function install(ctx: Ctx): void {
     if (walk?.playing || playing) M().pause();
     walk?.halt();
     mode = null;
+    own = null;
     playing = null;
   }
   function finish(): void {
@@ -200,7 +237,7 @@ export function install(ctx: Ctx): void {
     ctx.transport.drive(name, { start: () => begin(name), stop: halt });
   ctx.engine = {
     ended(page) {
-      if (mode && !ctx.single.active) walk?.ended(page);
+      if (mode && !ctx.single.active && ctx.view.activity != null) walk?.ended(page);
     },
     goto(i) {
       if (!mode) return;
@@ -218,10 +255,17 @@ export function install(ctx: Ctx): void {
     own = null;
     playing = null;
     cur = null;
-    skip.clear();
+    progress = new ReadingProgress();
     walk?.halt();
     walk?.reset();
     if (!fits(book)) finish();
+  });
+  for (const event of ['reading', 'shelves'] as const)
+    ctx.on(event, () => {
+      if (mode) progress = new ReadingProgress();
+    });
+  ctx.on('transport', (key) => {
+    if (mode && key === 'loop') progress = new ReadingProgress();
   });
   document.addEventListener('visibilitychange', () => {
     prev = null;

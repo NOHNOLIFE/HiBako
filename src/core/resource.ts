@@ -21,17 +21,33 @@ function infoOf(file: File): ResourceInfo {
 }
 export const statOf = (file: File): FileStat => ({ size: file.size, lastModified: file.lastModified });
 
-export function mediaResource(file: File): MediaResource {
-  let url: string | null = null;
+export function mediaLease(source: MediaResource): MediaResource {
+  let closed = false;
   return {
-    ...infoOf(file),
-    url: () => (url ??= URL.createObjectURL(file)),
+    ...source,
+    url() {
+      if (closed) throw new DOMException('Media released', 'InvalidStateError');
+      return source.url();
+    },
     release() {
-      if (url === null) return;
-      URL.revokeObjectURL(url);
-      url = null;
+      if (closed) return;
+      closed = true;
+      source.release();
     },
   };
+}
+export function mediaResource(file: File): MediaResource {
+  return blobMedia(infoOf(file), file);
+}
+export function blobMedia(info: ResourceInfo, blob: Blob): MediaResource {
+  let url: string | null = null;
+  return mediaLease({
+    ...info,
+    url: () => (url ??= URL.createObjectURL(blob)),
+    release() {
+      if (url !== null) URL.revokeObjectURL(url);
+    },
+  });
 }
 export const imageResource = (file: File, _opts?: ImageOpenOptions): ImageBlobResource => ({
   ...infoOf(file),

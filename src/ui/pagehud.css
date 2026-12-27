@@ -1,0 +1,42 @@
+.mv-pagehud {
+  position: fixed;
+  z-index: var(--z-hint);
+  left: calc(var(--dockL) + (100% - var(--dock) - var(--dockL)) / 2);
+  bottom: calc(var(--cbpin) + 20px);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transform: translate(-50%, 10px);
+  pointer-events: none;
+  transition:
+    opacity 0.35s,
+    transform 0.35s var(--ease);
+}
+.mv-pagehud.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.ring {
+  width: var(--ico);
+  height: var(--ico);
+  transform: rotate(-90deg);
+}
+.ring circle {
+  fill: none;
+  stroke-width: 2.6;
+}
+.ring .track {
+  stroke: var(--line2);
+}
+.ring .fill {
+  stroke: var(--accent);
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  stroke-linecap: round;
+  transition: stroke-dashoffset var(--dur-slow);
+}

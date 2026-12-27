@@ -1,20 +1,26 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, Place } from '../types/model.ts';
+import type { Book } from '../types/model.ts';
 import type { ShelfState } from './state.ts';
 import { natural } from '../core/model.ts';
-import { readMissingTimes } from '../core/sources.ts';
-import { persistFields } from '../core/books.ts';
+import { readSortTimes, folderReady } from '../core/pagetimes.ts';
+import { requireSaved } from '../core/books.ts';
 import { extend } from '../core/lang.ts';
-import { $ as byId, say } from '../ui/dom.ts';
-import { sortItem } from '../ui/sortmenu.ts';
-import { menuKeys } from '../ui/hoverpop.ts';
-import { SORTS, byRank, arrange, lift, sorter } from './order.ts';
+import { $ as byId, say, setLabel } from '../ui/dom.ts';
+import { moreTip } from '../ui/form.ts';
+import { sortHead, sortRows } from '../ui/sortmenu.ts';
+import { anchorPop } from '../ui/placepop.ts';
+import { byRank, arrange, lift, sink, sorter } from './order.ts';
 import type { ShelfSortKind } from './order.ts';
-import { anchor } from '../ui/presetmenu.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => byId(id) as T;
 
 extend({
+  shelfConflict: [
+    'The shelf changed. Action not completed. Please try again.',
+    '书架已变更，操作未完成，请重试。',
+    '本棚が変更されたため、操作を完了できませんでした。もう一度お試しください。',
+    '책장이 변경되어 작업을 완료하지 못했습니다. 다시 시도하세요.',
+  ],
   arrangeHint: [
     'Sorts once. The order then stays as it is; books you add or move go first.',
     '只整理这一次，之后顺序保持不变；新添加、移动的书排在最前。',
@@ -28,15 +34,26 @@ extend({
     'フォルダー日時を読み込み中 {i} / {n}…',
     '폴더 시간 읽는 중 {i} / {n}…',
   ],
-  moveTop: ['Move to top', '移动到顶部', '先頭へ移動', '맨 위로 이동'],
-  toppedN: ['{n} moved to the top', '已将 {n} 本移动到顶部', '{n} 冊を先頭へ移動', '{n}권을 맨 위로 이동'],
-  movedShelfN: ['{n} moved to the shelf', '已将 {n} 本移入书架', '{n} 冊を本棚へ移動', '{n}권을 책장으로 이동'],
-  bsAddedNew: ['Date added · descending', '添加时间 · 反序', '追加日時 · 降順', '추가일 · 내림차순'],
-  bsAddedOld: ['Date added · ascending', '添加时间 · 正序', '追加日時 · 昇順', '추가일 · 오름차순'],
+  toppedN: ['{n} moved to the top', '已置顶 {n} 本', '{n} 冊を先頭へ移動', '{n}권을 맨 위로 이동'],
+  bottomedN: ['{n} moved to the bottom', '已置底 {n} 本', '{n} 冊を末尾へ移動', '{n}권을 맨 아래로 이동'],
+  movedShelfN: ['{n} moved to the shelf', '已上架 {n} 本', '{n} 冊を本棚へ移動', '{n}권을 책장으로 이동'],
+  archivedN: ['{n} archived', '已归档 {n} 本', '{n} 冊をアーカイブしました', '{n}권을 보관했습니다'],
+  unarchivedN: [
+    '{n} unarchived',
+    '已取消归档 {n} 本',
+    '{n} 冊のアーカイブを解除しました',
+    '{n}권의 보관을 해제했습니다',
+  ],
+  offShelfN: [
+    '{n} removed from the shelf',
+    '已下架 {n} 本',
+    '{n} 冊を本棚から外しました',
+    '{n}권을 책장에서 내렸습니다',
+  ],
+  byAdded: ['Date added', '添加时间', '追加日時', '추가일'],
 });
 export function install(ctx: Ctx, S: ShelfState): void {
-  const { books, t, fmt, make } = ctx;
-  const queue = <T>(fn: () => T | PromiseLike<T>) => S.queue(fn);
+  const { books, t, fmt } = ctx;
   const byName = (a: Book, b: Book) => natural(ctx.title(a), ctx.title(b));
   const inOrder = (list: Book[]) => list.sort(byRank(byName));
   ctx.orderBooks = inOrder;
@@ -45,101 +62,110 @@ export function install(ctx: Ctx, S: ShelfState): void {
       b.rank = r;
       return b;
     });
-  const saveAll = (list: Book[], keys: string[] = ['rank']) => persistFields(list, keys);
+  const saveAll = async (list: Book[], keys: string[] = ['rank']) => requireSaved(await ctx.persistFields(list, keys));
   S.lift = (list: Book[]) => setRanks(lift(inOrder([...list]), books.values()));
   S.arrangeAs = (list: Book[]) => setRanks(arrange(list));
   S.saveAll = saveAll;
+  const move = async (kind: 'front' | 'back' | 'drop', list: Book[]) =>
+    (await ctx.shelves.commit(ctx.shelves.captureTarget(), { kind, ids: list.map((b) => b.id) })) === 'saved';
   S.toTop = async (list: Book[]) => {
-    await saveAll(S.lift(list));
+    if (S.view === 'shelf') {
+      if (!(await move('front', list))) return;
+    } else {
+      await saveAll(S.lift(list));
+      S.changed();
+    }
     say(fmt('toppedN', { n: list.length }));
-    S.changed();
   };
-  S.move = async (list: Book[], place: Place) => {
-    for (const b of list) b.place = place;
-    await saveAll([...new Set([...list, ...S.lift(list)])], ['place', 'rank']);
-    say(fmt(place === 'shelf' ? 'movedShelfN' : 'movedLibraryN', { n: list.length }));
-    S.changed();
+  S.toBottom = async (list: Book[]) => {
+    if (S.view === 'shelf') {
+      if (!(await move('back', list))) return;
+    } else {
+      await saveAll(setRanks(sink(inOrder([...list]), books.values())));
+      S.changed();
+    }
+    say(fmt('bottomedN', { n: list.length }));
   };
-  async function readTimes(list: readonly Book[], active: () => boolean): Promise<void> {
-    const todo = list.filter((b) => !Number.isFinite(b.folderTime) && !ctx.expired(b));
+  S.reorder = async (list: Book[]) => {
+    if (S.view !== 'library') return;
+    await saveAll(S.arrangeAs(list));
+    S.changed('sort');
+  };
+  S.shelve = async (list: Book[]) => {
+    if (!(await move('front', list))) return;
+    say(fmt('movedShelfN', { n: list.length }));
+  };
+  S.archive = async (list: Book[], on: boolean) => {
+    await ctx.shelves.archive(list, on);
+    say(fmt(on ? 'archivedN' : 'unarchivedN', { n: list.length }));
+  };
+  S.unshelve = async (list: Book[]) => {
+    if (!(await move('drop', list))) return;
+    say(fmt('offShelfN', { n: list.length }));
+  };
+  async function readTimes(list: readonly Book[], active: () => boolean): Promise<boolean> {
+    const todo = list.filter((b) => !ctx.expired(b) && !folderReady(b));
     let i = 0;
     for (const b of todo) {
-      if (!active()) return;
+      const valid = () => active() && books.get(b.id) === b;
+      if (!valid()) return false;
+      if (folderReady(b)) continue;
       say(fmt('arrangeTimes', { i: ++i, n: todo.length }), 120000);
-      await queue(async () => {
-        if (!active() || !books.has(b.id) || Number.isFinite(b.folderTime)) return;
-        await readMissingTimes(b, () => active() && books.has(b.id));
-        if (!active() || !books.has(b.id)) return;
-        let time = -Infinity;
-        for (const p of b.pages) {
-          const lm = p.lastModified;
-          if (lm != null && Number.isFinite(lm) && lm > time) time = lm;
-        }
-        if (time > -Infinity) {
-          b.folderTime = time;
-          await ctx.persist(b);
-        }
-      });
+      if (!(await readSortTimes(b, b.pages, { stat: ctx.resolver.stat, active: valid }, true))) return false;
     }
+    return active();
   }
   ctx.readFolderTimes = readTimes;
   const target = (): Book[] => (S.picking() ? S.pickedBooks() : [...S.shown]);
   let job = 0;
   async function arrangeBy(kind: ShelfSortKind): Promise<void> {
     const id = ++job,
-      picked = target();
-    if (!(SORTS as readonly string[]).includes(kind) || picked.length < 2) return;
-    if (kind.startsWith('folder')) await readTimes(picked, () => id === job);
-    if (id !== job) return;
-    const list = picked.map((b) => books.get(b.id)).filter((b): b is Book => !!b);
-    await saveAll(S.arrangeAs([...list].sort(sorter(kind, byName))));
+      view = S.view,
+      scope = S.scope,
+      shelf = ctx.shelves.captureTarget(),
+      picked = target(),
+      active = () => id === job && S.view === view && S.scope === scope && ctx.shelves.matches(shelf);
+    if (picked.length < 2) return;
+    if (kind.startsWith('folder') && !(await readTimes(picked, active))) return;
+    const now = target();
+    if (!active() || now.length !== picked.length || picked.some((b, i) => now[i] !== b || books.get(b.id) !== b))
+      return;
+    const list = picked.map((b) => books.get(b.id)).filter((b): b is Book => !!b),
+      sorted = [...list].sort(sorter(kind, byName));
+    if (view === 'shelf') {
+      if ((await ctx.shelves.commit(shelf, { kind: 'arrange', ids: sorted.map((b) => b.id) })) !== 'saved') return;
+    } else {
+      await saveAll(S.arrangeAs(sorted));
+      S.changed('sort');
+    }
     say(fmt('arranged', { n: list.length }));
-    S.changed('sort');
   }
-  const sortLabel: Record<ShelfSortKind, string> = {
-      addedNew: 'bsAddedNew',
-      addedOld: 'bsAddedOld',
-      folderNew: 'bsFolderNew',
-      folderOld: 'bsFolderOld',
-      nameAsc: 'bsNameAsc',
-      nameDesc: 'bsNameDesc',
-    },
-    sortBtn = $('sortBtn'),
-    sortPop = $('sortPop');
-  function drawSortBtn() {
-    sortBtn.title = t('shelfSort');
-    sortBtn.setAttribute('aria-label', sortBtn.title);
-  }
-  function drawSortPop() {
-    const picking = S.picking(),
-      n = target().length,
-      head = make('div', 'bulk-head' + (picking ? ' picking' : ''));
-    head.append(make('p', '', fmt(picking ? 'bulkPicked' : 'bulkAll', { n })));
-    sortPop.replaceChildren(
-      head,
-      ...SORTS.map((v) => {
-        const b = sortItem(v, sortLabel[v]);
-        b.setAttribute('role', 'menuitem');
-        b.disabled = n < 2;
-        b.onclick = ctx.safe(() => {
-          sortPop.hidePopover();
-          sortBtn.focus();
-          return arrangeBy(v);
-        });
-        return b;
+  const sortBtn = $('sortBtn'),
+    sortPop = $('sortPop'),
+    head = sortHead(),
+    more = moreTip(),
+    rows = sortRows<ShelfSortKind>(
+      [
+        ['byAdded', 'addedOld', 'addedNew'],
+        ['byFolder', 'folderOld', 'folderNew'],
+        ['byTitle', 'nameAsc', 'nameDesc'],
+      ],
+      ctx.safe((kind: ShelfSortKind) => {
+        sortPop.hidePopover();
+        return arrangeBy(kind);
       }),
-      make('p', 'sp-note', t('arrangeHint')),
+      () => (target().length < 2 ? t('sortFew') : null),
     );
-  }
+  head.el.append(more);
+  sortPop.append(head.el, rows.el);
   sortPop.addEventListener('beforetoggle', (e) => {
-    if (e.newState === 'open') drawSortPop();
+    if (e.newState !== 'open') return;
+    const picking = S.picking();
+    head.sync(fmt(picking ? 'bulkPicked' : 'bulkAll', { n: target().length }), picking);
+    setLabel(more, t('arrangeHint'));
+    rows.sync();
   });
-  sortPop.addEventListener('toggle', (e) => {
-    if (e.newState === 'open')
-      sortPop.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
-  });
-  menuKeys(sortPop, 'button:not(:disabled)');
   S.inOrder = inOrder;
-  S.drawSortBtn = drawSortBtn;
-  anchor(sortPop, sortBtn, true);
+  S.drawSortBtn = () => setLabel(sortBtn, t('shelfSort'));
+  anchorPop(sortBtn, sortPop);
 }
