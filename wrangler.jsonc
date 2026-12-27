@@ -3,6 +3,7 @@
   "main": "cloud/worker.js",
   "compatibility_date": "2026-12-17",
   "workers_dev": false,
+  "preview_urls": true,
   "previews": {},
   "routes": [{ "pattern": "web.hibako.app", "custom_domain": true }],
   "assets": { "directory": "./build" },
