@@ -63,12 +63,17 @@ export function finder(ctx: Ctx) {
     const pic = borrow(o.book, o.page);
     return (pic && (await image(o.book, pic))) || (lendable(o.book) ? cover(o.book) : null);
   }
-  async function find(book: Book | null | undefined, page?: Page | null): Promise<FoundPic | null> {
+  async function find(
+    book: Book | null | undefined,
+    page?: Page | null,
+    signal?: AbortSignal,
+  ): Promise<FoundPic | null> {
     if (!book) return null;
     if (!page) return cover(book);
     const kind = pageKind(page);
     if (kind === 'image') return image(book, page);
-    if (kind === 'video') return (await ctx.frames.cached(book, page)) ?? ctx.frames.want(book, page).catch(() => null);
+    if (kind === 'video')
+      return (await ctx.frames.cached(book, page)) ?? ctx.frames.want(book, page, signal, 'show').catch(() => null);
     const own =
       kind === 'audio'
         ? hasArt(page) && (await stored(artKey(book, page)))

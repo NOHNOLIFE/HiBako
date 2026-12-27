@@ -1,0 +1,16 @@
+CREATE TABLE IF NOT EXISTS visits (
+  day TEXT NOT NULL,
+  first INTEGER NOT NULL,
+  week INTEGER NOT NULL,
+  month INTEGER NOT NULL,
+  since TEXT NOT NULL,
+  version TEXT NOT NULL,
+  lang TEXT NOT NULL,
+  app INTEGER NOT NULL,
+  touch INTEGER NOT NULL,
+  os TEXT NOT NULL,
+  browser TEXT NOT NULL,
+  country TEXT NOT NULL,
+  ref TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS visits_day ON visits (day);

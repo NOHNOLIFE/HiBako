@@ -111,12 +111,13 @@ function pageKey(page: PageId, press: (page: PageId) => void, cover: Route['cove
   el.append(disc);
   el.addEventListener('click', () => press(page));
   let book: Book | null = null,
-    file: Page | null = null;
+    file: Page | null = null,
+    turn = new AbortController();
   function load(): void {
-    const want = book,
-      page = file;
-    void (want ? cover(want, page) : Promise.resolve(null)).then((url) => {
-      if (want === book && page === file) void loadPic(face, url);
+    turn.abort();
+    const { signal } = (turn = new AbortController());
+    void (book ? cover(book, file, signal) : Promise.resolve(null)).then((url) => {
+      if (!signal.aborted) void loadPic(face, url);
     });
   }
   return {

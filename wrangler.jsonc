@@ -1,8 +1,10 @@
 {
   "name": "hibako-web",
+  "main": "cloud/worker.js",
   "compatibility_date": "2026-12-17",
   "workers_dev": false,
   "previews": {},
   "routes": [{ "pattern": "web.hibako.app", "custom_domain": true }],
-  "assets": { "directory": "./build" }
+  "assets": { "directory": "./build" },
+  "d1_databases": [{ "binding": "DB", "database_name": "hibako-visits", "database_id": "21231ff2-9ef5-44c2-919a-d1ffe78e3962" }]
 }

@@ -65,6 +65,10 @@ New versions arrive automatically. There is nothing to download, unzip or set up
 
 Open windows keep the version they started with. A new version downloads quietly in the background and applies the next time all HiBako windows are closed and reopened. If a new version is found right as you open HiBako, it shows *Updating…* and switches over by itself, for at most ten seconds; on a slow connection you carry on with the current version and get the new one next time. Only if windows stay open for three days does a *new version is ready* notice appear: *Refresh now* moves all open windows to the new version, and closing the notice puts it off for another three days. You can also refresh at any time from *What's new*. A few urgent fixes reload the windows as soon as they have downloaded, after any running import, export or backup has finished. A short notice at the top shows the new version number after an update. If the download fails or you are offline, the current version keeps running.
 
+### Privacy
+
+Your files, titles and reading history stay on your device. The online version sends anonymous visit data at most once a day per device: app version, language, system and browser version, country, referring site, whether it is installed, whether touch is available, and the week you started using it. There is no device identifier, and IP addresses are not stored. Cloudflare also counts page visits. Copies you run locally send nothing.
+
 ### Run locally
 
 This is only for working on the code; to read manga, use the online version.

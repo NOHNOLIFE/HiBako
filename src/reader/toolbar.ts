@@ -156,7 +156,7 @@ export function createToolbar(ctx: Ctx) {
               ? 'player'
               : 'reader',
     look: (page) => look(ctx, page),
-    cover: (book, page) => ctx.pic.find(book, page).then((pic) => pic?.url ?? null),
+    cover: (book, page, signal) => ctx.pic.find(book, page, signal).then((pic) => pic?.url ?? null),
     draw: (box, book, page) => ctx.pic.show(box, book, page),
     drop: (box) => ctx.pic.drop(box),
     can: (page, base) =>

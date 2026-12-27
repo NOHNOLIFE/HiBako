@@ -1,6 +1,6 @@
 {
   "name": "hibako",
-  "version": "2.2.38",
+  "version": "2.2.39",
   "private": true,
   "type": "module",
   "description": "HiBako: a local-first PWA reader for images, video and audio.",

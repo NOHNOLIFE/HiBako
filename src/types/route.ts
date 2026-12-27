@@ -19,7 +19,7 @@ export interface SheetPage {
 }
 export interface RouteHost {
   look(page: MainPage): PageLook | null;
-  cover(book: Book, page?: Page | null): Promise<string | null>;
+  cover(book: Book, page?: Page | null, signal?: AbortSignal): Promise<string | null>;
   draw(box: HTMLElement, book: Book, page?: Page | null): void;
   drop(box: Element): void;
   current(): PageId;

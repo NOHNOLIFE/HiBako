@@ -15,7 +15,7 @@ export interface PicOptions {
 }
 export interface PicApi {
   show(box: HTMLElement, book: Book, page?: Page | null, opts?: PicOptions): void;
-  find(book: Book | null | undefined, page?: Page | null): Promise<FoundPic | null>;
+  find(book: Book | null | undefined, page?: Page | null, signal?: AbortSignal): Promise<FoundPic | null>;
   ratio(book: Book, page?: Page | null): number;
   drop(box: Element): void;
   refresh(root: ParentNode): void;

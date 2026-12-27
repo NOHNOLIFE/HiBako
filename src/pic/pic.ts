@@ -121,9 +121,9 @@ export function install(ctx: Ctx): void {
   ctx.on('cover', (b) => refresh(document, b.id));
   ctx.pic = {
     show,
-    find(book, page) {
+    find(book, page, signal) {
       if (book && !page) sigs.set(book.id, coverSig(book));
-      return find(book, page);
+      return find(book, page, signal);
     },
     ratio,
     drop,

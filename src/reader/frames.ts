@@ -305,8 +305,15 @@ export function installFrames(ctx: Ctx): void {
     const rec = await storage().thumbs.get(key);
     return rec?.blob ? { blob: rec.blob, w: rec.w, h: rec.h, src: rec.src ?? frameSrc(book, page) } : null;
   }
-  async function want(book: Book, page: Page, signal: AbortSignal | null = null): Promise<ThumbView | null> {
-    const key = await produce(book, page, { tier: 'point', signal });
+  async function want(
+    book: Book,
+    page: Page,
+    signal: AbortSignal | null = null,
+    tier: FrameTier = 'point',
+  ): Promise<ThumbView | null> {
+    const version = mediaVersion(book, page),
+      key = await produce(book, page, { tier, signal });
+    if (!key && !signal?.aborted && version !== mediaVersion(book, page)) return want(book, page, signal, tier);
     return key && key !== BUSY ? getThumb(key) : null;
   }
   const touches = (book: Book, page: Page, keys: readonly string[]): boolean => keys.includes(frameKey(book, page));

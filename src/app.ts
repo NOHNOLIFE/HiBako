@@ -97,6 +97,7 @@ import { install as playerMode } from './media/deck.ts';
 import { install as pbfImport } from './marks/pbf.ts';
 import { install as navHistory } from './reader/navhistory.ts';
 import { install as usageStats } from './stats/stats.ts';
+import { reportVisits } from './platform/web/visit.ts';
 
 function copied(): Handoff | null {
   const q = new URLSearchParams(location.search),
@@ -389,3 +390,4 @@ if (new URLSearchParams(location.search).get('from') === 'v1') {
   sayKey('upgraded', 10000);
 }
 appUpdate(ctx, cold);
+reportVisits();
