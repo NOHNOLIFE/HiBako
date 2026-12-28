@@ -2,6 +2,17 @@ import type { Release } from '../types/news.ts';
 
 export const RELEASES: readonly Release[] = [
   {
+    v: '2.2.41',
+    date: '2026-12-28',
+    level: 'silent',
+    body: {
+      en: '- Fixed an "Updated" message that could appear the second time you opened HiBako, even though nothing had changed.',
+      zh: '- 修复第二次打开时可能误弹「已更新到」的提示。',
+      ja: '- 2 回目に開いたとき、更新していないのに「更新しました」と表示されることがある問題を修正しました。',
+      ko: '- 두 번째로 열 때 바뀐 것이 없는데도 업데이트되었다는 알림이 나올 수 있던 문제를 고쳤습니다.',
+    },
+  },
+  {
     v: '2.2.40',
     date: '2026-12-28',
     level: 'toast',

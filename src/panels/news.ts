@@ -246,7 +246,7 @@ export function install(ctx: Ctx): void {
     });
   }
   const shelf = (): HTMLDialogElement => $('shelf') as HTMLDialogElement;
-  const BUILD = [...document.querySelectorAll('script[src], link[rel="stylesheet"]')]
+  const BUILD = [...document.querySelectorAll('script[src]:not([src^="http"]), link[rel="stylesheet"]')]
     .map((el) => el.getAttribute('src') ?? el.getAttribute('href'))
     .join();
   function run(phase: Phase, rest = 0): boolean {
