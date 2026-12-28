@@ -151,22 +151,22 @@
 .fp-ranges {
   flex-wrap: wrap;
   justify-content: flex-end;
-  margin-left: auto;
 }
 .fp-row > .fp-cell {
-  flex: none;
+  flex: 1 0 min-content;
+  flex-wrap: wrap;
+  row-gap: var(--sp-1);
 }
 .fp-ranges .fp-label {
   min-width: 4em;
   text-align: right;
 }
-@media (max-width: 560px) {
+@media (max-width: 500px) {
   .fp-row {
     flex-wrap: wrap;
   }
   .fp-ranges {
     justify-content: flex-start;
-    margin-left: 0;
   }
   .fp-ranges .fp-label {
     text-align: left;

@@ -23,6 +23,7 @@ export const ICONS = {
     '<path d="M10.5 4.5a1.75 1.75 0 0 1 3 0l7.5 13a1.7 1.7 0 0 1-1.5 2.5h-15A1.7 1.7 0 0 1 3 17.5zM12 9v4m0 3.5v.1"/>',
   all: '<rect x="3" y="10.5" width="18" height="10" rx="2"/><path d="M5 7h14M7.5 3.5h9"/>',
   archive: ARCHIVE + '<path d="M9.5 12.5h5"/>',
+  'arrow-up': '<path d="M12 20V4.5M6 10.5l6-6 6 6"/>',
   autoplay: '<path d="M20.5 8.5A9.25 9.25 0 1 0 21.25 12M20.75 3.5v5h-5"/>' + PLAY,
   blank: '<rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="2 3.05"/>',
   'bm-section': `<path d="M8 4H3.5v16H8" stroke="var(--range-lit, currentColor)"/><path d="M16 4h4.5v16H16"/>${SMALL_HEART(12)}`,
@@ -42,7 +43,6 @@ export const ICONS = {
   'chevron-down': '<path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>',
   clone: '<rect x="3" y="8" width="14" height="12" rx="2"/><path d="M3 12h14M7 4h12q2 0 2 2v10"/>',
   close: '<path d="M6.5 6.5l11 11m0-11-11 11"/>',
-  'cloud-check': '<path d="M7 18.5a4.5 4.5 0 0 1-.8-8.9 6 6 0 0 1 11.8.9 4 4 0 0 1-.5 8zM9 12.5l2.25 2.25 4-4"/>',
   copy: '<rect x="8.5" y="7" width="11" height="14" rx="1.75"/><path d="M4.5 16V5q0-2 2-2H15"/>',
   cover:
     '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M5 16.5 10 12l5 4.5"/><circle cx="14" cy="8" r="1.4"/>',
@@ -81,6 +81,8 @@ export const ICONS = {
   'image-plus':
     '<path d="M12 5H5q-2 0-2 2v10q0 2 2 2h14q2 0 2-2v-5M8 19l7-7 6 5m-5-12h6m-3-3v6"/><circle cx="8" cy="10" r="1.5"/>',
   info: '<circle cx="12" cy="12" r="8.75"/><path d="M12 7.75V8m-1 3.5h1v5h1"/>',
+  'install-chrome': '<path d="M12 4H5q-2 0-2 2v9q0 2 2 2h14q2 0 2-2v-2M8 20.5h8M17 3v7m-3-3 3 3 3-3"/>',
+  'install-edge': '<path d="M4 5h7v14H4zM4 12h14v7H4M17 3v7m-3.5-3.5h7"/>',
   keyboard:
     '<rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M6 10h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 14.5h8"/>',
   layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5"/>',

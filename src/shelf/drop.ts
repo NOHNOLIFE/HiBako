@@ -54,7 +54,7 @@ function overlay(show: boolean, dt?: DataTransfer | null): void {
     onlyImages = imagesOnly(dt ?? null);
     byId('dropTarget').hidden = !!into;
     dropOverlay.classList.toggle('images', onlyImages || !!into);
-    dropOverlay.querySelector('.box > .i > use')?.setAttribute('href', onlyImages ? '#i-image-plus' : '#i-upload');
+    dropOverlay.querySelector('.box > .i > use')?.setAttribute('href', onlyImages ? '#i-image-plus' : '#i-folder-plus');
     dropOverlay.querySelector('.src-into')?.remove();
     if (into) byId('dropText').after(into.book());
     byId('dropText').textContent = into?.text(onlyImages) ?? t(onlyImages ? 'dropImages' : 'dropHere');

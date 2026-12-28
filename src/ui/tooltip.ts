@@ -72,10 +72,12 @@ function place(anchor: Element): void {
   );
   const vw = document.documentElement.clientWidth,
     vh = document.documentElement.clientHeight,
-    own = anchor.closest('button, .t-warn, .t-kinds'),
+    own = anchor.closest('button, .t-warn, .t-kinds, .t-pages, .bk-pages'),
     tile = own ? null : anchor.closest('.tile'),
     bar = own ? null : anchor.closest('.sm-list')?.parentElement?.getBoundingClientRect(),
     r = (tile ?? anchor).getBoundingClientRect(),
+    name = own?.closest('.tile')?.querySelector(':scope > .t-nm')?.getBoundingClientRect(),
+    top = name?.height ? Math.min(r.top, name.top) : r.top,
     w = el.offsetWidth,
     h = el.offsetHeight,
     put = (side: string, x: number, y: number): void => {
@@ -90,7 +92,7 @@ function place(anchor: Element): void {
   }
   const tall = !tile && r.height > BIG,
     x = (!tile && r.width > BIG ? point.x : r.left + r.width / 2) - w / 2,
-    above = (tall ? point.y - (byTouch ? FINGER : 0) : r.top) - GAP - h,
+    above = (tall ? point.y - (byTouch ? FINGER : 0) : top) - GAP - h,
     below = Math.max(tall ? 0 : r.bottom + GAP, point.y + CURSOR),
     under = above < EDGE || (anchor.matches('.t-nm') && below + h <= vh - EDGE);
   put(under ? 'below' : 'above', x, under ? below : above);
@@ -203,7 +205,7 @@ export function install(): void {
   on<PointerEvent>('pointerup', up);
   on<PointerEvent>('pointercancel', up);
   on('keydown', key);
-  for (const type of ['scroll', 'wheel', 'dragstart', 'blur', 'visibilitychange']) on(type, () => cur && hideTip());
+  for (const type of ['scroll', 'wheel', 'dragstart', 'visibilitychange']) on(type, () => cur && hideTip());
   on('contextmenu', () => !byTouch && hideTip());
   on('beforetoggle', (e: Event) => {
     if ((e as ToggleEvent).newState === 'open' && e.target !== tip) hideTip();

@@ -67,7 +67,7 @@ export function fileTiles(ctx: Ctx): FileTiles {
         marks = ctx.marks.pages(book).get(i),
         front = ctx.range?.front(),
         f = front && front.book === book && front.page === page ? (front.f ?? 0) : null;
-      if (row) rowText(el, { name: stem(baseName(page)), sub, tag });
+      if (row) rowText(el, { name: page, sub, tag });
       if (!row && pageKind(page) === 'image') longMark(el, page);
       const key = [n, marks?.n ?? 0, f, page.d].join('|');
       if (el._mk === key) return;

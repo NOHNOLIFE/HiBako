@@ -3,7 +3,7 @@ import { cp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import type { Plugin } from 'vite';
+import type { Connect, Plugin } from 'vite';
 
 export const outputDir = (mode: string) => (mode === 'test' ? 'build-test' : 'build');
 
@@ -137,6 +137,9 @@ The license files of PDF.js and the components shipped with it follow.`,
 
 const skip = (p: string) => p === 'sw.js' || p.endsWith('.map') || p.endsWith('.DS_Store');
 
+const visit: Connect.NextHandleFunction = (req, res, next) =>
+  req.method === 'POST' && req.url === '/visit' ? void res.writeHead(204).end() : next();
+
 export function mvPlugin(version: string): Plugin {
   let outDir = '',
     test = false,
@@ -145,7 +148,9 @@ export function mvPlugin(version: string): Plugin {
   return {
     name: 'mv',
     config: () => ({ define: { __MV_PDFJS__: JSON.stringify(pdf.dir) } }),
+    configurePreviewServer: (server) => void server.middlewares.use(visit),
     configureServer(server) {
+      server.middlewares.use(visit);
       const byUrl = new Map(pdf.files.map(([name, path]) => ['/' + pdf.dir + name, path]));
       server.middlewares.use((req, res, next) => {
         const url = (req.url ?? '').split('?')[0],

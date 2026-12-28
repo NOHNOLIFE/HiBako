@@ -89,7 +89,7 @@ export function pinnedSpace(ctx: Pick<Ctx, 'get'>, page: PageId): WindowSize {
   };
 }
 export function edgeDocked(ctx: Pick<Ctx, 'get'>, page: PageId, edge: Edge): boolean {
-  if (page === 'player' && (edge === 'top' || edge === 'bottom') && document.fullscreenElement) return false;
+  if ((edge === 'top' || edge === 'bottom') && document.fullscreenElement) return false;
   const on = wanted(ctx, page);
   return on(edge) && edgeRoom(edge, on);
 }

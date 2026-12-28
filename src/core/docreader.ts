@@ -39,9 +39,10 @@ export const withPos = (
   page: PageName,
   at: number,
   text?: string,
+  r?: number,
 ): DocPosEntry[] => [
   ...(list ?? []).filter((e) => e.page !== page),
-  { page, at: Math.round(at * 1e4) / 1e4, ...(text && { text }) },
+  { page, at: Math.round(at * 1e4) / 1e4, ...(text && { text }), ...(r != null && { r }) },
 ];
 export const withEnc = (list: readonly EncPickEntry[] | undefined, page: PageName, enc: string): EncPickEntry[] => [
   ...(list ?? []).filter((e) => e.page !== page),

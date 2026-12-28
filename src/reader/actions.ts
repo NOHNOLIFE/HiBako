@@ -1,13 +1,13 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { Actions } from './types.ts';
+import { lang } from '../core/locale.ts';
 import { put } from '../core/prefs.ts';
-import { $, shelf, safe } from '../ui/dom.ts';
+import { shelf, safe } from '../ui/dom.ts';
 import { step, view } from './session.ts';
 import { toolsState } from './shell.ts';
 import { copyFile } from './copyfile.ts';
 import { fitWindow } from '../ui/winsize.ts';
 
-const byId = <T extends HTMLElement = HTMLElement>(id: string): T => $(id) as T;
 const shelfEl = shelf as HTMLDialogElement;
 
 let ctx: Ctx;
@@ -18,7 +18,7 @@ export const actions: Actions = {
     ctx.drawShelf('open');
     ctx.route.sync();
   },
-  help: () => byId<HTMLDialogElement>('help').showModal(),
+  help: () => void window.open('https://www.hibako.app/pwa/guide/?lang=' + lang, '_blank', 'noopener'),
   prev: () => step(-1),
   next: () => step(1),
   copyFile: () => copyFile(ctx),

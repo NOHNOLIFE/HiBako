@@ -4,7 +4,17 @@ import type { SessionSchema } from '../types/prefs.ts';
 import type { ShelfViewTab } from './types.ts';
 import type { FilterPart, SetFilterOptions, ShelfState } from './state.ts';
 import { extend } from '../core/lang.ts';
-import { EMPTY, clean, same, KIND_LABEL, parts, filtering as isFiltering, compileFilter } from './criteria.ts';
+import {
+  EMPTY,
+  clean,
+  same,
+  KIND_LABEL,
+  STATE_LABEL,
+  parts,
+  filtering as isFiltering,
+  compileFilter,
+} from './criteria.ts';
+import { readState } from '../reader/session.ts';
 import { presetStore, cleanList } from './presetstore.ts';
 import { cleanTempSearches, inScope } from '../core/shelfdata.ts';
 import { createTempStore } from '../core/tempstore.ts';
@@ -106,7 +116,7 @@ export function install(ctx: Ctx, S: ShelfState, from: SearchHandoff | null = nu
   ctx.host.windows.onVisibility((hidden) => {
     if (hidden) flushFilter();
   });
-  let test = compileFilter(S.F);
+  let test = compileFilter(S.F, readState);
   const matches = (b: Book): boolean => test(b, ctx.title);
   ctx.matchFilter = matches;
   const filtering = (): boolean => isFiltering(S.F);
@@ -121,7 +131,7 @@ export function install(ctx: Ctx, S: ShelfState, from: SearchHandoff | null = nu
     S.F = clean(next);
     if (preset !== undefined) S.presets.setCurrent(preset);
     if (!S.presets.current() && !same(S.F, tempSearch.get())) tempSearch.set(S.F);
-    test = compileFilter(S.F);
+    test = compileFilter(S.F, readState);
     storeFilter();
     ctx.emit('reading');
     if (inputs) syncInputs();
@@ -158,6 +168,8 @@ export function install(ctx: Ctx, S: ShelfState, from: SearchHandoff | null = nu
         return t('hasBookmarks');
       case 'kinds':
         return f.kinds.map((k) => t(KIND_LABEL[k])).join(' / ');
+      case 'states':
+        return (f.states ?? []).map((k) => t(STATE_LABEL[k])).join(' / ');
     }
   }
   const describe = (f: ShelfFilter): string =>

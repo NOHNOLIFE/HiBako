@@ -4,8 +4,9 @@ import type { Controls } from './controls.ts';
 import type { ListSource } from '../types/panes.ts';
 import type { StageHooks } from './stage.ts';
 import { t } from '../core/locale.ts';
-import { shownName, stem } from '../core/model.ts';
+import { shownName } from '../core/model.ts';
 import { make } from '../ui/dom.ts';
+import { setName } from '../ui/names.ts';
 import { pageHud } from '../ui/pagehud.ts';
 import { edgesChanged } from '../ui/edgepins.ts';
 import { edgeRefresh, scrollEnds } from '../ui/gesture.ts';
@@ -81,10 +82,9 @@ export function createReader(ctx: Ctx, hooks: ReaderHooks): Reader {
   }
 
   function sync(): void {
-    const page = view.page,
-      full = page ? shownName(page) : '';
-    name.textContent = page ? stem(full.slice(full.lastIndexOf('/') + 1)) : t('drReader');
-    name.dataset.tip = full;
+    const { page } = view;
+    setName(name, page ?? t('drReader'));
+    name.dataset.tip = page ? shownName(page) : '';
     ctx.route.touch('text');
     view.report();
     ui.controls?.sync();
@@ -145,7 +145,7 @@ export function createReader(ctx: Ctx, hooks: ReaderHooks): Reader {
 
   bindKeys({
     ready: () => !layer.inert,
-    auto: () => view.toggleAuto(),
+    auto: () => view.toggleAuto(true),
     hold: run.hold,
     release: run.release,
     doc: (d) => view.turn(d),

@@ -1,14 +1,17 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, ReadingAnchor } from '../types/model.ts';
+import type { Book, ReadingAnchor, ReadState } from '../types/model.ts';
 import { readingPositions } from '../core/readingPositions.ts';
 import { flushProgress, installProgress, moved, onSample, pendingPosition } from './progress.ts';
 import type { SelectOptions } from './types.ts';
+import { finish, touch } from './seen.ts';
 import { Reader } from './view.ts';
 import { t } from '../core/locale.ts';
 import { emit } from '../core/events.ts';
 import { get, put, prefs } from '../core/prefs.ts';
 import { books, background, onBookFlush } from '../core/books.ts';
 import { stepBook, successor } from '../core/reading.ts';
+import type { Reading } from '../core/readstate.ts';
+import { endsByPage, fromTop, readingOf, stateOf } from '../core/readstate.ts';
 import { main, make, shelf, sayKey } from '../ui/dom.ts';
 import { showExpired } from './access.ts';
 import { extend } from '../core/lang.ts';
@@ -42,6 +45,7 @@ export function setCurrent(book: Book | null): void {
   current = book;
 }
 let dimTimer = 0,
+  endTimer = 0,
   dirty: Book | null = null,
   hudFrame = 0;
 const held = (): ReadingAnchor | null => {
@@ -50,6 +54,20 @@ const held = (): ReadingAnchor | null => {
   return cur && pos && cur.parked?.some((p) => p.name === pos.name) ? pos : null;
 };
 export const here = (): ReadingAnchor | null => view.anchor() ?? held();
+const live = (book: Book): boolean => book === current && !ctx.doc.on;
+const atTail = (book: Book, pos: ReadingAnchor | null): ReadingAnchor | null =>
+  pos && view.ending(true) ? { ...pos, end: book.pages.length } : pos;
+const ending = (): boolean =>
+  !!current &&
+  live(current) &&
+  view.activity !== null &&
+  (current.seen ?? 0) < current.pages.length &&
+  view.ending() &&
+  !view.loading();
+function stay(): void {
+  clearTimeout(endTimer);
+  endTimer = view.ending() ? setTimeout(() => ending() && endsByPage(current!) && finish(current!), 1000) : 0;
+}
 export function savePos(): void {
   flushProgress();
 }
@@ -80,10 +98,11 @@ export function createView(callbacks: SessionHooks): Reader {
       },
       spin: pageSpinner,
       progress() {
+        stay();
         if (!hudFrame)
           hudFrame = requestAnimationFrame(() => {
             hudFrame = 0;
-            hooks.updateProgress(true);
+            hooks.updateProgress(!ctx.transport?.running);
           });
       },
       measured() {
@@ -92,12 +111,14 @@ export function createView(callbacks: SessionHooks): Reader {
         dimTimer = setTimeout(saveDims, 800);
       },
       laid() {
+        stay();
         emit('layout');
       },
     },
     (book, value, source) => {
       if (book !== current || ctx.doc.on || (!value && held())) return;
-      moved(book, { kind: 'reader', page: '', value, source });
+      touch(book);
+      moved(book, { kind: 'reader', page: '', value: atTail(book, value), source });
     },
   );
   prefs.add('fit', 'auto');
@@ -108,16 +129,13 @@ export function createView(callbacks: SessionHooks): Reader {
   view.fit = get('fit');
   return view;
 }
-export function readRatio(book: Book): number {
-  const pos = book === current && !ctx.doc.on ? view.anchor() : getPos(book),
-    n = book.pages.length;
-  if (!pos || !n) return 0;
-  const i = book.pages.findIndex((p) => p.name === pos.name);
-  return i < 0 ? 0 : Math.min(1, (i + pos.f) / n);
-}
+const posNow = (book: Book): ReadingAnchor | null => (live(book) ? atTail(book, here()) : getPos(book));
+export const readingNow = (book: Book): Reading => readingOf(book, posNow(book));
+export const readState = (book: Book): ReadState => stateOf(book, () => posNow(book));
 export function select(book: Book | null, opts?: SelectOptions): void {
   if (book && ctx.expired(book)) return showExpired(ctx, book, () => select(book, opts));
   if (ctx.packPass.gate(book, () => select(book, opts), opts?.quiet)) return;
+  if (ending() && !view.atStart && endsByPage(current!)) finish(current!);
   ctx.doc.leaving(book, opts);
   flush();
   const prev = current;
@@ -127,7 +145,14 @@ export function select(book: Book | null, opts?: SelectOptions): void {
   queueMicrotask(() => emit('select', current, auto));
   if (!ctx.doc.on && !ctx.deck.on) put('last', current?.id ?? null);
   opening(current, prev);
-  view.show(current, current ? getPos(current) : null);
+  let pos = current && getPos(current);
+  if (current && !opts?.keep) {
+    if (!auto && !opts?.resume && fromTop(current, pos, current === prev))
+      moved(current, { kind: 'reader', page: '', value: (pos = null), source: 'jump' });
+    touch(current);
+  }
+  if (current && !auto && current !== prev) ctx.media.reopen(current, !opts?.keep && !opts?.resume);
+  view.show(current, pos);
   hooks.toolsState();
   if (book) hooks.sortIfNeeded(book);
 }
@@ -148,12 +173,12 @@ export function neighbor(d: number): Book | null {
 export function step(d: number): void {
   if (ctx.fold.on) {
     const next = ctx.fold.next(d);
-    if (next) select(next);
+    if (next) select(next, { resume: d < 0 });
     else ctx.fold.none();
     return;
   }
   const next = stepBook(readingList(), current, d, order);
-  if (next) select(next);
+  if (next) select(next, { resume: d < 0 });
 }
 export const successorOf = (book: Book, gone?: ReadonlySet<Book>): Book | null =>
   successor(readingList(), book, order, gone);

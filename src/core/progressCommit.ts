@@ -90,7 +90,8 @@ export async function commitProgress(
           return;
         }
         const fields = snap(capture(latest, keys));
-        if (action.kind === 'doc') latest.docPos = withPos(latest.docPos, action.page, action.value, action.text);
+        if (action.kind === 'doc')
+          latest.docPos = withPos(latest.docPos, action.page, action.value, action.text, action.r);
         else {
           latest.mediaPos = latest.mediaPos.filter((e) => e?.page !== action.page);
           if (action.value !== null) latest.mediaPos.push({ page: action.page, t: action.value });

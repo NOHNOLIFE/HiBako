@@ -6,6 +6,7 @@ import { readingId } from './resume.ts';
 import { fmt, t, title } from '../core/locale.ts';
 import { GLOBAL_TOOLS } from '../core/globaltools.ts';
 import { $, shelf, say } from '../ui/dom.ts';
+import { setName } from '../ui/names.ts';
 import { onNewWindow, onCloneWindow } from '../ui/newwin.ts';
 import { pageNumber } from '../core/pageindex.ts';
 import { virtMark } from '../ui/virtmark.ts';
@@ -23,7 +24,6 @@ import { reading, updateProgress, toolsState } from './shell.ts';
 import { EDGE_PREFS, edgeDocked, edgesChanged, pinClass, registerEdge } from '../ui/edgepins.ts';
 import type { Book, Page } from '../types/model.ts';
 import type { MainPage, PageId, PageLook, SheetPage } from '../types/route.ts';
-import type { ReadFocus } from '../media/types.ts';
 
 extend({
   rtShelfAt: ['Book {n} of {m}', '第 {n} / {m} 本', '{m} 冊中 {n} 冊目', '{m}권 중 {n}번째'],
@@ -55,7 +55,7 @@ function wear(page: PageId): void {
   for (const el of document.body.children) {
     if (
       !(el instanceof HTMLElement) ||
-      !el.matches('#shelf,#deckLayer,#docReader,#reader,#empty,#emptyNote,#hud,#preview,#shelfmarks,#foldNote')
+      !el.matches('#shelf,#deckLayer,#docReader,#reader,#emptyNote,#hud,#preview,#shelfmarks,#foldNote')
     )
       continue;
     const away = !(OWNER[el.id] ?? ['reader']).includes(page);
@@ -68,7 +68,6 @@ const leaf = (page: Page): string => {
   const full = shownName(page);
   return stem(full.slice(full.lastIndexOf('/') + 1));
 };
-let focused: ReadFocus | null = null;
 function look(ctx: Ctx, page: MainPage): PageLook | null {
   if (page === 'library') {
     const book = ctx.current,
@@ -88,7 +87,7 @@ function look(ctx: Ctx, page: MainPage): PageLook | null {
     return (
       book && {
         book,
-        page: focused?.book === book ? book.pages[focused.i] : null,
+        page: reading.book === book ? reading.page : null,
         ratio: reading.ratio,
         name: title(book),
         place: reading.text,
@@ -233,7 +232,7 @@ export function install(ctx: Ctx, { view, keys }: ReturnType<typeof createToolba
   document.addEventListener('fullscreenchange', refit);
   for (const page of Object.keys(EDGE_PREFS) as PageId[]) {
     if (page !== 'thumbs') ctx.prefs.add(EDGE_PREFS[page].top, false);
-    if (page === 'marks') ctx.prefs.add(EDGE_PREFS[page].bottom, false);
+    if (page === 'marks') ctx.prefs.add(EDGE_PREFS[page].bottom, true);
     registerEdge(page, 'top', {
       pinned: () => topPin(page),
       pin(on) {
@@ -306,7 +305,7 @@ export function install(ctx: Ctx, { view, keys }: ReturnType<typeof createToolba
   function paintDeck(): void {
     const tr = ctx.media.queue.track(),
       full = tr ? shownName(tr.page) : '';
-    view.name.textContent = tr ? leaf(tr.page) : t('deckPanel');
+    setName(view.name, tr?.page ?? t('deckPanel'));
     view.name.dataset.tip = view.heading.dataset.tip = full || t('deckPanel');
     view.meta.textContent = tr ? title(tr.book) : '';
   }
@@ -340,10 +339,6 @@ export function install(ctx: Ctx, { view, keys }: ReturnType<typeof createToolba
       paintIdentity();
     } else if (key === 'track' && ctx.deck.on && !shelfEl.open) paintDeck();
     if (key === 'track' || key === 'time' || key === 'state' || key === 'deck') route.touch('player');
-    if (key === 'focus') {
-      focused = ctx.media.focus();
-      route.touch('reader');
-    }
   });
   ctx.on('shelfview', paintIdentity);
   new MutationObserver(() => {

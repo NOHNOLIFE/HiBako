@@ -1,0 +1,557 @@
+#empty {
+  --u: clamp(0.5px, min(94cqw / 440, (100cqh - var(--rest, 124px)) / 332), 1.5px);
+  position: absolute;
+  inset: calc(var(--top) + var(--topbar-h)) 0 var(--bar-h);
+  container-type: size;
+  overflow: hidden auto;
+}
+#empty:has(#needChrome:not([hidden]) + #install:not([hidden])) {
+  --rest: 140px;
+}
+#empty[hidden],
+#install[hidden] {
+  display: none;
+}
+.g-body,
+.g-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: calc(20 * var(--u));
+}
+.g-body {
+  min-height: 100%;
+  padding-bottom: var(--sp-4);
+  overflow: clip;
+}
+.g-zone {
+  display: grid;
+  justify-items: center;
+  gap: calc(16 * var(--u));
+  padding: calc(18 * var(--u)) calc(34 * var(--u)) calc(16 * var(--u));
+  border: 1.5px dashed var(--line3);
+  border-radius: calc(18 * var(--u));
+}
+.g-how {
+  width: 0;
+  min-width: calc(100% + 48 * var(--u));
+  margin: 0 calc(-24 * var(--u));
+  color: var(--ink-muted);
+  font-size: clamp(12px, 13 * var(--u), 18px);
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+.g-slots {
+  display: flex;
+  gap: calc(24 * var(--u));
+}
+.g-slot {
+  --a: #f2b28a;
+  --b: #c8577a;
+  --c: #4a2350;
+  --pack: #2c9d8b;
+  --pack-hi: #63d6c2;
+  position: relative;
+  width: calc(104 * var(--u));
+  padding-top: calc(145 * var(--u));
+}
+.g-slot:nth-child(2) {
+  --n: 1;
+  --from: -278;
+  --a: #8fd3e8;
+  --b: #3d6fb5;
+  --c: #16284f;
+  --pack: #3f6fb8;
+  --pack-hi: #6ea8ff;
+}
+.g-slot:nth-child(3) {
+  --n: 2;
+  --from: 224;
+  --a: #d9c2f0;
+  --b: #7a68c4;
+  --c: #2b2459;
+}
+.g-box,
+.g-cover {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(139 * var(--u));
+  border-radius: calc(10 * var(--u));
+}
+.g-box {
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+  color: var(--line3);
+}
+.g-box svg {
+  width: calc(34 * var(--u));
+  height: calc(34 * var(--u));
+  stroke-width: 1.4;
+}
+.g-box::after {
+  position: absolute;
+  inset: 0;
+  border: 2px dashed var(--accent);
+  border-radius: inherit;
+  content: '';
+  opacity: 0;
+  animation: g-over 8.6s calc(var(--n, 0) * 2.5s) infinite;
+}
+.g-cover {
+  overflow: hidden;
+  background: linear-gradient(var(--a), var(--b));
+  box-shadow: 0 8px 22px rgb(0 0 0 / 40%);
+  opacity: 0;
+  animation: g-cover1 8.6s infinite;
+}
+.g-slot:nth-child(2) > .g-cover {
+  animation-name: g-cover2;
+}
+.g-slot:nth-child(3) > .g-cover {
+  animation-name: g-cover3;
+}
+.g-cover > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: var(--c);
+}
+.g-cover circle {
+  fill: var(--white);
+  opacity: 0.75;
+}
+.g-cover circle + path {
+  opacity: 0.75;
+}
+.g-cover em {
+  position: absolute;
+  right: calc(6 * var(--u));
+  bottom: calc(6 * var(--u));
+  display: flex;
+  gap: calc(4 * var(--u));
+  padding: calc(3 * var(--u)) calc(5 * var(--u));
+  border-radius: calc(6 * var(--u));
+  background: var(--shade-hi);
+}
+.g-cover em svg {
+  width: calc(13 * var(--u));
+  height: calc(13 * var(--u));
+}
+.g-drag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  animation: g-drag 8.6s calc(var(--n, 0) * 2.5s) infinite;
+}
+.g-hand {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(24 * var(--u));
+  fill: var(--white);
+  stroke: var(--black);
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 60%));
+}
+.g-load {
+  position: absolute;
+  top: calc(-62 * var(--u));
+  left: calc(-52 * var(--u));
+  display: flex;
+  justify-content: center;
+  width: calc(72 * var(--u));
+}
+.g-load > svg {
+  flex: none;
+  width: calc(58 * var(--u));
+  height: calc(48 * var(--u));
+  fill: var(--c);
+  filter: drop-shadow(0 6px 10px rgb(0 0 0 / 45%));
+}
+.g-load path:first-child {
+  fill: var(--pack);
+}
+.g-load path:nth-child(2) {
+  fill: var(--pack-hi);
+}
+.g-load > svg.i {
+  width: calc(34 * var(--u));
+  height: calc(34 * var(--u));
+  margin: 0 calc(-5 * var(--u));
+  padding: calc(7.5 * var(--u));
+  border-radius: calc(9 * var(--u));
+  background: #8fd0c4;
+  color: var(--accent-ink);
+  fill: none;
+  filter: none;
+  box-shadow: 0 4px 10px rgb(0 0 0 / 40%);
+  transform: rotate(-10deg);
+}
+.g-load > svg.i:nth-child(2) {
+  background: var(--kind-video);
+  transform: rotate(-2deg) translateY(-3px);
+}
+.g-load > svg.i:nth-child(3) {
+  background: var(--kind-audio);
+  transform: rotate(9deg);
+}
+.g-name {
+  display: grid;
+  --w: max(144 * var(--u), 108px);
+  width: var(--w);
+  margin-inline: calc((104 * var(--u) - var(--w)) / 2);
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
+  white-space: normal;
+  word-break: keep-all;
+}
+.g-name b {
+  font-size: clamp(12px, 14 * var(--u), 19px);
+  font-weight: 600;
+}
+.g-name small {
+  color: var(--ink-muted);
+  font-size: clamp(10px, 11 * var(--u), 15px);
+}
+.g-say {
+  margin: 0;
+  padding: 0 var(--sp-3);
+  font-size: clamp(16px, 23 * var(--u), 32px);
+  font-weight: 650;
+  line-height: 1.3;
+  text-align: center;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+.g-say .i {
+  width: 1.05em;
+  height: 1.05em;
+  margin-inline-end: var(--sp-2);
+  vertical-align: -0.15em;
+  color: var(--accent);
+}
+#needChrome {
+  max-width: 34rem;
+  margin: calc(-14 * var(--u)) 0 0;
+  padding: 0 var(--sp-4);
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+  text-align: center;
+  text-wrap: balance;
+}
+#install {
+  margin-top: calc(var(--sp-5) + var(--sp-4));
+}
+#needChrome:not([hidden]) + #install {
+  margin-top: var(--sp-5);
+}
+.g-cta {
+  position: relative;
+  width: fit-content;
+  transform-origin: 20% 60%;
+  transition: scale 0.28s var(--ease);
+  animation: g-press 3.4s infinite;
+}
+.g-cta:has(.g-install:hover) {
+  scale: 1.05;
+}
+.g-cta:has(.g-install:active) {
+  scale: 0.98;
+}
+.set-list:has(> .set-row > .g-cta) {
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+.set-row > .g-cta {
+  margin: calc(var(--sp-5) + var(--sp-4)) auto 0;
+}
+.g-install,
+.g-install:not(:disabled):is(:hover, :active) {
+  position: relative;
+  gap: var(--sp-3);
+  height: auto;
+  padding: var(--sp-1) var(--sp-4) var(--sp-1) var(--sp-3);
+  border-radius: 12px;
+  background: var(--install);
+  color: var(--white);
+  transform: none;
+}
+.g-install > span {
+  display: grid;
+  line-height: 1.3;
+  text-align: start;
+}
+.g-install b {
+  font-size: var(--fs-lg);
+}
+.g-install small {
+  font-size: var(--fs-sm);
+  opacity: 0.88;
+}
+.g-arrow {
+  animation: g-arrow 1.7s infinite;
+}
+.g-fox {
+  position: absolute;
+  top: -21px;
+  right: 14px;
+  width: 84px;
+  aspect-ratio: 1;
+  pointer-events: none;
+  transform-origin: 50% 58%;
+  animation: g-fox 3.4s infinite;
+}
+.g-fox img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  clip-path: polygon(0 0, 68% 0, 68% 29%, 100% 29%, 100% 58.5%, 0 58.5%);
+}
+.g-fox img + img {
+  clip-path: circle(4.9% at 79.7% 22.3%);
+  opacity: 0;
+  animation: g-dot 3.4s infinite;
+}
+.g-ready {
+  display: none;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  color: var(--accent);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+#install.done {
+  margin-top: 0;
+}
+.done > .g-cta {
+  display: none;
+}
+.done > .g-ready {
+  display: flex;
+  animation: g-ready 0.5s var(--ease);
+}
+.install-hint {
+  position: fixed;
+  inset: var(--sp-2) 110px auto auto;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: 0;
+  border-radius: 12px;
+  background: var(--install);
+  color: var(--white);
+  font-weight: 600;
+}
+.install-hint:popover-open {
+  display: flex;
+}
+.install-hint .i:first-child {
+  animation: g-point 0.6s infinite alternate ease-in-out;
+}
+@container (max-height: 330px) and (min-width: 640px) {
+  .g-body {
+    --u: clamp(0.62px, min(52cqw / 440, 92cqh / 262), 1.5px);
+    flex-direction: row;
+    gap: var(--sp-5);
+  }
+  .g-side {
+    max-width: 40cqw;
+  }
+  .g-say {
+    font-size: clamp(16px, 2.4cqw, 26px);
+  }
+}
+@keyframes g-drag {
+  0%,
+  1.2% {
+    opacity: 0;
+    transform: translate(calc(var(--from, -150) * var(--u)), calc(120 * var(--u)));
+  }
+  4.7% {
+    opacity: 1;
+  }
+  16.3%,
+  20.9% {
+    opacity: 1;
+    transform: translate(calc(68 * var(--u)), calc(86 * var(--u)));
+    animation-timing-function: ease-in;
+  }
+  23.3%,
+  100% {
+    opacity: 0;
+    transform: translate(calc(68 * var(--u)), calc(90 * var(--u)));
+  }
+}
+@keyframes g-over {
+  0%,
+  10.5% {
+    opacity: 0;
+  }
+  14%,
+  22.1% {
+    opacity: 1;
+  }
+  24.4%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes g-cover1 {
+  0%,
+  22.1% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  27.3%,
+  95% {
+    opacity: 1;
+    transform: none;
+  }
+  98%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+@keyframes g-cover2 {
+  0%,
+  51.2% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  54.1% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  56.4%,
+  95% {
+    opacity: 1;
+    transform: none;
+  }
+  98%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+@keyframes g-cover3 {
+  0%,
+  80.2% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  83.1% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  85.5%,
+  95% {
+    opacity: 1;
+    transform: none;
+  }
+  98%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+@keyframes g-fox {
+  0%,
+  30%,
+  84%,
+  100% {
+    transform: none;
+  }
+  40%,
+  76% {
+    transform: translateY(-25px);
+  }
+  50%,
+  66% {
+    transform: translateY(-25px) rotate(-5deg);
+  }
+  58% {
+    transform: translateY(-25px) rotate(5deg);
+  }
+}
+@keyframes g-dot {
+  0%,
+  40%,
+  76%,
+  100% {
+    opacity: 0;
+  }
+  45%,
+  72% {
+    opacity: 1;
+  }
+}
+@keyframes g-press {
+  0%,
+  31%,
+  92%,
+  100% {
+    transform: none;
+  }
+  37% {
+    transform: translateY(3px) rotate(5deg);
+  }
+  43%,
+  76% {
+    transform: translateY(2px) rotate(4deg);
+  }
+  84% {
+    transform: translateY(-2px) rotate(-1.5deg);
+  }
+}
+@keyframes g-arrow {
+  0%,
+  45%,
+  100% {
+    transform: none;
+  }
+  20% {
+    transform: translateY(-3px);
+  }
+  32% {
+    transform: translateY(2px);
+  }
+}
+@keyframes g-ready {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.1);
+  }
+}
+@keyframes g-point {
+  to {
+    transform: translateY(-5px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #empty *,
+  .g-cta,
+  .g-cta *,
+  .install-hint .i:first-child {
+    animation: none !important;
+  }
+}

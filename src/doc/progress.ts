@@ -1,13 +1,15 @@
 import type { DocView } from './types.ts';
 import type { Movement } from '../core/progress.ts';
-import { flushProgress, moved, onSample, pendingPosition } from '../reader/progress.ts';
-import { posOf } from '../core/docreader.ts';
+import { flushProgress, moved, onSample, pendingMove } from '../reader/progress.ts';
+import { finishFile, touch } from '../reader/seen.ts';
 import type { Book } from '../types/model.ts';
 
 type Source = Extract<Movement, { kind: 'doc' }>['source'];
-export function resumeAt(book: Book, page: string): number {
-  const pending = pendingPosition(book, 'doc', page);
-  return typeof pending === 'number' ? pending : (posOf(book, page) ?? 0);
+export function lastAt(book: Book, page: string): { at: number; r?: number } {
+  const move = pendingMove(book, 'doc', page);
+  return move?.kind === 'doc'
+    ? { at: move.value, r: move.r }
+    : (book.docPos?.find((e) => e.page === page) ?? { at: 0 });
 }
 export function progress(doc: DocView, automatic: () => boolean) {
   let box: HTMLElement | undefined,
@@ -24,8 +26,12 @@ export function progress(doc: DocView, automatic: () => boolean) {
     corrected();
     const { book, page } = doc;
     if (!doc.handle || !book || !page || !height || !Number.isFinite(at) || at < 0) return;
-    const text = doc.handle.passage?.(at);
-    moved(book, { kind: 'doc', page: page.name, source, value: Math.round(at * 1e4) / 1e4, text });
+    const text = doc.handle.passage?.(at),
+      range = doc.scroller.scrollHeight - height,
+      r = range - top <= 1 ? 1 : top < height ? 0 : Math.min(0.9999, Math.round((top / range) * 1e4) / 1e4);
+    touch(book);
+    if (r === 1 && (range <= 1 || source === 'scroll' || source === 'auto')) finishFile(book, page);
+    moved(book, { kind: 'doc', page: page.name, source, value: Math.round(at * 1e4) / 1e4, text, r });
   }
   function sample() {
     if (!box || !doc.handle || box !== doc.scroller || box.scrollTop === top) return;

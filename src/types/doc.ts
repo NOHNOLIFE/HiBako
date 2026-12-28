@@ -46,6 +46,7 @@ export interface DocPages {
 export interface DocHandle {
   readonly format: DocFormat;
   readonly size?: number;
+  readonly short: boolean;
   locate(top: number): number;
   rowAt(top: number): number;
   readonly line?: number;

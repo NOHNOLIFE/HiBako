@@ -1,4 +1,6 @@
 import { make, icon } from './dom.ts';
+import { fullName, setName } from './names.ts';
+import type { Named } from './names.ts';
 
 export interface BookNameOptions {
   icon?: boolean;
@@ -6,14 +8,14 @@ export interface BookNameOptions {
 
 export function bookName(
   el: Element,
-  text: string,
+  text: Named,
   virtual?: boolean,
   { icon: withIcon = true }: BookNameOptions = {},
 ): void {
   el.classList.toggle('virt-name', !!virtual);
-  if (!virtual || !withIcon) return void (el.textContent = text);
+  if (!virtual || !withIcon) return setName(el, text);
   const wrap = make('span', 'virt-wrap');
-  wrap.append(virtMark('virt-inline'), text);
+  wrap.append(virtMark('virt-inline'), fullName(text));
   el.replaceChildren(wrap);
 }
 export function virtMark(cls = ''): HTMLElement {

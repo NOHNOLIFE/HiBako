@@ -62,3 +62,6 @@
   overflow-wrap: anywhere;
   background: repeating-linear-gradient(-45deg, var(--page-bg) 0 12px, var(--page-hi) 12px 24px);
 }
+.page.failed > .file-name {
+  justify-self: center;
+}

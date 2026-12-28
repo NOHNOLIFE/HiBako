@@ -61,7 +61,7 @@ import { install as readerEdges } from './reader/edges.ts';
 import { install as keyInput } from './reader/keys.ts';
 import { install as windows } from './core/windows.ts';
 import { install as shelfUI } from './shelf/shelf.ts';
-import { install as settingsPanel } from './panels/settings.ts';
+import { install as settingsPanel, visitSwitch } from './panels/settings.ts';
 import { install as backup } from './panels/backup.ts';
 import { install as dataDir } from './panels/datadir.ts';
 import { install as autoBackup } from './panels/autobackup.ts';
@@ -77,7 +77,6 @@ import { install as addTo } from './marks/addto.ts';
 import { install as focusMode } from './reader/focus.ts';
 import { install as keyFocus } from './ui/keyfocus.ts';
 import { install as overview } from './reader/overview.ts';
-import { install as helpPanel } from './panels/help.ts';
 import { install as newsPanel } from './panels/news.ts';
 import { install as quickHide } from './panels/quickhide.ts';
 import { install as pictures } from './pic/pic.ts';
@@ -96,7 +95,7 @@ import { canCopyFile } from './reader/copyfile.ts';
 import { install as playerMode } from './media/deck.ts';
 import { install as pbfImport } from './marks/pbf.ts';
 import { install as navHistory } from './reader/navhistory.ts';
-import { install as usageStats } from './stats/stats.ts';
+import { install as usageStats, usage } from './stats/stats.ts';
 import { reportVisits } from './platform/web/visit.ts';
 
 function copied(): Handoff | null {
@@ -324,7 +323,6 @@ addTo(ctx);
 focusMode(ctx);
 keyFocus(ctx);
 overview(ctx);
-helpPanel(ctx);
 newsPanel(ctx);
 pictures(ctx);
 coverPicker(ctx);
@@ -343,6 +341,7 @@ installFrames(ctx);
 pbfImport(ctx);
 navHistory(ctx);
 usageStats(ctx);
+visitSwitch(ctx, reportVisits(usage.hours));
 connectHide();
 checkInstalled(ctx);
 const testHook = globalThis as typeof globalThis & { __mvTest?: unknown; mvCtx?: Ctx };
@@ -390,4 +389,3 @@ if (new URLSearchParams(location.search).get('from') === 'v1') {
   sayKey('upgraded', 10000);
 }
 appUpdate(ctx, cold);
-reportVisits();

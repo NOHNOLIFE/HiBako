@@ -11,6 +11,7 @@ import {
   stackPages,
   visiblePages,
 } from '../core/pdflayout.ts';
+import { SHORT } from '../core/readstate.ts';
 import { make } from '../ui/dom.ts';
 import { spinner } from '../ui/spinner.ts';
 import type { DocHandle, DocMount } from '../types/doc.ts';
@@ -326,6 +327,7 @@ export function pdfView(lib: PdfLib, loaded: LoadedPdf, first: PDFPageProxy, mou
   return {
     format: 'pdf',
     size: slots.length,
+    short: slots.length <= SHORT.pdf,
     locate: (top) => locatePage(stack, top - pad),
     rowAt: (top) => locatePage(stack, top - pad),
     get geometryVersion() {

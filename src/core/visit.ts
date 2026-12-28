@@ -13,10 +13,13 @@ export function parseVisit(raw: string | null): VisitLog | null {
 }
 export function visitOf(log: VisitLog | null, today: string) {
   if (log?.last === today) return null;
+  const seen = log && monday(log.last),
+    week = seen !== monday(today);
   return {
     since: log?.since ?? monday(today),
     first: !log,
-    week: !log || monday(log.last) !== monday(today),
+    week,
     month: log?.last.slice(0, 7) !== today.slice(0, 7),
+    used: week ? seen : null,
   };
 }

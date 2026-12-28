@@ -36,7 +36,7 @@ export interface FileQueueOptions<T extends FileItem> {
   scope(): unknown;
   passes(it: T): boolean;
   current(it: T): boolean;
-  tag(it: T): string;
+  tag?(it: T): string;
   mark?(el: HTMLElement, it: T): void;
   actions: readonly { id: string; icon: string; label: string; run(it: T): unknown }[];
   move(list: T[], to: ListEdge | number): unknown;
@@ -114,7 +114,7 @@ export function fileQueue<T extends FileItem>(ctx: Ctx, o: FileQueueOptions<T>) 
       return el;
     },
     sync(el, it) {
-      const tag = o.tag(it);
+      const tag = o.tag?.(it);
       tiles.sync(el, it, {
         i: pageNumber(it.book, it.page.name),
         sub: [tag, o.grouped() ? '' : ctx.title(it.book)].filter(Boolean).join(' · '),

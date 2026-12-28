@@ -349,6 +349,36 @@ button.tile:not(:disabled):active {
   transform-origin: left;
 }
 
+.t-ring {
+  --ring-w: 1.75px;
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: var(--t-icon);
+  height: var(--t-icon);
+  border-radius: 50%;
+}
+.t-ring::before,
+.t-ring[data-read='done']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: conic-gradient(
+    var(--accent-hi) calc(var(--pg, 0) * 1turn),
+    color-mix(in srgb, var(--t-ink) 38%, transparent) 0
+  );
+  mask: radial-gradient(farthest-side, transparent calc(100% - var(--ring-w) - 0.5px), #000 calc(100% - var(--ring-w)));
+}
+.t-ring[data-read='new']::before {
+  mask: none;
+}
+.t-ring[data-read='done']::after {
+  inset: 30%;
+  background: var(--accent-hi);
+  mask: none;
+}
+
 .t-chip {
   display: inline-flex;
   flex: none;
@@ -444,7 +474,7 @@ button.tile:not(:disabled):active {
   }
 }
 
-[data-tier='s'] :is(.t-bl, .t-br) > .t-chip:not(.t-min-m, .t-min-l) ~ .t-chip:not(.t-min-m, .t-min-l),
+[data-tier='s'] :is(.t-bl, .t-br) > .t-chip:not(.t-min-m, .t-min-l, .t-pages) ~ .t-chip:not(.t-min-m, .t-min-l),
 [data-tier='s'] .t-min-m,
 [data-tier='s'] .t-nm {
   display: none;
@@ -548,11 +578,16 @@ button.tile:not(:disabled):active {
 #books .book:is(.t-nm-on, .t-nm-on-m, .t-nm-on-l) .t-kinds {
   margin-right: calc((var(--t-icon) - var(--t-chip-h)) / 2);
 }
-#books .t-pages > .i {
-  display: none;
+#books .t-pages {
+  gap: var(--sp-1);
 }
+#books [data-tier]:not([data-tier='l']) .t-pages {
+  gap: 0;
+  font-size: 0;
+}
+#books.hide-shelfProgress [data-tier]:not([data-tier='l']) .t-pages,
 #books.hide-shelfTitles .book:not(.is-hot) > .t-nm,
-#books.hide-shelfProgress .book > .t-pg {
+#books.hide-shelfProgress .t-ring {
   display: none;
 }
 .t-nm.t-nm-ico {

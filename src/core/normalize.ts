@@ -117,6 +117,7 @@ function docFields(b: RawBook): void {
     });
   if (out.length !== list.length) b.bookmarks = out;
   byPage(b, 'docPos', (x) => isPos(x.at) && (x.text === undefined || typeof x.text === 'string'));
+  for (const x of arr(b.docPos)) if (isRec(x) && !(isPos(x.r) && (x.r as number) <= 1)) delete x.r;
   byPage(b, 'encPick', (x) => isStr(x.enc));
 }
 const trusted = (b: RawBook): Book => b as unknown as Book;
@@ -154,6 +155,7 @@ export function normalize(raw: object): Book {
   if (isNewerSchema(raw as RawBook)) return trusted(raw as RawBook);
   const b = upgrade(raw as RawBook);
   if (b.archived !== true) delete b.archived;
+  if (!Number.isSafeInteger(b.seen) || !isPos(b.seen)) delete b.seen;
   for (const k of LISTS) if (!Array.isArray(b[k])) b[k] = [];
   if (b.parked != null && !Array.isArray(b.parked)) delete b.parked;
   docFields(b);

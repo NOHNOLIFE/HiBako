@@ -1,11 +1,12 @@
 .set-panel {
   width: var(--dlg-md);
-  height: var(--dlg-h);
+  height: min(52rem, 94vh);
+  max-height: none;
 }
 #settings[data-page] {
   overflow: hidden;
 }
-#settings:is([data-page='help'], [data-page='recap']) {
+#settings[data-page='recap'] {
   width: var(--dlg-xl);
 }
 #settings[data-page] > :is(header, .set-body) {

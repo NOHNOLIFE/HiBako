@@ -1,6 +1,6 @@
 import { STATE, ACTIONS_MAX, tierOf } from '../core/tilespec.ts';
 import type { ActiveShowMode, Tier, TileKind } from '../core/tilespec.ts';
-import type { PageKind } from '../types/model.ts';
+import type { PageKind, ReadState } from '../types/model.ts';
 
 export type TileProfile = 'lite' | 'full';
 export interface TileRootOptions {
@@ -154,12 +154,15 @@ export function tileButton(
   return el;
 }
 export { ACTIONS_MAX };
+export function readRing(state: ReadState, ratio: number): HTMLSpanElement {
+  const el = h('span', 't-ring');
+  el.dataset.read = state;
+  el.style.setProperty('--pg', String(ratio));
+  return el;
+}
 export function progressBar(ratio = 0): HTMLSpanElement {
   const el = h('span', 't-pg');
   el.setAttribute('aria-hidden', 'true');
-  return setProgress(el, ratio);
-}
-export function setProgress<T extends HTMLElement>(el: T, ratio: number): T {
   const r = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
   el.style.setProperty('--pg', String(r));
   el.hidden = r <= 0;

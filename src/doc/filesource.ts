@@ -7,9 +7,7 @@ import type { FileRun } from '../reader/filequeue.ts';
 import type { DocView } from './types.ts';
 import { DOC_EXTS, toggleExt } from '../core/doclist.ts';
 import { MODES } from '../core/viewmode.ts';
-import { docLabel, stem } from '../core/model.ts';
 import { fmt, t } from '../core/locale.ts';
-import { baseName } from '../reader/fileitem.ts';
 import { fileQueue, queueInfo } from '../reader/filequeue.ts';
 import { icon, iconButton, make, pickCheck, setLabel } from '../ui/dom.ts';
 import { listSwitch } from '../ui/listswitch.ts';
@@ -96,7 +94,7 @@ export function pageSource(ctx: Ctx, view: DocView): PageSource {
         : null;
     },
     empty: () => ({ text: t(view.usable ? 'drPageLoading' : 'drNoOpen') }),
-    title: () => (view.page ? stem(baseName(view.page)) : t('drPages')),
+    title: () => view.page ?? t('drPages'),
     pos: (n, m) => fmt('ovPos', { n, m }),
   };
 }
@@ -196,7 +194,6 @@ export function docSource(ctx: Ctx, view: DocView, filtered: () => void): DocSou
       scope: () => docs().source(),
       passes: (it) => filter().passes(it),
       current: (it) => it.book.id === view.book?.id && it.page.name === view.page?.name,
-      tag: (it) => docLabel(it.page),
       actions: [{ id: 'remove', icon: 'close', label: 'deckRemove', run: (it) => docs().removeAll([it]) }],
       move: (list, to) => docs().move(list, to),
       remove: (list) => docs().removeAll(list),

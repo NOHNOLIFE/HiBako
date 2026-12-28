@@ -1,8 +1,18 @@
-import type { PageKind, ShelfFilter } from '../types/model.ts';
+import type { PageKind, ReadState, ShelfFilter } from '../types/model.ts';
 import { norm } from './match.ts';
 
 export const KINDS: readonly PageKind[] = ['image', 'video', 'audio', 'doc'];
-export const EMPTY: ShelfFilter = { q: '', min: '', max: '', rmin: '', rmax: '', tags: [], marked: false, kinds: [] };
+export const STATES: readonly ReadState[] = ['new', 'open', 'on', 'done'];
+export const EMPTY: ShelfFilter = {
+  q: '',
+  min: '',
+  max: '',
+  rmin: '',
+  rmax: '',
+  tags: [],
+  marked: false,
+  kinds: [],
+};
 export const RATE_MIN = 1,
   RATE_MAX = 10,
   RATE_STEP = 0.5;
@@ -27,7 +37,8 @@ export function normalizeFilter(f: unknown): ShelfFilter {
       seen.add(norm(x));
       tags.push(x.trim());
     }
-  const kinds = Array.isArray(raw.kinds) ? KINDS.filter((k) => (raw.kinds as unknown[]).includes(k)) : [];
+  const some = <T>(all: readonly T[], v: unknown): T[] => (Array.isArray(v) ? all.filter((k) => v.includes(k)) : []);
+  const states = some(STATES, raw.states);
   const rate = (v: unknown): string => rateText(rateValue(v));
   return {
     q: typeof raw.q === 'string' ? raw.q : '',
@@ -37,14 +48,25 @@ export function normalizeFilter(f: unknown): ShelfFilter {
     rmax: rate(raw.rmax),
     tags,
     marked: !!raw.marked,
-    kinds,
+    kinds: some(KINDS, raw.kinds),
+    ...(states.length && { states }),
   };
 }
 export const sameFilter = (a: ShelfFilter, b: ShelfFilter): boolean => {
   const k = (f: ShelfFilter) =>
-    JSON.stringify([f.q.trim(), f.min, f.max, f.rmin, f.rmax, f.tags.map(norm).sort(), f.marked, f.kinds]);
+    JSON.stringify([f.q.trim(), f.min, f.max, f.rmin, f.rmax, f.tags.map(norm).sort(), f.marked, f.kinds, f.states]);
   return k(a) === k(b);
 };
 
 export const hasFilter = (f: ShelfFilter): boolean =>
-  !!(f.q.trim() || f.min || f.max || f.rmin || f.rmax || f.tags.length || f.marked || f.kinds.length);
+  !!(
+    f.q.trim() ||
+    f.min ||
+    f.max ||
+    f.rmin ||
+    f.rmax ||
+    f.tags.length ||
+    f.marked ||
+    f.kinds.length ||
+    f.states?.length
+  );

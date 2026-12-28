@@ -421,9 +421,9 @@ button.tag[aria-pressed='true'] {
 .book.li.expired .li-sub > :first-child {
   color: var(--danger);
 }
-.hide-shelfProgress .bk-pct,
-.hide-shelfProgress .li-pic > .t-pg {
-  display: none;
+.bk-pages > .t-ring {
+  margin-inline-end: var(--sp-1);
+  vertical-align: -0.15em;
 }
 .bk-tags {
   display: flex;
@@ -455,7 +455,13 @@ button.tag[aria-pressed='true'] {
 .book.li-mix > .bk-facts {
   margin-inline-end: calc(4 * var(--t-btn) + var(--sp-2));
 }
-.bk-facts > .t-kinds {
+@media (min-width: 561px) {
+  .book.li-text > .li-sub {
+    margin-inline-end: calc(4 * var(--t-btn) + var(--sp-2));
+  }
+}
+.bk-facts > .t-kinds,
+.bk-pages {
   position: relative;
 }
 .kt-go {
@@ -575,7 +581,7 @@ button.tag[aria-pressed='true'] {
   }
 }
 
-#books .book > :is(.t-warn, .t-lock) {
+#books .book :is(.t-warn, .t-lock, .t-pages, .bk-pages) {
   pointer-events: auto;
   cursor: pointer;
 }

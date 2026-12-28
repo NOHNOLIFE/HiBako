@@ -53,7 +53,6 @@ extend({
   newsView: ['View', '查看', '表示', '보기'],
   newsAll: ['All updates', '全部更新与公告', 'すべて表示', '모두 보기'],
   newsPromo: ['Event', '活动', 'イベント', '이벤트'],
-  newsNotice: ['Notice', '公告', 'お知らせ', '공지'],
   updateReady: [
     'A new version is ready',
     '新版本已就绪',
@@ -79,7 +78,6 @@ const KEY = 'mv2:news',
   TOAST = 10000,
   UPDATED = 5000,
   DUE_DAYS = 3;
-type Tab = 'updates' | 'notices';
 
 const load = (): NewsState => readState(storage().kv.get(KEY), Date.now(), __MV_VERSION__),
   save = (s: NewsState): void => {
@@ -94,20 +92,9 @@ export function install(ctx: Ctx): void {
     ver = make('strong'),
     state = make('span', 'news-state'),
     apply = make('button', 'primary'),
-    tabs = make('div', 'news-tabs'),
-    list = make('div', 'news-list'),
-    tabBtn = {
-      updates: make('button', 'news-tab', t('newsUpdates')),
-      notices: make('button', 'news-tab', t('newsNotices')),
-    };
+    list = make('div', 'news-list');
   dialog.id = 'newsPanel';
   dialog.setAttribute('aria-labelledby', 'newsTitle');
-  tabs.setAttribute('role', 'tablist');
-  for (const [name, b] of Object.entries(tabBtn) as [Tab, HTMLButtonElement][]) {
-    b.setAttribute('role', 'tab');
-    b.onclick = () => show(name);
-  }
-  tabs.append(tabBtn.updates, tabBtn.notices);
   apply.append(icon('refresh'), make('span', '', t('updateNow')));
   apply.hidden = true;
   apply.onclick = () => {
@@ -115,28 +102,23 @@ export function install(ctx: Ctx): void {
     ctx.emit('swApply');
   };
   status.append(ver, state, apply);
-  dialog.append(header.head, status, tabs, list);
+  dialog.append(header.head, status, list);
   document.body.append(dialog);
   backdropClose(dialog);
   header.title.addEventListener('click', (e) => {
     if (e.ctrlKey && e.shiftKey) void reset(false).then(() => say(t('newsReset')));
   });
 
-  tabs.hidden = !RELEASES.length;
-  let tabNow: Tab = 'updates',
-    fresh = { v: new Set<string>(), n: new Set<string>() },
-    waiting = false,
+  const fresh = new Set<string>();
+  let waiting = false,
     bar: BannerHandle | null = null,
     pulled = 0;
 
-  const notices = (): Notice[] => load().feed.items;
   const dots = (): void => {
     const s = load(),
       u = unread(s, RELEASES, s.feed.items, __MV_VERSION__);
     for (const el of document.querySelectorAll('[data-act="news"], .tb[data-act="settings"]'))
       el.toggleAttribute('data-dot', !!(u.releases.length + u.notices.length));
-    tabBtn.updates.toggleAttribute('data-dot', !!u.releases.length);
-    tabBtn.notices.toggleAttribute('data-dot', !!u.notices.length);
   };
   const md = (src: string): HTMLElement => {
     const el = make('div', 'md-flow');
@@ -145,7 +127,7 @@ export function install(ctx: Ctx): void {
   };
   function item(title: string, sub: string, body: string, isNew: boolean, chip?: string): HTMLElement {
     const el = make('article', 'news-item'),
-      h = make('h3', '', title);
+      h = make('h4', '', title);
     if (chip) h.append(make('span', 'news-chip', chip));
     if (isNew) h.append(make('span', 'news-chip new', t('newsNew')));
     el.append(h);
@@ -160,44 +142,43 @@ export function install(ctx: Ctx): void {
     state.dataset.tip = t('newsFoot');
     apply.hidden = !waiting;
     apply.querySelector('span')!.textContent = t('updateNow');
-    tabBtn.updates.textContent = t('newsUpdates');
-    tabBtn.notices.textContent = t('newsNotices');
-    for (const [name, b] of Object.entries(tabBtn)) b.setAttribute('aria-selected', String(name === tabNow));
-    const rows: HTMLElement[] = [];
-    if (tabNow === 'updates')
-      for (const r of RELEASES)
-        rows.push(item(fmt('newsRelease', { v: r.v }), r.date, pickWords(r.body, lang), fresh.v.has(r.v)));
-    else {
-      for (const n of notices())
-        rows.push(
+    const section = (title: string, rows: HTMLElement[]) => (rows.length ? [make('h3', '', t(title)), ...rows] : []);
+    list.replaceChildren(
+      ...section(
+        'newsNotices',
+        load().feed.items.map((n) =>
           item(
             pickWords(n.title, lang),
             new Date(n.from).toLocaleDateString(lang),
             pickWords(n.body, lang),
-            fresh.n.has(n.id),
-            t(n.type === 'promo' ? 'newsPromo' : 'newsNotice'),
+            fresh.has(n.id),
+            n.type === 'promo' ? t('newsPromo') : undefined,
           ),
-        );
-      if (!rows.length) rows.push(make('p', 'news-empty', t('newsEmptyNotices')));
-    }
-    list.replaceChildren(...rows);
-    list.scrollTop = 0;
+        ),
+      ),
+      ...section(
+        'newsUpdates',
+        RELEASES.map((r) => item(fmt('newsRelease', { v: r.v }), r.date, pickWords(r.body, lang), fresh.has(r.v))),
+      ),
+    );
+    if (!list.firstChild) list.append(make('p', 'news-empty', t('newsEmptyNotices')));
     dots();
   }
-  function show(name: Tab): void {
-    tabNow = name;
-    const s = load();
-    save(name === 'updates' ? readUpdates(s, __MV_VERSION__) : readNotices(s, s.feed.items));
-    render();
-  }
-  function open(name?: Tab): void {
+  function show(): void {
     const s = load(),
       u = unread(s, RELEASES, s.feed.items, __MV_VERSION__);
-    fresh = { v: new Set(u.releases.map((r) => r.v)), n: new Set(u.notices.map((n) => n.id)) };
-    openSettingsPage(dialog);
-    show(name ?? (!RELEASES.length || (!u.releases.length && u.notices.length) ? 'notices' : 'updates'));
+    for (const r of u.releases) fresh.add(r.v);
+    for (const n of u.notices) fresh.add(n.id);
+    save(readNotices(readUpdates(s, __MV_VERSION__), s.feed.items));
+    render();
   }
-  ctx.actions.news = () => open();
+  function open(): void {
+    fresh.clear();
+    openSettingsPage(dialog);
+    show();
+    list.scrollTop = 0;
+  }
+  ctx.actions.news = open;
   ctx.on('lang', () => {
     if (dialog.open) render();
   });
@@ -224,7 +205,7 @@ export function install(ctx: Ctx): void {
           primary: true,
           run() {
             gone();
-            open(p.releases.length ? 'updates' : 'notices');
+            open();
           },
         },
         { key: 'close', icon: 'close', iconOnly: true, run: () => gone() },
@@ -253,14 +234,13 @@ export function install(ctx: Ctx): void {
       wrap = make('div', 'md-wrap'),
       body = pickWords(f.body, lang);
     if (body) wrap.append(md(body));
-    const tab: Tab = rel ? 'updates' : 'notices';
     alertBox({
       id: 'newsModal',
       icon: 'news',
       title: rel ? fmt('newsRelease', { v: (f as Release).v }) : pickWords((f as Notice).title, lang),
       body: wrap,
       actions: [
-        { text: t('newsAll'), run: () => void open(tab) },
+        { text: t('newsAll'), run: open },
         { text: t('close'), primary: true },
       ],
     });
@@ -300,7 +280,7 @@ export function install(ctx: Ctx): void {
       const now = Date.now(),
         feed = parseFeed(JSON.parse(text), now, __MV_VERSION__);
       save({ ...load(), feed, at: now });
-      if (dialog.open) render();
+      if (dialog.open) show();
       dots();
       due();
     } catch {}
@@ -360,10 +340,6 @@ export function install(ctx: Ctx): void {
     if (Date.now() - pulled >= PULL) void pull();
   });
 
-  new MutationObserver(() => {
-    if (shelf().open) setTimeout(() => run('shelf'), 400);
-  }).observe(shelf(), { attributes: true, attributeFilter: ['open'] });
-
   async function reset(all: boolean): Promise<void> {
     const s = load();
     save({
@@ -387,6 +363,9 @@ export function install(ctx: Ctx): void {
     await Promise.race([feed, sleep(WAIT_FEED)]);
     while (updating()) await sleep(200);
     settle();
+    new MutationObserver(() => {
+      if (shelf().open) setTimeout(() => run('shelf'), 400);
+    }).observe(shelf(), { attributes: true, attributeFilter: ['open'] });
   })();
   dots();
 }

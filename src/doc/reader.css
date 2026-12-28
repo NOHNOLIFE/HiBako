@@ -4,7 +4,7 @@
   z-index: var(--z-deck);
   color: var(--text);
   --doc-bg: #17181c;
-  --doc-pad: rgb(12 14 18 / 62%);
+  --doc-pad: rgb(12 14 18 / 30%);
   --doc-fg: #d5d2cc;
   --doc-link: #8ab4ff;
   --doc-scheme: dark;
@@ -18,7 +18,7 @@
 }
 .dr-view {
   position: absolute;
-  inset: calc(var(--top) + var(--tpin)) var(--dock) var(--cbpin) var(--dockL);
+  inset: var(--tpin-y) var(--dock) var(--cbpin) var(--dockL);
 }
 .dr-stage,
 .dr-scroll,

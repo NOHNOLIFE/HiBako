@@ -47,6 +47,7 @@ export interface SelectOptions {
   auto?: boolean;
   keep?: boolean;
   quiet?: boolean;
+  resume?: boolean;
 }
 
 export interface PagePos {
@@ -138,6 +139,7 @@ export interface ReaderView {
   readonly max: number;
   readonly atStart: boolean;
   readonly atEnd: boolean;
+  ending(at?: boolean): boolean;
   scrollTo(y: number, smooth?: boolean): void;
   total(): number;
   sized(page: Page, w: number, h: number): void;

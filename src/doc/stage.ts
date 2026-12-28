@@ -10,6 +10,7 @@ import { docKind, shownName } from '../core/model.ts';
 import { t } from '../core/locale.ts';
 import { clipRect, showCue } from '../ui/cue.ts';
 import { make, openDialog, say, sayKey } from '../ui/dom.ts';
+import { fileName, nameLines } from '../ui/names.ts';
 import { tap } from '../ui/dragscroll.ts';
 import { pullTurn, turnCue } from '../ui/turncue.ts';
 import type { TurnCue } from '../ui/turncue.ts';
@@ -20,7 +21,7 @@ import { openText } from './text.ts';
 import { askPassword, grantAccess, readDoc, TooLarge } from './load.ts';
 import { motion } from './autoscroll.ts';
 import type { Motion } from './autoscroll.ts';
-import { progress, resumeAt } from './progress.ts';
+import { lastAt, progress } from './progress.ts';
 import { isFrozen } from '../core/store.ts';
 
 const TELL = 250,
@@ -46,7 +47,7 @@ export interface Stage extends DocView {
   readonly dark: boolean;
   setDark(on: boolean): void;
   setSelecting(on: boolean): void;
-  toggleAuto(): void;
+  toggleAuto(keyed?: boolean): void;
   neighbor(d: 1 | -1): DocItem | null;
   turn(d: 1 | -1): void;
   toEdge(end: boolean): void;
@@ -55,7 +56,7 @@ export interface Stage extends DocView {
   setZoom(value: number): void;
   setLeading(value: DocLeading): void;
   setEncoding(value: string): void;
-  load(book: Book, i: number, at: number | undefined, auto: boolean, source: LoadSource): Promise<void>;
+  load(book: Book, i: number, at: number | undefined, auto: boolean, source: LoadSource, back?: boolean): Promise<void>;
   clear(key?: string): void;
   check(): void;
   report(): void;
@@ -210,7 +211,7 @@ export function stage(ctx: Ctx, layer: HTMLElement, hooks: StageHooks): Stage {
       to = candidate && ctx.doc.list.live(candidate);
     if (!to) return false;
     const auto = source === 'auto';
-    void load(to.book, to.i, auto ? 0 : undefined, auto, source);
+    void load(to.book, to.i, auto ? 0 : undefined, auto, source, d < 0);
     return true;
   }
 
@@ -238,7 +239,7 @@ export function stage(ctx: Ctx, layer: HTMLElement, hooks: StageHooks): Stage {
       d,
       to && {
         cover: (el) => ctx.pic.show(el, to.book, to.page),
-        name: (el) => (el.textContent = to.name),
+        name: (el) => el.replaceChildren(fileName(to.page, nameLines)),
       },
       t(d > 0 ? 'drNoNext' : 'drNoPrev'),
       () => advance(d, 'open'),
@@ -319,7 +320,7 @@ export function stage(ctx: Ctx, layer: HTMLElement, hooks: StageHooks): Stage {
     if (run.on) saved.sample();
     saved.corrected();
     report();
-    hooks.scrolled();
+    if (!run.on) hooks.scrolled();
   }
   function newScroller(): HTMLDivElement {
     const box = make('div', 'dr-scroll');
@@ -364,7 +365,7 @@ export function stage(ctx: Ctx, layer: HTMLElement, hooks: StageHooks): Stage {
     return box;
   }
 
-  async function load(b: Book, i: number, at: number | undefined, auto: boolean, source: LoadSource): Promise<void> {
+  const load: Stage['load'] = async (b, i, at, auto, source, back = false) => {
     const p = b.pages[i],
       kind = p && docKind(p);
     if (!kind) return;
@@ -388,7 +389,7 @@ export function stage(ctx: Ctx, layer: HTMLElement, hooks: StageHooks): Stage {
     const retry = (): void => {
         const now = books.get(b.id) === b ? pageNumber(b, p.name) : -1;
         if (now < 0) clear('missing');
-        else void load(b, now, at, auto, source);
+        else void load(b, now, at, auto, source, back);
       },
       fail = (key: string, action?: [string, () => void]): void => {
         run.stop();
@@ -436,7 +437,9 @@ export function stage(ctx: Ctx, layer: HTMLElement, hooks: StageHooks): Stage {
       state.replaceChildren();
       const zoom = ctx.get('docZoom')?.[next.format];
       if (zoom && zoom !== 1) next.setZoom(zoom);
-      const start = wanted ?? resumeAt(b, p.name),
+      const last = lastAt(b, p.name),
+        top = source === 'open' && !back && (next.short || last.r === 1),
+        start = wanted ?? (top ? 0 : last.at),
         depth = source === 'open' && at != null ? middle(next) : undefined;
       if (start > 0) position(next, start, depth);
       else next.update();
@@ -458,7 +461,7 @@ export function stage(ctx: Ctx, layer: HTMLElement, hooks: StageHooks): Stage {
       if (err === 'NotAllowedError') return fail('missing', ['allow', () => void grantAccess(b, p).then(retry)]);
       fail(err === 'NotFoundError' || err === 'NotReadableError' ? 'missing' : 'drBadFile', ['mvRetry', retry]);
     }
-  }
+  };
   function clear(key = 'drNoDoc'): void {
     drop();
     run.stop();
@@ -536,12 +539,16 @@ export function stage(ctx: Ctx, layer: HTMLElement, hooks: StageHooks): Stage {
       sayKey(on ? 'drSelectOn' : 'drSelectOff');
       hooks.sync();
     },
-    toggleAuto() {
-      if (run.on) return run.stop();
+    toggleAuto(keyed = false) {
+      if (run.on) {
+        if (keyed) say('');
+        return run.stop();
+      }
       whenReady(() => {
         if (run.on) return run.stop();
         run.halt();
         run.start();
+        if (keyed) sayKey('autoHint');
       });
     },
     turn(d) {

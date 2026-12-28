@@ -21,7 +21,8 @@ import { deckMenu } from './deckmenu.ts';
 import { pullTurn, turnCue } from '../ui/turncue.ts';
 import type { TurnCue } from '../ui/turncue.ts';
 import { markKey } from '../ui/markkey.ts';
-import { pageKind, pageList, shownName, stem } from '../core/model.ts';
+import { fileName, nameLines } from '../ui/names.ts';
+import { pageKind, pageList } from '../core/model.ts';
 import { pageNumber } from '../core/pageindex.ts';
 import { stepMark } from '../core/docreader.ts';
 import { rawMarks } from '../core/markindex.ts';
@@ -263,12 +264,13 @@ export function install(ctx: Ctx): (box: HTMLElement, resize: boolean) => DeckVi
       }
     }
     function pin(patch: Partial<PinParts>): void {
-      const next = { ...pins, ...patch };
-      if (next.dock === pins.dock && next.list === pins.list && next.left === pins.left) return;
+      const old = pins,
+        next = { ...old, ...patch };
+      if (next.dock === old.dock && next.list === old.list && next.left === old.left) return;
       pins = next;
-      ctx.put(BAR_PIN, next.dock);
-      ctx.put(LIST_PIN, next.list);
-      ctx.put(LEFT_PIN, next.left);
+      if (next.dock !== old.dock) ctx.put(BAR_PIN, next.dock);
+      if (next.list !== old.list) ctx.put(LIST_PIN, next.list);
+      if (next.left !== old.left) ctx.put(LEFT_PIN, next.left);
       edgesChanged();
       if (!resize) return layout();
       if (queued) return;
@@ -387,7 +389,7 @@ export function install(ctx: Ctx): (box: HTMLElement, resize: boolean) => DeckVi
                 ctx.pic.show(el, to.book, page);
                 if (pageKind(page) === 'video') void ctx.frames.want(to.book, page).catch(() => {});
               },
-              name: (el) => (el.textContent = stem(shownName(page).split('/').pop()!)),
+              name: (el) => el.replaceChildren(fileName(page, nameLines)),
             }
           : null,
         t(d > 0 ? 'deckNoNext' : 'deckNoPrev'),

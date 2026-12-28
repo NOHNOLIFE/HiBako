@@ -120,10 +120,6 @@ export function install(ctx: Ctx, cold: boolean): void {
       if (r.active) check();
     })
     .catch(() => {});
-  sw.ready.then(() => {
-    const el = document.getElementById('offline');
-    if (el) el.hidden = false;
-  });
   const back = () => {
     if (!document.hidden && performance.now() - checked >= CHECK) check();
   };

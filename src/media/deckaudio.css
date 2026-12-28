@@ -65,7 +65,6 @@
   max-width: 100%;
   margin-top: var(--gap);
   padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3);
-  gap: var(--sp-2);
   border-radius: var(--r-grp);
   background: rgb(0 0 0 / 20%);
   backdrop-filter: blur(8px);

@@ -1,5 +1,5 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { Book, PageKind } from '../types/model.ts';
+import type { Book, PageKind, ReadState } from '../types/model.ts';
 import type { ShelfState, TagCount } from './state.ts';
 import { norm } from '../core/match.ts';
 import { extend } from '../core/lang.ts';
@@ -94,6 +94,8 @@ export function install(ctx: Ctx, S: ShelfState): void {
     byId('markedToggle').setAttribute('aria-pressed', String(S.F.marked));
     for (const b of byId('kindFilter').querySelectorAll<HTMLElement>('[data-kind]'))
       b.setAttribute('aria-pressed', String(S.F.kinds.includes(b.dataset.kind as PageKind)));
+    for (const b of byId('stateFilter').children as Iterable<HTMLElement>)
+      b.setAttribute('aria-pressed', String(!!S.F.states?.includes(b.dataset.state as ReadState)));
     if (!panel.hidden) drawTags();
     const sum = byId('filterSummary');
     sum.hidden = !panel.hidden || !n;
@@ -115,6 +117,12 @@ export function install(ctx: Ctx, S: ShelfState): void {
     drawFilterUI();
   };
   byId('markedToggle').onclick = () => setFilter({ ...S.F, marked: !S.F.marked });
+  byId('stateFilter').onclick = (e) => {
+    const k = target(e).closest<HTMLElement>('[data-state]')?.dataset.state as ReadState | undefined;
+    if (!k) return;
+    const on = S.F.states ?? [];
+    setFilter({ ...S.F, states: on.includes(k) ? on.filter((x) => x !== k) : [...on, k] });
+  };
   byId('kindFilter').onclick = (e) => {
     const b = target(e).closest<HTMLElement>('[data-kind]');
     if (!b) return;

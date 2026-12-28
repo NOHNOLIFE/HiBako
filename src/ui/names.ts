@@ -1,21 +1,29 @@
-import { shownName, stem } from '../core/model.ts';
+import { docLabel, pageKind, shownName, stem } from '../core/model.ts';
 import type { PageNames } from '../core/model.ts';
 
 export type NamePage = PageNames & { path?: string };
+export type Named = string | NamePage;
 
-export function nameLine(name: string): HTMLSpanElement {
+export const fullName = (name: Named): string => (typeof name === 'string' ? name : shownName(name));
+export function setName(el: Element, name: Named): void {
+  el.replaceChildren(typeof name === 'string' ? name : fileName(name));
+}
+function nameLine(name: string): HTMLSpanElement {
   const el = document.createElement('span');
   el.className = 'name-line';
   el.textContent = name;
   return el;
 }
-export function fileName(page: NamePage): HTMLSpanElement {
-  const full = shownName(page),
-    n = nameLine(stem(full.slice(full.lastIndexOf('/') + 1)));
-  n.dataset.tip = full;
-  return n;
+export function fileName(page: NamePage, text: (name: string) => HTMLElement = nameLine): HTMLSpanElement {
+  const el = document.createElement('span'),
+    ext = document.createElement('span');
+  el.className = 'file-name';
+  ext.className = 'mv-ext ' + pageKind(page);
+  ext.textContent = docLabel(page);
+  el.append(text(stem(shownName(page).split('/').pop()!)), ...(ext.textContent ? [ext] : []));
+  return el;
 }
-export function nameLines(name: string, lead: Node | null = null): HTMLSpanElement {
+export function nameLines(name: string, lead?: Node): HTMLSpanElement {
   const el = document.createElement('span'),
     text = document.createElement('span');
   el.className = 'name-lines';

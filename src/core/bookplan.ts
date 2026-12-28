@@ -21,6 +21,7 @@ const SYNC = new Set([
   'mediaPos',
   'docPos',
   'encPick',
+  'seen',
   'subPick',
   'sort',
   'customCover',

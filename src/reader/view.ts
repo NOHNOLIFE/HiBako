@@ -31,7 +31,7 @@ import { pageKey, pageThumb } from './thumbs.ts';
 import { directions, hitEdge, stopPan } from './pan.ts';
 import { clearEdge } from '../ui/turncue.ts';
 import { limits } from './limits.ts';
-import { nameLine } from '../ui/names.ts';
+import { fileName } from '../ui/names.ts';
 import { stop as stopFling, dragging } from '../ui/dragscroll.ts';
 
 interface HeldAnchor {
@@ -203,6 +203,7 @@ export class Reader implements ReaderView {
   }
 
   private sampledTop = 0;
+  private leap: number | null = null;
   private correcting = false;
   private readonly moved: (book: Book, anchor: ReadingAnchor | null, source: 'jump' | 'scroll') => void;
   sample(source: 'jump' | 'scroll' = 'scroll'): void {
@@ -218,6 +219,9 @@ export class Reader implements ReaderView {
     )
       return;
     if (source === 'scroll' && top === this.sampledTop) return;
+    const far = 3 * this.main.clientHeight;
+    if (top - this.sampledTop > far) this.leap = top;
+    else if (this.leap !== null && Math.abs(top - this.leap) >= far) this.leap = null;
     if (this.listed !== book.pages) {
       const { i } = at(this.panes[0].starts, top + this.main.clientHeight / 2);
       if (this.listed?.[i]?.name !== book.pages[i]?.name) return;
@@ -310,6 +314,17 @@ export class Reader implements ReaderView {
       return this.weights[this.selected + 1] === this.weights.at(-1) && (!l || l.left <= 0);
     }
     return this.max - this.top <= 1;
+  }
+  ending(at = false): boolean {
+    const pages = this.book?.pages,
+      last = pages?.at(-1);
+    if (
+      !last ||
+      (!at && this.leap !== null) ||
+      (kind(last) === 'image' && !last.w && !this.folded?.hide[pages!.length - 1])
+    )
+      return false;
+    return this.single ? this.atEnd : this.max - this.tail - this.top <= this.main.clientHeight / 5;
   }
   scrollTo(y: number, smooth = false): void {
     const dom = y - this.base;
@@ -503,6 +518,7 @@ export class Reader implements ReaderView {
     this.selected = this.followed = -1;
     this.held = null;
     this.keep = null;
+    this.leap = null;
     stopFling();
     clearTimeout(this.shiftTimer);
     this.base = 0;
@@ -624,6 +640,7 @@ export class Reader implements ReaderView {
       this.selected = -1;
     }
     if (end && i >= 0) this.top = this.height;
+    if (this.leap !== null) this.leap += this.top - this.sampledTop;
     this.sampledTop = this.correctedTop = this.top;
     this.follow();
     this.schedule();
@@ -861,7 +878,7 @@ export class Reader implements ReaderView {
           node.classList.replace('failed', 'is-load');
           this.paint();
         });
-        node.replaceChildren(why, nameLine(shownName(page)), retry);
+        node.replaceChildren(why, fileName(page), retry);
       },
       pageKey(book, page),
     );

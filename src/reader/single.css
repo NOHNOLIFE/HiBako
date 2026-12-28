@@ -242,6 +242,9 @@
   overflow-wrap: anywhere;
   overflow: hidden;
 }
+.book-turn .mv-ext {
+  --chip-a: 100%;
+}
 .book-turn .virt-name {
   background: var(--surf-base);
   padding: var(--sp-1) var(--sp-2);

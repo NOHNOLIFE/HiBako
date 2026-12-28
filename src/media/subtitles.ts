@@ -13,6 +13,8 @@ import { sublist } from './sublist.ts';
 import { placePop } from '../ui/placepop.ts';
 import { t } from '../core/locale.ts';
 import { make, icon, say } from '../ui/dom.ts';
+import { setName } from '../ui/names.ts';
+import type { Named } from '../ui/names.ts';
 
 interface VideoFrameElement extends HTMLMediaElement {
   requestVideoFrameCallback?(cb: () => void): number;
@@ -273,11 +275,13 @@ export function install(ctx: Ctx): void {
     },
     true,
   );
-  function item(label: string, checked: boolean, act: () => void): HTMLButtonElement {
+  function item(label: Named, checked: boolean, act: () => void): HTMLButtonElement {
     const b = make('button', 'sp-item');
     b.setAttribute('role', 'menuitemradio');
     b.setAttribute('aria-checked', String(checked));
-    b.append(icon('check'), make('span', '', label));
+    const name = make('span');
+    setName(name, label);
+    b.append(icon('check'), name);
     b.onclick = () => {
       menu.hidePopover();
       act();
@@ -292,7 +296,7 @@ export function install(ctx: Ctx): void {
     menu.replaceChildren(
       item(t('mvSubsOff'), !on, () => setOn(false)),
       ...subsOf(p.page).map((f) =>
-        item(f, on && f === cur, () => {
+        item({ name: f }, on && f === cur, () => {
           if (f !== cur) choose(p, f);
           setOn(true);
         }),

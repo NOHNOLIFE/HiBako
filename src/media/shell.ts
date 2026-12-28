@@ -189,8 +189,9 @@ export function install(ctx: Ctx, S: MediaState): void {
     p.wave = wave(p, bars, glow, () => parseFloat(p.knob.style.left) / 100 || 0);
     ctx.pic.show(art, p.book, p.page);
     ctx.pic.show(glass, p.book, p.page, { fog: true });
-    (foot.firstElementChild as HTMLElement).onclick = () => S.press(p, 'page');
-    foot.dataset.nodrag = '';
+    const go = foot.firstElementChild as HTMLElement;
+    go.onclick = () => S.press(p, 'page');
+    go.dataset.nodrag = '';
     cover.before(glow);
     foot.before(subs);
     return (p.card = card);
@@ -202,6 +203,7 @@ export function install(ctx: Ctx, S: MediaState): void {
   function render(p: MediaPlayer): void {
     const on = !p.el.paused && p.state === 'ready';
     p.node.classList.toggle('playing', on);
+    p.card?.lastElementChild!.toggleAttribute('data-nodrag', on);
     for (const el of p.node.querySelectorAll('.mv-go, .mv-cover'))
       el.setAttribute('aria-label', t(on ? 'mvPause' : 'mvPlay'));
     p.wave?.kick();

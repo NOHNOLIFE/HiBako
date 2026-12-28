@@ -8,7 +8,9 @@
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-2);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: 700;
+  color: var(--white);
+  filter: drop-shadow(0 0 1px var(--black)) drop-shadow(0 0 1px var(--black)) drop-shadow(0 1px 3px var(--scrim-drop));
   font-variant-numeric: tabular-nums;
   opacity: 0;
   transform: translate(-50%, 10px);
@@ -31,7 +33,7 @@
   stroke-width: 2.6;
 }
 .ring .track {
-  stroke: var(--line2);
+  stroke: color-mix(in srgb, var(--white) 45%, transparent);
 }
 .ring .fill {
   stroke: var(--accent);

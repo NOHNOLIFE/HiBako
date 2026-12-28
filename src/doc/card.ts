@@ -3,6 +3,7 @@ import type { Book, DocBookmark, Page } from '../types/model.ts';
 import { extend } from '../core/lang.ts';
 import { docKind, shownName } from '../core/model.ts';
 import { docMarks, markAt } from '../core/docreader.ts';
+import { SHORT } from '../core/readstate.ts';
 import { percentLabel } from '../core/textblocks.ts';
 import { HOT, filePanel } from '../ui/filepanel.ts';
 import { seekLine } from '../ui/seekline.ts';
@@ -55,14 +56,16 @@ function docCard(ctx: Ctx, book: Book, page: Page): DocCard {
     paintedSize = -1,
     paintedWidth = -1;
   const strip = ticks(line.marks, 'mv-mk mark');
+  const from = (): number => (size && size <= (kind === 'pdf' ? SHORT.pdf : SHORT.text / 2) ? 0 : at);
   const ratio = (v: number): number => (size ? Math.min(1, Math.max(0, v / size)) : 0);
   const label = (v: number): string =>
     kind === 'pdf' && size ? Math.min(size, Math.floor(v) + 1) + ' / ' + size : percentLabel(v, size);
   function paint(): void {
-    line.paint(ratio(at));
-    line.bar.setAttribute('aria-valuenow', String(Math.round(ratio(at) * 100)));
-    line.bar.setAttribute('aria-valuetext', label(at));
-    position.textContent = label(at);
+    const now = from();
+    line.paint(ratio(now));
+    line.bar.setAttribute('aria-valuenow', String(Math.round(ratio(now) * 100)));
+    line.bar.setAttribute('aria-valuetext', label(now));
+    position.textContent = label(now);
     const width = marks.length ? line.bar.clientWidth : 0;
     strip.draw(
       book,
@@ -105,7 +108,7 @@ function docCard(ctx: Ctx, book: Book, page: Page): DocCard {
   function refresh(): void {
     const pos = book.docPos?.find((e) => e.page === page.name);
     marks = docMarks(book, page.name);
-    at = pos?.at ?? 0;
+    at = pos?.r === 1 ? 0 : (pos?.at ?? 0);
     const slot = cardExtent(ctx, book, page);
     if (extent !== slot) cancel();
     extent = slot;
@@ -132,7 +135,7 @@ function docCard(ctx: Ctx, book: Book, page: Page): DocCard {
     const mark = strip.near(e.clientX, NEAR),
       bm = mark && strip.at(mark);
     if (bm) return { text: bm.name, place: size ? label(bm.at) : ctx.t('bookmarks') };
-    return at ? { text: excerpt, place: label(at) } : null;
+    return from() ? { text: excerpt, place: label(at) } : null;
   });
   refresh();
   return {

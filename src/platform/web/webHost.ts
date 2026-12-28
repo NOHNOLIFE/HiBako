@@ -20,6 +20,7 @@ import type {
 import type { Unsubscribe } from '../../types/storage.ts';
 import { CHROME_MAX, maximized, pageZoom, screenArea } from '../../core/deck.ts';
 import { createDataDir } from './datadir.ts';
+import { createInstall } from './install.ts';
 import type { MetaStore } from './idbStore.ts';
 
 interface FsaPickerOptions {
@@ -75,7 +76,7 @@ function download(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
-function createFileHost(): FileHost {
+export function createFileHost(): FileHost {
   const host: FileHost = {
     get canPickHandles() {
       return !!fsa().showDirectoryPicker;
@@ -407,7 +408,7 @@ function createWake(): (on: boolean) => void {
     void sync();
   };
 }
-function createSystemHost(): SystemHost {
+export function createSystemHost(): SystemHost {
   return {
     keepAwake: createWake(),
     onMediaStep(fn) {
@@ -439,5 +440,6 @@ export function createWebHost(meta?: MetaStore): PlatformHost {
     data: createDataDir({ meta, channel: () => createChannel('mv-datadir') }),
     windows: createWindowHost(),
     system: createSystemHost(),
+    install: createInstall(),
   };
 }

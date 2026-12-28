@@ -8,7 +8,6 @@ import { rawMarks } from '../core/markindex.ts';
 import { pageNumber } from '../core/pageindex.ts';
 import { refKey } from '../core/playlist.ts';
 import { EPS, clipOf } from '../core/timeline.ts';
-import { fileStem } from './names.ts';
 import { isMedia } from './list.ts';
 
 interface FileGroup extends MarkGroup {
@@ -35,7 +34,7 @@ export function playing(ctx: Ctx, S: MarksShared, shared: Base): void {
       inFile: true,
       items: () => (items ??= marks.map((bm) => ({ bm, i: pageNumber(book, page.name) }))),
       now: Q().track()?.page === page,
-      ...(named && { name: () => fileStem(page, page.name) }),
+      ...(named && { name: () => page }),
     };
   }
   const list = (): FileGroup[] =>
@@ -86,10 +85,7 @@ export function playing(ctx: Ctx, S: MarksShared, shared: Base): void {
       groups: own,
       here: () => here(file()),
       empty: () => ({ text: t('bmNone') }),
-      title() {
-        const f = file();
-        return f ? fileStem(f.page, f.page.name) : t('bookmarks');
-      },
+      title: () => file()?.page ?? t('bookmarks'),
     };
   };
   S.playing = (file) => fileSource(file) as ListSource;

@@ -30,7 +30,6 @@ export interface BarPage {
   el: HTMLElement;
   area?: HTMLElement;
   can?(): boolean;
-  canDock?(): boolean;
   pin?(on: boolean): void;
   sync?(): void;
   hide?(): void;

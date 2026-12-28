@@ -35,7 +35,7 @@ export function libraryBar(ctx: Ctx, books: HTMLElement) {
   });
   keys.observe();
   document.getElementById('libraryMarks')!.onclick = () => ctx.route.go('marks');
-  ctx.prefs.add('barPinLibrary', false);
+  ctx.prefs.add('barPinLibrary', true);
   const bar = ctx.bottomBar.add({
     page: 'library',
     el: form,

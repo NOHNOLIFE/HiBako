@@ -15,7 +15,7 @@ import { fixName, rulesFor } from '../core/filename.ts';
 import { make, icon, say, sayKey, setLabel } from '../ui/dom.ts';
 import { backdropClose, dialogHeader, onClosed } from '../ui/dialog.ts';
 import { moreTip, seg, toggle } from '../ui/form.ts';
-import { nameLine } from '../ui/names.ts';
+import { fileName } from '../ui/names.ts';
 import { bookName } from '../ui/virtmark.ts';
 import { zipWriter } from '../pack/zipwrite.ts';
 import { sliceMedia } from '../media/slice.ts';
@@ -576,7 +576,7 @@ async function run(dest: WriteFolder, form: ExportForm, pending: Pending[], swap
       bookName(book, titleOf(p.book), isVirtualBook(p.book));
       book.dataset.tip = titleOf(p.book);
     }
-    file.replaceChildren(nameLine(p.file));
+    file.replaceChildren(fileName({ name: p.file }));
     file.dataset.tip = p.file;
     const ratio = p.total ? Math.min(1, p.done / p.total) : 0;
     fill.style.transform = `scaleX(${ratio})`;

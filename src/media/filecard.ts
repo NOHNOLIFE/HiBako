@@ -4,8 +4,8 @@ import { hoverGate } from '../ui/hoverintent.ts';
 import type { Book, Page } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { FileCardInfo, FileCardInstance, FileCardResolved, SeekBarParts } from './types.ts';
-import { shownName, pageKind, isAvPage, clock } from '../core/model.ts';
-import { nameLines } from '../ui/names.ts';
+import { pageKind, isAvPage, clock } from '../core/model.ts';
+import { fileName, nameLines } from '../ui/names.ts';
 import { EMPTY, ownLine, length, toAxis } from '../core/timeline.ts';
 
 interface MarksLayerElement extends HTMLElement {
@@ -103,12 +103,8 @@ export function install(ctx: Ctx): void {
         d = pos.d != null && Number.isFinite(pos.d) && pos.d > 0 ? pos.d : null,
         now = Math.max(0, pos.t || 0),
         tl = d ? ownLine(book, page, d) : EMPTY;
-      if (full) {
-        const name = shownName(page);
-        head.replaceChildren(
-          nameLines(name.slice(name.lastIndexOf('/') + 1), icon(kind === 'audio' ? 'music' : 'film')),
-        );
-      }
+      if (full)
+        head.replaceChildren(fileName(page, (name) => nameLines(name, icon(kind === 'audio' ? 'music' : 'film'))));
       card.classList.toggle('playing', !!pos.playing);
       if (parts) {
         parts.bar.hidden = !d;

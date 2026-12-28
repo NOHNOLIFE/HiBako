@@ -13,6 +13,7 @@ import {
   rename,
   renameIn,
   rollup,
+  weekHours,
 } from '../core/stats.ts';
 import { onBookCommit } from '../core/books.ts';
 import { isLong } from '../core/imagecrop.ts';
@@ -27,7 +28,11 @@ const quiet =
       fn(...args);
     } catch {}
   };
-export const usage = { flush: async (): Promise<void> => {}, clear: async (): Promise<void> => {} };
+export const usage = {
+  flush: async (): Promise<void> => {},
+  clear: async (): Promise<void> => {},
+  hours: async (_week: string): Promise<number | null> => null,
+};
 export function install(ctx: Ctx): void {
   const { windows } = ctx.host,
     { stats, library } = storage(),
@@ -59,6 +64,7 @@ export function install(ctx: Ctx): void {
   const channel = windows.channel('hibako-stats');
   channel?.onMessage(quiet(() => rec.turn(Date.now())));
   usage.flush = flush;
+  usage.hours = async (week) => weekHours(await stats.all(), source, week);
   usage.clear = async () => {
     rec.turn(Date.now());
     channel?.post('clear');

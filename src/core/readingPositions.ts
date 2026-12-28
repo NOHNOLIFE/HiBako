@@ -12,12 +12,14 @@ export const parseStoredReadingPosKey = (key: string): BookId | null =>
 
 export function readingAnchor(value: unknown): ReadingAnchor | null {
   if (!value || typeof value !== 'object' || !('name' in value) || !('f' in value)) return null;
-  const { name, f } = value;
+  const { name, f } = value,
+    end = 'end' in value ? value.end : 0;
   return typeof name === 'string' && name && typeof f === 'number' && Number.isFinite(f) && f >= 0 && f <= 1
     ? {
         name,
         f,
         ...('x' in value && typeof value.x === 'number' && value.x >= 0 && value.x <= 1 ? { x: value.x } : {}),
+        ...(typeof end === 'number' && Number.isSafeInteger(end) && end > 0 && { end }),
       }
     : null;
 }

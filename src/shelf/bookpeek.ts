@@ -5,9 +5,10 @@ import type { Book } from '../types/model.ts';
 import type { BookPeekInfo, BookPeekTarget } from './types.ts';
 import { isLost } from '../core/status.ts';
 import { bookStats } from '../core/bookstats.ts';
-import { tagsOf } from './criteria.ts';
+import { readText, tagsOf } from './criteria.ts';
 import { contentFacts, rateFact, tagChips } from './bookfacts.ts';
-import { readRatio } from '../reader/session.ts';
+import { percent } from '../core/readstate.ts';
+import { readingNow } from '../reader/session.ts';
 import { extend } from '../core/lang.ts';
 import { virtMark, bookName } from '../ui/virtmark.ts';
 import { isVirtual } from '../core/virtual.ts';
@@ -36,7 +37,7 @@ interface PeekCurrent {
   box: Element | null;
 }
 export function install(ctx: Ctx): void {
-  const { fmt, make, title } = ctx;
+  const { fmt, make, t, title } = ctx;
   let card: HTMLDivElement | null = null,
     cover!: HTMLDivElement,
     name!: HTMLDivElement,
@@ -99,7 +100,7 @@ export function install(ctx: Ctx): void {
       ratio = ctx.pic.ratio(book),
       ex = isLost(book),
       virtual = isVirtual(book),
-      p = ex ? 0 : readRatio(book),
+      now = ex ? null : readingNow(book),
       { originBooks } = bookStats(book),
       more = tagsOf(book).length - 3;
     const h = Math.min(COVER_MAX, Math.max(COVER_MIN, INNER * ratio));
@@ -109,8 +110,8 @@ export function install(ctx: Ctx): void {
     bookName(name, title(book), virtual);
     virt.hidden = !virtual;
     if (virtual) virt.lastChild!.textContent = fmt('bpVirtual', { n: originBooks });
-    fill.style.width = Math.round(p * 100) + '%';
-    pct.textContent = Math.round(p * 100) + '%';
+    fill.style.width = percent(now?.ratio ?? 0) + '%';
+    pct.textContent = now && readText(t, now);
     const parts = [...contentFacts(book), rateFact(book) ?? []].flat();
     stats.replaceChildren(...parts);
     stats.hidden = !parts.length;

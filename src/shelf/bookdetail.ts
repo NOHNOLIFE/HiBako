@@ -8,7 +8,9 @@ import { readablePage } from '../core/live.ts';
 import { isLost, lostSources } from '../core/status.ts';
 import { isVirtual } from '../core/virtual.ts';
 import { shownSources } from '../core/bookhib.ts';
-import { readRatio } from '../reader/session.ts';
+import { percent } from '../core/readstate.ts';
+import { readText } from './criteria.ts';
+import { readingNow } from '../reader/session.ts';
 import { sourceKey } from './sources.ts';
 import { contentFacts, rateFact, tagChips } from './bookfacts.ts';
 import { PLACE } from './kinds.ts';
@@ -28,7 +30,6 @@ extend({
   bdLoose: ['{n} loose files', '{n} 个零散文件', '個別ファイル {n} 個', '낱개 파일 {n}개'],
   bdLooseGone: ['{n} unavailable', '{n} 个不可用', '{n} 個は利用不可', '{n}개 사용 불가'],
   bdNone: ['None', '无', 'なし', '없음'],
-  bdDone: ['Finished', '已读完', '読了', '완독'],
   bdCurrent: ['Reading now', '当前在读', '閲覧中', '읽는 중'],
   bdArchived: ['Archived', '已归档', 'アーカイブ済み', '보관됨'],
 });
@@ -74,12 +75,12 @@ export function install(ctx: Ctx, S: ShelfState): void {
     return out;
   }
   function progress(b: Book): HTMLElement {
-    const pct = Math.round(readRatio(b) * 100),
+    const now = readingNow(b),
       bar = make('span', 'bd-bar'),
       fill = make('span', 'bd-fill');
-    fill.style.width = pct + '%';
+    fill.style.width = percent(now.ratio) + '%';
     bar.append(fill);
-    return box('bd-prog', [bar, pct >= 100 ? t('bdDone') : pct + '%']);
+    return box('bd-prog', [bar, readText(t, now)]);
   }
   function copyKey(tip: string, text: () => string | undefined, nodes: readonly Node[]): HTMLButtonElement {
     const el = make('button', 'bd-copy');

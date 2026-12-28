@@ -6,7 +6,7 @@ export interface ListGroup<T> {
   readonly key: string;
   readonly n: number;
   items(): readonly T[];
-  name?(): string;
+  name?(): string | Page;
   virt?: boolean;
   now?: boolean;
 }
@@ -84,7 +84,7 @@ export interface ListSource<T = unknown, G extends ListGroup<T> = ListGroup<T>> 
   openNew?(item: T, g: G, target: Element): { kind: 'window' | 'deck'; run(): void } | null;
   detail?(item: T, g: G): FileRef | null;
   empty(): { text: string; action?: { label: string; run(): void } };
-  title(): string;
+  title(): string | Page;
   virt?(): boolean;
   note?(): string;
   pos(n: number, m: number): string;

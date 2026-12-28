@@ -10,7 +10,7 @@ import { EDGES } from '../ui/edgepins.ts';
 import { extend } from '../core/lang.ts';
 import { getLook } from '../ui/viewmode.ts';
 import { rowView } from '../core/viewmode.ts';
-import { current, readingList, readRatio, select } from './session.ts';
+import { current, readingList, readingNow, select } from './session.ts';
 import { t, title } from '../core/locale.ts';
 
 extend({
@@ -111,7 +111,7 @@ export function install(ctx: Ctx): void {
       drop: (el) => ctx.pic.drop(pic(el)),
       ratio: (i) => ctx.pic.ratio(choices[i]),
       caption: (i) => title(choices[i]),
-      progress: (i) => (ctx.get('shelfProgress') && !ctx.expired(choices[i]) ? readRatio(choices[i]) : 0),
+      progress: (i) => (ctx.get('shelfProgress') && !ctx.expired(choices[i]) ? readingNow(choices[i]).ratio : 0),
       go(i) {
         const b = choices[i];
         if (now() !== book || b === book || ctx.books.get(b.id) !== b || !readingList().includes(b) || !fits(b)) return;

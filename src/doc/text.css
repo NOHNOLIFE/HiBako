@@ -1,15 +1,28 @@
 .doc-text {
+  --head: calc(var(--read-head) + var(--sp-5));
   position: relative;
+  isolation: isolate;
   box-sizing: border-box;
   margin: 0 auto;
-  padding: calc(var(--read-head) + var(--sp-5)) var(--sp-5) calc(var(--read-tail) + var(--sp-5));
-  background: var(--doc-pad, #1b1a19);
+  padding: var(--head) var(--sp-5) calc(var(--read-tail) + var(--sp-5));
   color: var(--doc-fg, #d5d2cc);
   font-family: sans-serif;
   text-align: start;
   cursor: text;
   user-select: text;
   overflow-anchor: none;
+}
+.doc-text::before {
+  content: '';
+  position: sticky;
+  z-index: -1;
+  top: 0;
+  display: block;
+  --h: calc(100dvh - var(--tpin-y, 0px) - var(--cbpin, 0px));
+  height: var(--h);
+  margin: calc(-1 * var(--head)) calc(-1 * var(--sp-5)) calc(var(--head) - var(--h));
+  border-radius: var(--r-panel);
+  background: var(--doc-pad, #1b1a19);
 }
 .doc-block {
   white-space: pre-wrap;

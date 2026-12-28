@@ -1,11 +1,14 @@
-import type { Book, Page, PageKind, ShelfFilter } from '../types/model.ts';
+import type { Book, Page, PageKind, ReadState, ShelfFilter } from '../types/model.ts';
 import type { FilterPart } from './state.ts';
 import { pageKind, markCount } from '../core/model.ts';
 import { norm } from '../core/match.ts';
+import type { Reading } from '../core/readstate.ts';
+import { percent } from '../core/readstate.ts';
 
 import { RATE_MIN, RATE_MAX, RATE_STEP, rateValue } from '../core/searchcriteria.ts';
 export {
   KINDS,
+  STATES,
   EMPTY,
   RATE_MIN,
   RATE_MAX,
@@ -22,6 +25,14 @@ export const KIND_LABEL: Record<PageKind, string> = {
   audio: 'kindAudio',
   doc: 'kindDoc',
 };
+export const STATE_LABEL: Record<ReadState, string> = {
+  new: 'stateNew',
+  open: 'stateOpen',
+  on: 'stateOn',
+  done: 'stateDone',
+};
+export const readText = (t: (key: string) => string, { state, ratio }: Reading): string =>
+  t(STATE_LABEL[state]) + (ratio > 0 && ratio < 1 ? ' ' + percent(ratio) + '%' : '');
 export const STARS = 10;
 export const ratingOf = (b: Pick<Book, 'rating'> | null | undefined): number | null => rateValue(b?.rating);
 export function rateColor(v: unknown): string {
@@ -67,6 +78,7 @@ export function parts(f: ShelfFilter): FilterPart[] {
     ...(f.rmin || f.rmax ? ([{ type: 'rate' }] as const) : []),
     ...(f.marked ? ([{ type: 'marked' }] as const) : []),
     ...(f.kinds.length ? ([{ type: 'kinds' }] as const) : []),
+    ...(f.states?.length ? ([{ type: 'states' }] as const) : []),
   ];
 }
 export const PART_RESET: Record<Exclude<FilterPart['type'], 'tag'>, Partial<ShelfFilter>> = {
@@ -74,6 +86,7 @@ export const PART_RESET: Record<Exclude<FilterPart['type'], 'tag'>, Partial<Shel
   rate: { rmin: '', rmax: '' },
   marked: { marked: false },
   kinds: { kinds: [] },
+  states: { states: [] },
 };
 
 const tagNorms = new Map<string, string>();
@@ -102,7 +115,10 @@ function hay(b: Book, title: (book: Book) => string): string {
   }
   return h.text;
 }
-export function compileFilter(f: ShelfFilter): (b: Book, title: (book: Book) => string) => boolean {
+export function compileFilter(
+  f: ShelfFilter,
+  stateOf: (b: Book) => ReadState,
+): (b: Book, title: (book: Book) => string) => boolean {
   const qtags: string[] = [],
     words: string[] = [];
   for (const w of f.q.trim().split(/\s+/))
@@ -134,6 +150,6 @@ export function compileFilter(f: ShelfFilter): (b: Book, title: (book: Book) => 
       const h = hay(b, title);
       if (!words.every((w) => h.includes(w))) return false;
     }
-    return true;
+    return !f.states?.length || f.states.includes(stateOf(b));
   };
 }

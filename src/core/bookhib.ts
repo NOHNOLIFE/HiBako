@@ -155,10 +155,10 @@ export interface HibSigs {
   pos: string;
 }
 export function hibSigs(hib: HibFile): HibSigs {
-  const { mediaPos, docPos, ...rest } = hib.book;
+  const { mediaPos, docPos, seen, ...rest } = hib.book;
   return {
     user: JSON.stringify([hib.id ?? null, rest, hib.pack ?? null, hib.packs ?? null]),
-    pos: JSON.stringify([hib.pos ?? null, mediaPos ?? null, docPos ?? null]),
+    pos: JSON.stringify([hib.pos ?? null, mediaPos ?? null, docPos ?? null, seen ?? null]),
   };
 }
 export function levelOf(prev: HibSigs | null | undefined, next: HibSigs): HibLevel | null {

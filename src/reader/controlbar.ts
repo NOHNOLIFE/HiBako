@@ -222,14 +222,12 @@ export function install(ctx: Ctx, keys: KeyRow) {
     reading.sync();
   }
 
-  ctx.prefs.add('cbPin', false);
+  ctx.prefs.add('cbPin', true);
   keys.observe();
   const state = ctx.bottomBar.add({
     page: 'reader',
     el: bar,
     area: main,
-    can: () => !!ctx.current,
-    canDock: () => !!ctx.current,
     sync() {
       wirePeek();
       syncAll();
@@ -240,12 +238,7 @@ export function install(ctx: Ctx, keys: KeyRow) {
     pinChanged: () => ctx.emit('controlbar', showing(), 'pin'),
     focus: () => main.focus(),
   });
-  const { show, dock } = state;
-  ctx.on('select', () => {
-    dock();
-    if (!ctx.current) show(false);
-    else setTimeout(() => (showing() ? syncAll() : syncTransport()));
-  });
+  ctx.on('select', () => void setTimeout(() => (showing() ? syncAll() : syncTransport())));
   const refreshMedia = () => {
     if (!showing()) return;
     syncRows();

@@ -412,6 +412,7 @@ async function importNow(
     notes: string[] = [],
     covers: Book[] = [],
     done = new Map<string, Book>(),
+    first = !books.size,
     quiet = shelfOpen() && !!current,
     links = linkBatch(),
     index = (active = importIndex(job));
@@ -624,7 +625,10 @@ async function importNow(
           if (covers.length) void regrab(covers);
           if (!quiet && sorted.length > 1) {
             if (ctx.route.current() === 'reader') ctx.actions.shelf();
-          } else if (!quiet && current !== sorted[0]) select(sorted[0], { quiet: true, keep: true });
+          } else if (!quiet && current !== sorted[0]) {
+            select(sorted[0], { quiet: true, keep: true });
+            if (first && current === sorted[0] && shelfOpen()) (shelf as HTMLDialogElement).close();
+          }
         }
       }
     }

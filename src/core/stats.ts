@@ -198,6 +198,14 @@ export function union(list: readonly StatEntry[]): number {
   }
   return total;
 }
+export function weekHours(all: StatsMap, source: string, week: string): number | null {
+  const end = new Date(Date.parse(week) + 7 * DAY).toISOString().slice(0, 10),
+    list = [...all].flatMap(([key, value]) => {
+      const [type, src, day] = parts(key);
+      return type === 'log' && src === source && day >= week && day < end ? (value as StatEntry[]) : [];
+    });
+  return list.length ? Math.round(union(list) / (DAY / 48)) / 2 : null;
+}
 export function fold(sum: StatSum, day: string, entries: readonly StatEntry[]): void {
   const today = (sum.days[day] ??= {}),
     month = day.slice(0, 7);

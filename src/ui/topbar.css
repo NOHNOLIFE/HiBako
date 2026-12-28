@@ -30,7 +30,7 @@
 .mv-topbar::before {
   content: '';
   position: absolute;
-  inset: 0 0 calc(-1 * var(--shade-tail));
+  inset: calc(-1 * var(--top)) 0 calc(-1 * var(--shade-tail));
   z-index: -1;
   background: var(--scrim-top);
   pointer-events: none;

@@ -10,7 +10,7 @@ import { extend } from '../core/lang.ts';
 import { emit } from '../core/events.ts';
 import { extOf, shownName } from '../core/model.ts';
 import { EDGE_PAD } from '../core/timeline.ts';
-import { nameLine } from '../ui/names.ts';
+import { fileName } from '../ui/names.ts';
 import { setSpinSub, setSpinText, spinner } from '../ui/spinner.ts';
 import { limits } from '../reader/limits.ts';
 import { mediaAction } from './position.ts';
@@ -478,7 +478,7 @@ export function install(ctx: Ctx, S: MediaState): void {
         },
         'mv-retry',
       );
-    const name = nameLine(shownName(p.page));
+    const name = fileName(p.page);
     name.dataset.tip = shownName(p.page);
     retry.append(make('span', '', t('mvRetry')));
     retry.classList.remove('icon-btn');

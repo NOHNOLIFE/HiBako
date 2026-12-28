@@ -6,7 +6,7 @@ import type { DocMarks } from './marks.ts';
 import type { DocView } from './types.ts';
 import { markTarget } from '../core/markcommands.ts';
 import { docMarks, docNear, markAt, markSlack } from '../core/docreader.ts';
-import { shownName, stem } from '../core/model.ts';
+import { shownName } from '../core/model.ts';
 import { refKey } from '../core/playlist.ts';
 import { fmt, t } from '../core/locale.ts';
 import { make } from '../ui/dom.ts';
@@ -20,7 +20,6 @@ interface DocGroup extends ListGroup<DocBookmark> {
 }
 export type MarkSource = ListSource<DocBookmark, DocGroup>;
 type CardEl = HTMLElement & { _pic?: AbortController };
-const fileName = (page: Page): string => stem(shownName(page).split('/').pop()!);
 
 export function markSources(ctx: Ctx, view: DocView, marker: DocMarks): { one: MarkSource; all: MarkSource } {
   const isNow = (book: Book, page: Page): boolean => book === view.book && page.name === view.page?.name;
@@ -33,7 +32,7 @@ export function markSources(ctx: Ctx, view: DocView, marker: DocMarks): { one: M
       n: marks.length,
       items: () => marks,
       now: isNow(book, page),
-      ...(named && { name: () => fileName(page) }),
+      ...(named && { name: () => page }),
     };
   };
   const own = (): DocGroup[] => {
@@ -119,7 +118,7 @@ export function markSources(ctx: Ctx, view: DocView, marker: DocMarks): { one: M
       count: () => tally(own()),
       groups: own,
       empty: () => ({ text: t('bmNone') }),
-      title: () => (view.page ? fileName(view.page) : t('bookmarks')),
+      title: () => view.page ?? t('bookmarks'),
     },
     all: {
       ...base,

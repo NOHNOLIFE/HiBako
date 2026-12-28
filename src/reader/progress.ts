@@ -28,10 +28,12 @@ let seq = 0,
   stamp: string,
   warn: () => void;
 const target = (book: Book, kind: Movement['kind'], page: string) => JSON.stringify([book.id, kind, page]);
-export function pendingPosition(book: Book, kind: Movement['kind'], page = '') {
+export function pendingMove(book: Book, kind: Movement['kind'], page = '') {
   const entry = pending.get(target(book, kind, page));
-  return entry?.book === book ? entry.action.value : undefined;
+  return entry?.book === book ? entry.action : undefined;
 }
+export const pendingPosition = (book: Book, kind: Movement['kind'], page?: string) =>
+  pendingMove(book, kind, page)?.value;
 export function onSample(sample: () => void) {
   samplers.add(sample);
   return () => samplers.delete(sample);

@@ -173,6 +173,10 @@ export function combine(local: RecordBook, b: Book, aliases: boolean, now: numbe
   out.subPick = supplement(local.subPick, b.subPick, (x) => typeof x.f === 'string') ?? [];
   if (b.docPos) out.docPos = supplement(local.docPos, b.docPos, (x) => finite(x.at));
   if (b.encPick) out.encPick = supplement(local.encPick, b.encPick, (x) => typeof x.enc === 'string' && !!x.enc);
+  if ((b.seen ?? -1) > (local.seen ?? -1)) {
+    out.seen = b.seen;
+    sync = true;
+  }
   if (!sync && !derived) return;
   if (sync) {
     out.updatedAt = now;

@@ -5,7 +5,14 @@ import { clipOf } from './timeline.ts';
 export type Position = ReadingAnchor | number | null;
 export type Movement =
   | { kind: 'reader'; page: ''; source: 'scroll' | 'jump'; value: ReadingAnchor | null }
-  | { kind: 'doc'; page: string; source: 'open' | 'jump' | 'seek' | 'scroll' | 'auto'; value: number; text?: string }
+  | {
+      kind: 'doc';
+      page: string;
+      source: 'open' | 'jump' | 'seek' | 'scroll' | 'auto';
+      value: number;
+      text?: string;
+      r?: number;
+    }
   | { kind: 'media'; page: string; source: 'play' | 'seek' | 'ended'; value: number | null };
 export type Action = Movement & { seq: number; base: Position; prior?: Position };
 export type Decision = 'write' | 'unchanged' | 'discard';
@@ -13,7 +20,14 @@ export type Decision = 'write' | 'unchanged' | 'discard';
 export function same(a: Position, b: Position): boolean {
   return (
     a === b ||
-    (!!a && !!b && typeof a === 'object' && typeof b === 'object' && a.name === b.name && a.f === b.f && a.x === b.x)
+    (!!a &&
+      !!b &&
+      typeof a === 'object' &&
+      typeof b === 'object' &&
+      a.name === b.name &&
+      a.f === b.f &&
+      a.x === b.x &&
+      a.end === b.end)
   );
 }
 export function decide(action: Action, stored: Position): Decision {
@@ -45,7 +59,8 @@ export function validAction(v: unknown): v is Action {
     return (
       seconds(value) &&
       ['open', 'jump', 'seek', 'scroll', 'auto'].includes(source) &&
-      ['undefined', 'string'].includes(typeof (v as { text?: unknown }).text)
+      ['undefined', 'string'].includes(typeof (v as { text?: unknown }).text) &&
+      ['undefined', 'number'].includes(typeof (v as { r?: unknown }).r)
     );
   return kind === 'media' && ['play', 'seek', 'ended'].includes(source) && (source !== 'ended' || value === null);
 }

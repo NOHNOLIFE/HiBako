@@ -1,9 +1,12 @@
 import { make, icon, safe, setLabel } from './dom.ts';
+import { fileName, fullName, setName } from './names.ts';
+import type { Named, NamePage } from './names.ts';
 import type { LazyButton } from './tilekit.ts';
 import type { RowView } from '../types/prefs.ts';
 
 export interface RowText {
-  name: string;
+  name: Named;
+  file?: NamePage;
   sub?: string;
   tag?: string;
 }
@@ -32,11 +35,14 @@ export function itemButton(cls: string, name: string, label: string, action: () 
   b.mvIcon = name;
   return b;
 }
-export function rowText(el: RowEl, { name, sub = '', tag = '' }: RowText): void {
-  const small = el.classList.contains('li-text') ? tag : sub,
-    key = name + '\n' + small;
+export function rowText(el: RowEl, { name, file, sub = '', tag = '' }: RowText): void {
+  const text = el.classList.contains('li-text'),
+    small = text ? tag : sub,
+    from = !text && file ? fileName(file) : null,
+    key = [fullName(name), from?.textContent, small].join('\n');
   if (el._row === key) return;
   el._row = key;
-  el.querySelector('.li-name')!.textContent = name;
-  el.querySelector('.li-sub')!.textContent = small;
+  setName(el.querySelector('.li-name')!, name);
+  from?.append('· ' + small);
+  el.querySelector('.li-sub')!.replaceChildren(from ?? small);
 }

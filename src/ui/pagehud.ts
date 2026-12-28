@@ -25,7 +25,7 @@ export function pageHud(el: HTMLElement, ids: { arc?: string; text?: string } = 
   if (ids.arc) arc.id = ids.arc;
   if (ids.text) text.id = ids.text;
   svg.append(track, arc);
-  el.classList.add('mv-pagehud', 'surf');
+  el.classList.add('mv-pagehud');
   el.setAttribute('aria-hidden', 'true');
   el.append(svg, text);
   let timer = 0;

@@ -6,6 +6,7 @@ import { rowView } from '../core/viewmode.ts';
 import { layout, cell, range, near, CELL_MIN } from '../core/tilegrid.ts';
 import { norm } from '../core/match.ts';
 import { make } from './dom.ts';
+import { fullName, setName } from './names.ts';
 import { inUse } from './inuse.ts';
 import { vgrid } from './vgrid.ts';
 import type { VGridOptions } from './vgrid.ts';
@@ -179,12 +180,16 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
       place(el, i) {
         const g = groups[i],
           [mark, name, count] = el.children as unknown as HTMLElement[],
-          text = g.name?.() ?? '';
+          title = g.name?.() ?? '',
+          text = fullName(title);
         mark.hidden = !g.virt;
         name.classList.toggle('virt-name', !!g.virt);
         el.classList.toggle('current', !!g.now);
         el.dataset.group = g.key;
-        if (name.textContent !== text) name.dataset.tip = name.textContent = text;
+        if (name.dataset.tip !== text) {
+          name.dataset.tip = text;
+          setName(name, title);
+        }
         if (count.textContent !== String(g.n)) count.textContent = String(g.n);
         picks?.paintHead(el, i);
       },

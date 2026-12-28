@@ -24,7 +24,7 @@ export function install(ctx: Ctx): void {
     .add('docDark', true)
     .add('docZoom', { pdf: 1, text: 1 })
     .add('docLeading', 'normal')
-    .add('docBarPin', false)
+    .add('docBarPin', true)
     .add('docMarksPin', false)
     .add('docListPin', false)
     .add('docGrouped', true);

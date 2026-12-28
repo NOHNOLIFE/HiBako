@@ -23,6 +23,7 @@ extend({
 });
 
 export const LEAVE = 450;
+const REST = 300;
 
 const EXIT = { edge: 3, clear: 140, stay: 3500 };
 
@@ -98,7 +99,7 @@ function pageReel(route: Route): ReelSource {
 interface PageKey {
   page: PageId;
   el: HTMLButtonElement;
-  paint(look: PageLook | null, hint: string): void;
+  paint(look: PageLook | null, hint: string, calm: boolean): void;
   renew(book: Book): void;
 }
 function pageKey(page: PageId, press: (page: PageId) => void, cover: Route['cover']): PageKey {
@@ -112,8 +113,11 @@ function pageKey(page: PageId, press: (page: PageId) => void, cover: Route['cove
   el.addEventListener('click', () => press(page));
   let book: Book | null = null,
     file: Page | null = null,
-    turn = new AbortController();
+    turn = new AbortController(),
+    wait = 0;
   function load(): void {
+    clearTimeout(wait);
+    wait = 0;
     turn.abort();
     const { signal } = (turn = new AbortController());
     void (book ? cover(book, file, signal) : Promise.resolve(null)).then((url) => {
@@ -123,17 +127,21 @@ function pageKey(page: PageId, press: (page: PageId) => void, cover: Route['cove
   return {
     page,
     el,
-    paint(look, hint) {
+    paint(look, hint, calm) {
       el.classList.toggle('live', !!look?.live);
       set(look?.ratio);
       const name = t(LOOK[page].label) + (look?.live ? ' · ' + t('rtLive') : '');
       setLabel(el, [name, [look?.name, look?.place].filter(Boolean).join(' · '), hint].filter(Boolean).join('\n'));
       const next = look?.book ?? null,
         shown = look?.page ?? null;
-      if (next === book && shown === file) return;
+      if (next === book && shown === file && (calm || !wait)) return;
+      const hold = calm && next === book && !!file;
       book = next;
       file = shown;
-      load();
+      if (!hold) return load();
+      turn.abort();
+      clearTimeout(wait);
+      wait = window.setTimeout(load, REST);
     },
     renew(changed) {
       if (book && changed === (file ? originOf(book, file)?.book : book)) load();
@@ -291,7 +299,7 @@ export function topBar({ root, route, globals, opened, ids = {} }: TopBarOptions
       else el.removeAttribute('aria-current');
       if (route.can(page)) el.removeAttribute('aria-disabled');
       else el.setAttribute('aria-disabled', 'true');
-      if (visible) paint(source && route.look(source), group && current ? t('rtFocus') : '');
+      if (visible) paint(source && route.look(source), group && current ? t('rtFocus') : '', only === 'reader');
     }
     if (!only) drawRail();
   }

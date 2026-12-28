@@ -4,6 +4,7 @@ import type { MediaHud, MediaPlayer, MediaState, MediaTimeline } from './types.t
 import { clock, seekStep } from '../core/model.ts';
 import { volumeKey } from '../core/mediakeys.ts';
 import { spaceAction } from '../core/selection.ts';
+import { say } from '../ui/dom.ts';
 import { ownLine, toAxis, fromAxis, length, has, within, stepBy, atEdge } from '../core/timeline.ts';
 import type { AxisPoint } from '../core/timeline.ts';
 
@@ -134,6 +135,7 @@ export function install(ctx: Ctx, S: MediaState): void {
   };
   function space(shift: boolean): void {
     const tr = ctx.transport,
+      was = tr.running,
       p = S.pick(),
       f = !p && ctx.current ? S.focusFile() : null,
       act = spaceAction({ shift, running: tr.running, playable: !!p, doc: f?.kind === 'doc' });
@@ -141,6 +143,7 @@ export function install(ctx: Ctx, S: MediaState): void {
     else if (act === 'focus' && p) S.press(p, 'page');
     else if (act === 'open' && f) ctx.doc.open(f.book, f.i, undefined, true);
     else tr.start();
+    if (tr.running !== was) say(was ? '' : ctx.t('autoHint'));
   }
   ctx.keys.push({
     down(e) {

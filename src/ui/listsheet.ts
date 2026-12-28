@@ -8,6 +8,7 @@ import { getLook } from './viewmode.ts';
 import { itemList } from './itemlist.ts';
 import type { ItemList } from './itemlist.ts';
 import { bookName } from './virtmark.ts';
+import { fullName } from './names.ts';
 import { scopeBar, sourceOf } from './listpane.ts';
 import type { ThumbedEl } from './listpane.ts';
 
@@ -93,7 +94,7 @@ export function listSheet(
     if (!name) return void (s.pos.textContent = where);
     const el = make('span');
     bookName(el, name, !!it.g.virt);
-    s.pos.dataset.tip = where + ' · ' + name;
+    s.pos.dataset.tip = where + ' · ' + fullName(name);
     s.pos.replaceChildren(where + ' · ', el);
   }
   function wear(): void {
@@ -105,7 +106,7 @@ export function listSheet(
     toolbox.get(src!)?.sync();
     sorters.get(src!)?.sync();
     wear();
-    s.name.dataset.tip = src!.title();
+    s.name.dataset.tip = fullName(src!.title());
     bookName(s.name, src!.title(), !!src!.virt?.());
     s.note.textContent = src!.note?.() ?? '';
     s.note.hidden = !s.note.textContent;

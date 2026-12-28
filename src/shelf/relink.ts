@@ -59,7 +59,7 @@ export async function saveDraft(
         forgetPages(target.id + ':');
         pagesChanged(
           target,
-          ['sources', 'pages', ...(plan.adopted ? ['bookmarks', 'sort', 'tags', 'mediaPos', 'subPick'] : [])],
+          ['sources', 'pages', ...(plan.adopted ? ['bookmarks', 'sort', 'tags', 'mediaPos', 'subPick', 'seen'] : [])],
           plan.pos ?? anchor,
         );
         emit('marks', target);

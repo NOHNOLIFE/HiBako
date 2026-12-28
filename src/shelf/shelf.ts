@@ -34,6 +34,7 @@ import { install as tags } from './tags.ts';
 import { install as restore } from './restore.ts';
 import { install as addDialog } from './add.ts';
 import { install as exportDialog } from './export.ts';
+import { guide } from './guide.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => byId(id) as T;
 
@@ -215,7 +216,8 @@ export function install(ctx: Ctx, search: SearchHandoff | null = null): void {
     }
     return null;
   });
-  const { empty, nodes } = S;
+  const { empty, nodes } = S,
+    showGuide = guide(ctx);
   const filtered = (...a: Parameters<ShelfState['filtered']>) => S.filtered(...a);
   const filtering = () => S.filtering();
   const drawFilterUI = () => S.drawFilterUI();
@@ -271,8 +273,10 @@ export function install(ctx: Ctx, search: SearchHandoff | null = null): void {
       if (!books.has(id)) {
         nodes.delete(id);
       }
-    empty.hidden = !!S.shown.length;
-    if (!S.shown.length) {
+    const none = !books.size;
+    showGuide(none);
+    empty.hidden = none || !!S.shown.length;
+    if (!empty.hidden) {
       const filteredOut = counts[S.view] > 0;
       empty.replaceChildren(
         icon('book-open'),

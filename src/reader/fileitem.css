@@ -29,7 +29,8 @@
   border: 2px solid var(--virt);
   border-right: 0;
 }
-.fi.filtered:not(.is-hot) > :is(.t-bk, .li-pic, .i, .mk) {
+.fi.filtered:not(.is-hot) > :is(.t-bk, .li-pic, .i, .mk),
+.fi.filtered:not(.is-hot) .mv-ext {
   opacity: 0.35;
 }
 .li.filtered:not(.is-hot) {

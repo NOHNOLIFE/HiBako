@@ -170,7 +170,7 @@ export function deckAudio(ctx: Ctx, host: HTMLElement, locate?: () => void): Dec
         const line = panelHead(page);
         line.classList.add('deck-name');
         if (locate)
-          line.querySelector<HTMLElement>('.name-line')!.dataset.tip = ctx.t('locateFile') + '\n' + shownName(page);
+          line.querySelector<HTMLElement>('.file-name')!.dataset.tip = ctx.t('locateFile') + '\n' + shownName(page);
         name.replaceWith(line);
         name = line;
         void updateCover(book, page);

@@ -1,13 +1,15 @@
 import type { Page } from '../types/model.ts';
-import { docLabel, pageKind } from '../core/model.ts';
+import { shownName } from '../core/model.ts';
 import { icon, make } from './dom.ts';
 import { fileName } from './names.ts';
 
 export const HOT = '.mv-cover,.mv-head,.mv-go,.mv-bar';
 
 export function panelHead(page: Page): HTMLDivElement {
-  const head = make('div', 'mv-head');
-  head.append(fileName(page), make('span', 'mv-ext ' + pageKind(page), docLabel(page)));
+  const head = make('div', 'mv-head'),
+    name = fileName(page);
+  name.dataset.tip = shownName(page);
+  head.append(name);
   return head;
 }
 export function panelFoot(glyphs: readonly string[], bar: HTMLElement, value: HTMLElement): HTMLDivElement {

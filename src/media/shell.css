@@ -297,6 +297,12 @@
   --hit: none;
   --wait: 0.2s;
 }
+#reader:not(.single-file) .page.audio:not(.playing) > .mv-card {
+  --hit: none;
+}
+#reader:not(.single-file) .page.audio:not(.playing) > .mv-card .mv-knob {
+  opacity: 0;
+}
 .mv-card > .mv-glass,
 .mv-card::after {
   position: absolute;
@@ -397,7 +403,6 @@
 .mv-head {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
   min-width: 0;
   color: var(--text);
   font-size: var(--fs-lg);
@@ -419,11 +424,18 @@
 .mv-ext {
   --chip-a: 60%;
   flex: none;
-  margin-left: auto;
-  padding: 0 var(--sp-2);
+  padding: 0 var(--sp-1);
   border-radius: var(--r-btn);
   font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 16px;
+}
+.mv-head .mv-ext {
+  padding-inline: var(--sp-2);
   line-height: 20px;
+}
+.mv-ext.image {
+  --kind: var(--ink-muted);
 }
 :is(.mv-ext, .t-type).audio {
   --kind: var(--kind-audio);
@@ -558,12 +570,8 @@
   transition: opacity var(--dur-fast);
 }
 .mv-panel > .mv-head {
-  display: grid;
-  grid-template-columns: 1fr minmax(0, auto) 1fr;
+  justify-content: center;
   margin-bottom: var(--sp-1);
-}
-.mv-panel > .mv-head > .name-line {
-  grid-column: 2;
 }
 .mv-panel .mv-time {
   color: var(--text);

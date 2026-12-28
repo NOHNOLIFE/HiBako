@@ -147,6 +147,7 @@ export interface DocPosEntry {
   page: PageName;
   at: number;
   text?: string;
+  r?: number;
 }
 export interface EncPickEntry {
   page: PageName;
@@ -187,6 +188,7 @@ export interface BookBase {
   subPick: SubPickEntry[];
   docPos?: DocPosEntry[];
   encPick?: EncPickEntry[];
+  seen?: number;
   sort: SortMode | null;
   ordered?: Ordered;
   shuffleRevision?: number | string;
@@ -236,6 +238,7 @@ export interface ShelfFilter {
   tags: string[];
   marked: boolean;
   kinds: PageKind[];
+  states?: ReadState[];
 }
 export interface SearchPreset {
   id: string;
@@ -279,10 +282,12 @@ export interface TempPlaylist {
   runs: PlaylistRun[];
   updatedAt: EpochMs;
 }
+export type ReadState = 'new' | 'open' | 'on' | 'done';
 export interface ReadingAnchor {
   name: PageName;
   f: number;
   x?: number;
+  end?: number;
 }
 export interface DefaultSort {
   mode: SortMode;

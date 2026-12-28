@@ -69,6 +69,7 @@ export function applyHib(book: Book, hib: HibFile, opts: ApplyHibOptions): Readi
   else if (patch.docPos) delete book.docPos;
   if (patch.encPick?.length) book.encPick = patch.encPick;
   else if (patch.encPick) delete book.encPick;
+  if (patch.seen != null) book.seen = patch.seen;
   if (patch.ranges) {
     const at = new Map(patch.ranges.map((r) => [r.page, r]));
     for (const p of allPages(book)) {

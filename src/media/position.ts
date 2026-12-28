@@ -5,6 +5,9 @@ import { mediaPosition } from '../core/progress.ts';
 import { moved, onSample, pendingPosition } from '../reader/progress.ts';
 import { allPages } from '../core/sources.ts';
 import { clipOf, startIn } from '../core/timeline.ts';
+import { mediaDone, mediaEntry } from '../core/readstate.ts';
+import { avOf } from '../core/model.ts';
+import { finishFile, touch } from '../reader/seen.ts';
 
 export function upsertByPage<T extends { page: PageName }>(
   list: readonly T[],
@@ -43,7 +46,10 @@ export function mediaAction(
   duration = page.d ?? null,
 ): void {
   const value = source === 'ended' ? null : mediaPosition(page, duration, t);
-  if (value !== undefined) moved(book, { kind: 'media', page: page.name, value, source });
+  if (value === undefined) return;
+  touch(book);
+  if (source === 'ended' || (source === 'play' && mediaDone(page, duration, t))) finishFile(book, page);
+  moved(book, { kind: 'media', page: page.name, value, source });
 }
 
 export function install(_ctx: Ctx, S: MediaState): void {
@@ -55,7 +61,25 @@ export function install(_ctx: Ctx, S: MediaState): void {
     return e && Number.isFinite(e.t) && e.t > 0 ? e.t : 0;
   };
   const resume = (book: Book | null | undefined, page: Page): Seconds =>
-    startIn(clipOf(page), times.get(page) ?? savedPos(book, page));
+    startIn(clipOf(page), times.get(page) ?? mediaEntry(page, page.d ?? null, savedPos(book, page)));
+  const entry = (book: Book, page: Page): Seconds => {
+    const p = S.find(book, page),
+      ready = p?.state === 'ready',
+      t = ready ? p.el.currentTime : (times.get(page) ?? savedPos(book, page));
+    return startIn(clipOf(page), mediaEntry(page, ready ? api.duration(p) : (page.d ?? null), t));
+  };
+  const reopen = (book: Book, fresh: boolean): void => {
+    for (const i of avOf(book)) {
+      const page = book.pages[i],
+        t = times.get(page);
+      if (fresh) {
+        if (t !== undefined && page !== S.track?.page) times.set(page, entry(book, page));
+      } else if (t === undefined) {
+        const saved = savedPos(book, page);
+        if (saved) times.set(page, saved);
+      }
+    }
+  };
   const rest = (page: Page, t: Seconds): void => void times.set(page, t);
   const forget = (page: Page): void => void times.delete(page);
   const playing = new WeakMap<MediaPlayer, { book: Book; page: Page; mount: number; time: Seconds }>();
@@ -93,5 +117,5 @@ export function install(_ctx: Ctx, S: MediaState): void {
     const p = S.track;
     if (p && !p.el.paused) remember(p, 'play');
   });
-  Object.assign(S, { savedPos, resume, rest, forget, remember });
+  Object.assign(S, { savedPos, resume, entry, reopen, rest, forget, remember });
 }

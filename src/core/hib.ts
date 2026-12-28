@@ -58,6 +58,7 @@ export interface HibDocPos {
   file: HibPath;
   at: number;
   text?: string;
+  r?: number;
 }
 export interface HibEncPick {
   file: HibPath;
@@ -105,6 +106,7 @@ export interface HibBook {
   subPick?: HibSubPick[];
   docPos?: HibDocPos[];
   encPick?: HibEncPick[];
+  seen?: number;
   pages?: HibRange[];
   customCover?: HibCover;
 }
@@ -184,7 +186,7 @@ export function buildHib(book: Book, opts: BuildHibOptions): HibFile {
   const docPos: HibDocPos[] = [];
   for (const e of book.docPos ?? []) {
     const file = pathOf(e.page);
-    if (file != null) docPos.push({ file, at: e.at, ...(e.text && { text: e.text }) });
+    if (file != null) docPos.push({ file, at: e.at, ...(e.text && { text: e.text }), ...(e.r != null && { r: e.r }) });
   }
   const encPick: HibEncPick[] = [];
   for (const p of allPages(book)) {
@@ -214,6 +216,7 @@ export function buildHib(book: Book, opts: BuildHibOptions): HibFile {
     subPick,
     ...(docPos.length && { docPos }),
     ...(encPick.length && { encPick }),
+    ...(book.seen !== undefined && { seen: book.seen }),
     pages,
   });
   const cc = book.customCover,
@@ -342,7 +345,12 @@ function bookOf(v: unknown): HibBook {
     subPick = list(v.subPick, (x) => (str(x.file) && str(x.f) ? { file: x.file, f: x.f } : null)),
     docPos = list(v.docPos, (x) =>
       str(x.file) && num(x.at) && x.at >= 0
-        ? { file: x.file, at: x.at, ...(str(x.text) && x.text && { text: x.text }) }
+        ? {
+            file: x.file,
+            at: x.at,
+            ...(str(x.text) && x.text && { text: x.text }),
+            ...(num(x.r) && x.r >= 0 && x.r <= 1 && { r: x.r }),
+          }
         : null,
     ),
     encPick = list(v.encPick, (x) => (str(x.file) && str(x.enc) && x.enc ? { file: x.file, enc: x.enc } : null)),
@@ -352,6 +360,7 @@ function bookOf(v: unknown): HibBook {
   if (subPick) b.subPick = subPick;
   if (docPos) b.docPos = docPos;
   if (encPick) b.encPick = encPick;
+  if (num(v.seen) && Number.isSafeInteger(v.seen) && v.seen >= 0) b.seen = v.seen;
   if (pages) b.pages = pages;
   const c = v.customCover;
   if (isObj(c) && num(c.r) && c.r > 0 && num(c.at)) {
@@ -433,6 +442,7 @@ export interface HibPatch {
   subPick?: SubPickEntry[];
   docPos?: DocPosEntry[];
   encPick?: EncPickEntry[];
+  seen?: number;
   ranges?: Array<{ page: PageName; a?: Seconds; b?: Seconds }>;
   customCover?: CustomCover;
 }
@@ -448,6 +458,7 @@ export function readHib(hib: HibFile, opts: { pageOf(file: HibPath): PageName | 
   if (str(b.title)) patch.title = b.title;
   if (b.name != null) patch.name = b.name;
   if (b.rating != null) patch.rating = b.rating;
+  if (b.seen != null) patch.seen = b.seen;
   if (b.tags) patch.tags = [...b.tags];
   if (b.sort !== undefined) patch.sort = b.sort;
   if (b.bookmarks) {
@@ -490,7 +501,7 @@ export function readHib(hib: HibFile, opts: { pageOf(file: HibPath): PageName | 
     const out: DocPosEntry[] = [];
     for (const e of b.docPos) {
       const page = pageOf(e.file);
-      if (page != null) out.push({ page, at: e.at, ...(e.text && { text: e.text }) });
+      if (page != null) out.push({ page, at: e.at, ...(e.text && { text: e.text }), ...(e.r != null && { r: e.r }) });
     }
     patch.docPos = out;
   }

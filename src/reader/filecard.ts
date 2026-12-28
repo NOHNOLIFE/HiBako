@@ -10,7 +10,7 @@ import { make, say, setLabel } from '../ui/dom.ts';
 import { detailDialog, detailLine, dropDialog, onClosed } from '../ui/dialog.ts';
 import { iconAct } from '../ui/form.ts';
 import type { KeyRow } from '../ui/keyrow.ts';
-import { nameLine } from '../ui/names.ts';
+import { fileName } from '../ui/names.ts';
 import { blank } from '../ui/pic.ts';
 import { baseName } from './fileitem.ts';
 
@@ -92,14 +92,14 @@ export function fileCard(ctx: Ctx, host: FileCardHost, keys: KeyRow): Record<'co
     const file = host.file(),
       rows = file ? details(host, file) : [],
       now = file ? file.book.id + '/' + file.page.name : '',
-      meta = (file?.kind === 'doc' ? ['fdFormat', 'fdPages', 'fdBytes'] : ['fdType', 'fdSize', 'fdDuration', 'fdBytes'])
+      meta = ['fdType', 'fdSize', 'fdDuration', 'fdPages', 'fdBytes']
         .flatMap((key) => rows.find((x) => x.key === key)?.value ?? [])
         .join(' · '),
       look = [now, meta, ctx.lang].join('|');
     if (look !== shown) {
       shown = look;
       const name = file ? baseName(file.page) : t('cbNoFile');
-      info.replaceChildren(file ? nameLine(name) : make('span', '', name), make('small', '', meta));
+      info.replaceChildren(file ? fileName(file.page) : make('span', '', name), make('small', '', meta));
       el.setAttribute('aria-disabled', String(!file));
       setLabel(el, file ? t('cbDetail') + ' · ' + name : name);
     }

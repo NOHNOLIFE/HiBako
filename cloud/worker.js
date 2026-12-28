@@ -15,6 +15,7 @@ const BROWSER = [
 ];
 const empty = (status) => new Response(null, { status });
 const text = (v, re) => (typeof v === 'string' && re.test(v) ? v : '');
+const DAY = /^\d{4}-\d\d-\d\d$/;
 
 export default {
   async fetch(request, env) {
@@ -25,27 +26,32 @@ export default {
     if (/bot|crawl|spider|headless/i.test(ua)) return empty(204);
     if (!(Number(request.headers.get('Content-Length')) <= 1000)) return empty(400);
     const b = await request.json().catch(() => null);
+    if (b?.test) return empty(204);
     const version = text(b?.version, /^\d+\.\d+\.\d+$/),
-      since = text(b?.since, /^\d{4}-\d\d-\d\d$/);
+      since = text(b?.since, DAY),
+      country = request.cf?.country ?? '';
     if (!version || !since) return empty(400);
     const [browser, re] = BROWSER.find(([, r]) => r.test(ua)) ?? ['Other', /$^/];
-    await env.DB.prepare('INSERT INTO visits VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(
-        new Date().toISOString().slice(0, 10),
-        +!!b.first,
-        +!!b.week,
-        +!!b.month,
-        since,
-        version,
-        text(b.lang, /^[\w-]{2,12}$/),
-        +!!b.app,
-        +!!b.touch,
-        OS.find(([, r]) => r.test(ua))?.[0] ?? 'Other',
-        (browser + ' ' + (ua.match(re)?.[1] ?? '')).trim(),
-        request.cf?.country ?? '',
-        text(b.ref, /^[\w.:-]{1,100}$/),
-      )
-      .run();
+    const visit = env.DB.prepare('INSERT INTO visits VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(
+      new Date().toISOString().slice(0, 10),
+      +!!b.first,
+      +!!b.week,
+      +!!b.month,
+      since,
+      version,
+      text(b.lang, /^[\w-]{2,12}$/),
+      +!!b.app,
+      +!!b.touch,
+      OS.find(([, r]) => r.test(ua))?.[0] ?? 'Other',
+      (browser + ' ' + (ua.match(re)?.[1] ?? '')).trim(),
+      country,
+      b.first ? text(b.ref, /^[\w.-]{1,100}$/) : '',
+    );
+    const batch = [visit];
+    const [week, hours] = Array.isArray(b.used) ? b.used : [];
+    if (text(week, DAY) && typeof hours === 'number' && hours >= 0 && hours <= 168)
+      batch.push(env.DB.prepare('INSERT INTO usage VALUES (?,?,?)').bind(week, since, hours));
+    await env.DB.batch(batch);
     return empty(204);
   },
 };

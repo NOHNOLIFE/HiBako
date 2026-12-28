@@ -7,22 +7,18 @@ export interface CueHandle {
   hide(): void;
 }
 const FLASH = 900,
-  FOCUS_HOLD = 520,
-  FOCUS_OUT = 180,
-  CORNER_BOX = 22,
+  FOCUS_HOLD = 700,
   CORNER_MIN = 18,
-  CORNER_INSET = 10;
+  CORNER_INSET = 8;
 let box: HTMLElement | null = null,
   track: CueWhere | null = null,
   frame = 0,
-  timer = 0,
-  outTimer = 0;
+  timer = 0;
 
 export function hideCue(): void {
   cancelAnimationFrame(frame);
   clearTimeout(timer);
-  clearTimeout(outTimer);
-  frame = timer = outTimer = 0;
+  frame = timer = 0;
   track = null;
   box?.remove();
   box = null;
@@ -65,59 +61,24 @@ export function showCue(
     },
   };
 }
-function placeCorner(el: HTMLElement, r: DOMRect | null): boolean {
-  const ok = !!r && r.width >= CORNER_MIN && r.height >= CORNER_MIN;
-  el.hidden = !ok;
-  if (ok && r) {
-    const dx = Math.min(CORNER_INSET, Math.max(2, (r.width - CORNER_BOX) / 2)),
-      dy = Math.min(CORNER_INSET, Math.max(2, (r.height - CORNER_BOX) / 2));
-    el.style.translate = `${Math.round(r.left + dx)}px ${Math.round(r.top + dy)}px`;
-  }
-  return ok;
+function placeCorner(el: HTMLElement): void {
+  const r = track?.() ?? null;
+  el.hidden = !r || r.width < CORNER_MIN || r.height < CORNER_MIN;
+  if (r) el.style.translate = `${Math.round(r.left) + CORNER_INSET}px ${Math.round(r.top) + CORNER_INSET}px`;
 }
 export function showFocusCue(where: CueWhere): void {
   if (box?.classList.contains('mark-cue') && !box.classList.contains('flash')) return;
-  clearTimeout(timer);
-  clearTimeout(outTimer);
+  hideCue();
   track = where;
-  if (box?.classList.contains('focus-cue')) {
-    const wasHidden = box.hidden;
-    box.classList.remove('out');
-    if (wasHidden) box.classList.remove('glide');
-    const ok = placeCorner(box, where());
-    if (wasHidden && ok) {
-      const el = box;
-      requestAnimationFrame(() => {
-        if (box === el && !el.hidden) el.classList.add('glide');
-      });
-    }
-  } else {
-    hideCue();
-    track = where;
-    const el = (box = make('div', 'focus-cue'));
-    el.setAttribute('aria-hidden', 'true');
-    document.body.append(el);
-    let placed = false;
-    const loop = (): void => {
-      const ok = placeCorner(el, track?.() ?? null);
-      if (ok && !placed) {
-        placed = true;
-        requestAnimationFrame(() => {
-          if (box === el && !el.hidden) el.classList.add('glide');
-        });
-      } else if (!ok) {
-        placed = false;
-        el.classList.remove('glide');
-      }
-      frame = requestAnimationFrame(loop);
-    };
-    loop();
-  }
-  timer = window.setTimeout(() => {
-    if (!box?.classList.contains('focus-cue')) return;
-    box.classList.add('out');
-    outTimer = window.setTimeout(hideCue, FOCUS_OUT);
-  }, FOCUS_HOLD);
+  const el = (box = make('div', 'focus-cue'));
+  el.setAttribute('aria-hidden', 'true');
+  document.body.append(el);
+  const loop = (): void => {
+    placeCorner(el);
+    frame = requestAnimationFrame(loop);
+  };
+  loop();
+  timer = window.setTimeout(hideCue, FOCUS_HOLD);
 }
 export function fitRect(r: DOMRect, w: number, h: number): DOMRect {
   const k = Math.min(r.width / w, r.height / h);

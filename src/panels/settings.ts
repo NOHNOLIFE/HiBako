@@ -2,7 +2,7 @@ import { extend } from '../core/lang.ts';
 import { resetPrefs } from '../core/prefs.ts';
 import { dialogHeader, backdropClose } from '../ui/dialog.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type { SettingContent, SettingItem } from '../types/runtime.ts';
+import type { SettingContent, SettingItem, SettingToggle } from '../types/runtime.ts';
 import { dropdown } from '../ui/dropdown.ts';
 import { bindSwitch, moreTip, segments } from '../ui/form.ts';
 import { $, iconButton, setLabel, safe, make, icon } from '../ui/dom.ts';
@@ -18,6 +18,13 @@ extend({
     '将所有设置和界面布局恢复为默认？页面会重新载入。书、书签、标签和阅读进度不受影响。',
     'すべての設定とレイアウトを既定に戻しますか？ ページを再読み込みします。本・しおり・タグ・読書位置はそのままです。',
     '모든 설정과 레이아웃을 기본값으로 되돌릴까요? 페이지를 다시 불러옵니다. 책, 책갈피, 태그, 읽기 위치는 유지됩니다.',
+  ],
+  visits: ['Anonymous statistics', '匿名统计', '匿名の統計', '익명 통계'],
+  visitsHint: [
+    'Sent at most once a day, to learn how many people use HiBako.\n\nIncluded: app version, language, system, browser, country, whether it is installed, whether touch is available, the week you started, the site you first came from, and once a week your total hours of use, rounded to half an hour.\n\nNot included: files, titles, what you viewed or any device identifier. IP addresses are not stored.\n\nCloudflare also counts page visits; this switch does not affect that.',
+    '每天最多发送一次，用来了解有多少人在用。\n\n包含：应用版本、语言、系统、浏览器、国家、是否安装、是否支持触屏、从哪一周开始使用、首次来自哪个网站，以及每周一次的总使用时长（取整到半小时）。\n\n不含：文件、书名、看了什么和设备标识，也不保存 IP 地址。\n\nCloudflare 另外统计网页访问量，不受此开关控制。',
+    '利用者数を把握するため、1 日に最大 1 回送信します。\n\n含む：アプリのバージョン、言語、OS、ブラウザ、国、インストールの有無、タッチ対応、使い始めた週、最初に来たときの参照元サイト、週 1 回の合計利用時間（30 分単位）。\n\n含まない：ファイル、書名、見た内容、端末の識別子。IP アドレスも保存しません。\n\nCloudflare によるページ訪問数の集計は別に行われ、このスイッチの対象外です。',
+    '이용자 수를 파악하기 위해 하루에 최대 한 번 보냅니다.\n\n포함: 앱 버전, 언어, 운영체제, 브라우저, 국가, 설치 여부, 터치 지원 여부, 사용을 시작한 주, 처음 방문할 때 거쳐 온 사이트, 주 1회 총 사용 시간(30분 단위).\n\n제외: 파일, 책 제목, 본 내용, 기기 식별자. IP 주소도 저장하지 않습니다.\n\nCloudflare의 페이지 방문 수 집계는 별도이며 이 스위치의 영향을 받지 않습니다.',
   ],
   resetDone: ['Settings restored to defaults', '已重置设置', '既定の設定に戻しました', '기본 설정으로 복원했습니다'],
 });
@@ -239,7 +246,7 @@ export function createPanel(ctx: Ctx, spec: PanelSpec) {
         fold.setAttribute('aria-expanded', String(open));
         list.hidden = !open;
       };
-      set(!!spec.panel || g === groups[0]);
+      set(!!spec.panel || g === groups.find((x) => titles[x]));
       fold.onclick = () => set(list.hidden !== false);
       sec.append(h, list);
     }
@@ -280,6 +287,10 @@ export function createPanel(ctx: Ctx, spec: PanelSpec) {
   return { dialog, open: () => openSettingsPage(dialog) };
 }
 
+export function visitSwitch(ctx: Ctx, visits: Pick<SettingToggle, 'get' | 'set'>): void {
+  ctx.settings.push({ id: 'visits', group: 'general', type: 'toggle', label: 'visits', more: 'visitsHint', ...visits });
+}
+
 export function install(ctx: Ctx): void {
   function foot() {
     const el = make('div', 'set-foot'),
@@ -308,6 +319,7 @@ export function install(ctx: Ctx): void {
     id: 'settings',
     title: 'settings',
     groups: [
+      ['install', ''],
       ['general', 'setGeneral'],
       ['reading', 'setReading'],
     ],
@@ -320,5 +332,4 @@ export function install(ctx: Ctx): void {
     ],
   });
   ctx.actions.settings = panel.open;
-  ctx.actions.help = () => openSettingsPage($('help'));
 }

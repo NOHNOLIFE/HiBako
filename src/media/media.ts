@@ -119,6 +119,7 @@ export function install(ctx: Ctx, handoff?: PlaylistHandoff | null): MediaApi {
     noteDuration(book, page, d) {
       if (noteDuration(ctx, book, page, d)) S.onDuration();
     },
+    reopen: (book, fresh) => S.reopen(book, fresh),
     hud: (host) => S.makeHud(host),
     goto: S.goto,
   } as MediaApi;
@@ -168,7 +169,7 @@ export function install(ctx: Ctx, handoff?: PlaylistHandoff | null): MediaApi {
     if (keys.includes('mediaPos'))
       for (const p of S.all())
         if (p.book === book && p.state !== 'ready') {
-          S.rest(p.page, S.savedPos(book, p.page));
+          if (Math.abs((S.times.get(p.page) ?? 0) - S.savedPos(book, p.page)) > 1) S.forget(p.page);
           S.progress(p);
         }
   });

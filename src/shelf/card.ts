@@ -4,21 +4,11 @@ import type { RowView } from '../types/prefs.ts';
 import type { CardEl, ShelfState } from './state.ts';
 import type { OpenPlace } from './types.ts';
 import { extend } from '../core/lang.ts';
-import { marksOf, pagesOf, ratingOf, tagsOf, rateText, rateColor } from './criteria.ts';
+import { marksOf, pagesOf, ratingOf, tagsOf, rateText, rateColor, readText } from './criteria.ts';
 import { $, say, setLabel } from '../ui/dom.ts';
 import { onNewWindow } from '../ui/newwin.ts';
 import { virtChip, bookName } from '../ui/virtmark.ts';
-import {
-  tileRoot,
-  slot,
-  syncFoot,
-  chip as tchip,
-  nameBar,
-  progressBar,
-  setProgress,
-  setBad,
-  setLoad,
-} from '../ui/tilekit.ts';
+import { tileRoot, slot, syncFoot, chip as tchip, nameBar, readRing, setBad, setLoad } from '../ui/tilekit.ts';
 import { rowView } from '../core/viewmode.ts';
 import { itemRow } from '../ui/itemrow.ts';
 import { nameOf } from '../core/tilespec.ts';
@@ -27,7 +17,9 @@ import { pageNumber } from '../core/pageindex.ts';
 import { coverRatio, customKey, defaultKey, coverSig as shownSig, bookOfKey } from '../core/covers.ts';
 import { shownRatio } from '../core/imagecrop.ts';
 import { blank, loadPic, picUrl } from '../ui/pic.ts';
-import { readRatio as readOf } from '../reader/session.ts';
+import type { Reading } from '../core/readstate.ts';
+import { percent, shortCount } from '../core/readstate.ts';
+import { readingNow } from '../reader/session.ts';
 
 extend({
   lostN: ['{n} sources missing', '缺 {n} 个来源', 'ソースが {n} 個不足', '소스 {n}개 없음'],
@@ -52,12 +44,16 @@ export function install(ctx: Ctx, S: ShelfState): void {
   const relayoutSoon = () => S.relayoutSoon();
   const restoreOne = (...a: Parameters<ShelfState['restoreOne']>) => S.restoreOne(...a);
   const cardActions = (...a: Parameters<ShelfState['cardActions']>) => S.cardActions(...a);
-  const ratios = new Map<BookId, number>();
-  S.freshProgress = () => ratios.clear();
-  const readRatio = (b: Book): number => {
-    let r = ratios.get(b.id);
-    if (r === undefined) ratios.set(b.id, (r = readOf(b)));
+  const readings = new Map<BookId, Reading>();
+  S.freshProgress = () => readings.clear();
+  const reading = (b: Book): Reading => {
+    let r = readings.get(b.id);
+    if (!r) readings.set(b.id, (r = readingNow(b)));
     return r;
+  };
+  const readSig = (b: Book): string => {
+    const { state, ratio } = reading(b);
+    return state + percent(ratio);
   };
   const coverOf = new WeakMap<Element, BookId>();
   const coverSig = (b: Book): string =>
@@ -148,7 +144,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
       ctx.title(b),
       pagesOf(b),
       S.kindSig(b),
-      isLost(b) ? 'x' : Math.round(readRatio(b) * 100) + '/' + lostSources(b),
+      isLost(b) ? 'x' : readSig(b) + '/' + lostSources(b),
       !!b.archived,
       b === ctx.current,
       marksOf(b),
@@ -218,11 +214,13 @@ export function install(ctx: Ctx, S: ShelfState): void {
       virtual = ctx.virtual.is(b),
       row = el.matches('.li'),
       lost = ex ? 0 : lostSources(b),
-      ratio = ex ? 0 : readRatio(b),
+      now = ex ? null : reading(b),
       marks = marksOf(b),
       r = ratingOf(b),
       pages = pagesOf(b),
-      kinds = S.kindChip(b);
+      kinds = S.kindChip(b),
+      ring = now && readRing(now.state, now.ratio),
+      facts = [pages + ' ' + t('pages'), now && readText(t, now)].filter(Boolean).join(' · ');
     el._fill = sig(b);
     el.classList.toggle('current', cur);
     el.classList.toggle('on-shelf', S.view === 'library' && ctx.shelves.has(b.id));
@@ -245,6 +243,11 @@ export function install(ctx: Ctx, S: ShelfState): void {
     const through = (mark: HTMLElement): void => {
       mark.setAttribute('role', 'img');
       mark.onclick = () => el._pick.click();
+    };
+    const tellPages = (mark: HTMLElement): void => {
+      if (ring) mark.prepend(ring);
+      setLabel(mark, facts);
+      through(mark);
     };
     if (warn) {
       setLabel(warn, why);
@@ -274,9 +277,9 @@ export function install(ctx: Ctx, S: ShelfState): void {
       bl.push(f);
     }
     if (!row) {
-      const pgChip = tchip('pages', String(pages), { min: 'l' }) as HTMLSpanElement;
+      const pgChip = tchip(null, shortCount(pages));
       pgChip.classList.add('t-pages');
-      setLabel(pgChip, pages + ' ' + t('pages'));
+      tellPages(pgChip);
       bl.unshift(pgChip);
     }
     const br: HTMLElement[] = [];
@@ -288,26 +291,18 @@ export function install(ctx: Ctx, S: ShelfState): void {
     }
     if (kinds) br.push(kinds);
     if (row) {
-      const line = [lost ? fmt('lostN', { n: lost }) : why, pages + ' ' + t('pages')].filter(Boolean),
-        pct = ratio > 0 ? make('span', 'bk-pct', Math.round(ratio * 100) + '%') : null,
-        bk = el.querySelector('.li-pic');
+      const count = make('span', 'bk-pages', pages + ' ' + t('pages')),
+        warning = lost ? fmt('lostN', { n: lost }) : why;
+      tellPages(count);
       bookName(el.querySelector<HTMLElement>('.li-name')!, ctx.title(b), virtual, { icon: false });
-      el.querySelector('.li-sub')!.replaceChildren(...line.map((x) => make('span', '', x)), ...(pct ? [pct] : []));
+      el.querySelector('.li-sub')!.replaceChildren(...(warning ? [make('span', '', warning)] : []), count);
       el.querySelector('.bk-tags')!.replaceChildren(...tagsOf(b).map((x) => S.chip(x)));
       el.querySelector('.bk-facts')!.replaceChildren(...(lk ? [lk] : []), ...br, ...bl);
-      bk?.querySelector('.t-pg')?.remove();
-      if (ratio > 0) bk?.append(progressBar(ratio));
       return finish(el);
     }
     put(el, 'bl', bl);
     put(el, 'br', br);
-    const nm = nameCard(el, b);
-    let pg = el.querySelector<HTMLElement>(':scope > .t-pg');
-    if (ratio > 0) {
-      if (pg) setProgress(pg, ratio);
-      else el.append((pg = progressBar(ratio) as HTMLElement));
-    } else pg?.remove();
-    if (pg && nm && pg.compareDocumentPosition(nm) & 4 ) el.append(pg);
+    nameCard(el, b);
     finish(el);
   }
   function finish(el: CardEl): void {

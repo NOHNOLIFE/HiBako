@@ -1,6 +1,7 @@
 import { MD_MAX_CHARS, mdExcerpt, mdPreview, mdRows, splitMd } from '../core/mdblocks.ts';
 import type { MdBlocks } from '../core/mdblocks.ts';
 import { textLeading } from '../core/docreader.ts';
+import { shortText } from '../core/readstate.ts';
 import { extOf } from '../core/model.ts';
 import { decodeText } from '../core/textdecode.ts';
 import type { Decoded } from '../core/textdecode.ts';
@@ -359,6 +360,9 @@ function view(bytes: Uint8Array, mount: DocMount, ext: 'md' | 'txt'): DocHandle 
     },
     get size() {
       return text.length;
+    },
+    get short() {
+      return shortText(text);
     },
     locate,
     rowAt,

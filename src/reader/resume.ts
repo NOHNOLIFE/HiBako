@@ -197,6 +197,8 @@ export async function resume(ctx: Ctx, target: Handoff | null, cold: boolean, co
     ctx.actions.shelf();
   } else if (doc && book) {
     ctx.doc.boot({ ...doc, book: book.id }, copy && !target.clone);
+  } else if (!deck && !books.size) {
+    ctx.actions.shelf();
   } else {
     if (deck && book && file) {
       const source = originOf(book, file)?.book;

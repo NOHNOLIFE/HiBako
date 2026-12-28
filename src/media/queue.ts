@@ -432,6 +432,7 @@ export function install(ctx: Ctx, S: MediaState, handoff?: PlaylistHandoff | nul
     track: () => describe(S.track),
     playing: () => !!S.track && on(S.track),
     resume({ book, page }, time) {
+      if (time == null && !S.find(book, page) && !times.has(page)) time = S.savedPos(book, page) || undefined;
       const p = playAt(book, page, { time, play: false });
       if (p && !Q.items.length) ensure(p);
     },
@@ -439,7 +440,9 @@ export function install(ctx: Ctx, S: MediaState, handoff?: PlaylistHandoff | nul
       if (!item?.book || !item.page) return;
       if (ctx.expired(item.book)) return showExpired(ctx, item.book, () => ctx.media.queue.play(item, { time }));
       const p0 = S.find(item.book, item.page),
-        tm = time ?? (p0 ? null : S.resume(item.book, item.page));
+        from = S.entry(item.book, item.page),
+        same = !!p0 && (p0 === S.track || (p0.state === 'ready' && p0.el.currentTime === from)),
+        tm = time ?? (same ? null : from);
       const p = playAt(item.book, item.page, { time: tm, play: true });
       if (p) ensure(p);
     },

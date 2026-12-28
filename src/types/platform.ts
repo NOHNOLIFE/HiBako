@@ -127,10 +127,20 @@ export interface BackupFolder {
   remove(name: string): Promise<void>;
 }
 
+export type InstallState = 'none' | 'ready' | 'installed';
+export interface InstallHost {
+  state(): InstallState;
+  offline(): boolean;
+  readonly browser: 'chrome' | 'edge' | null;
+  prompt(): Promise<boolean>;
+  onChange(fn: () => void): Unsubscribe;
+}
+
 export interface PlatformHost {
   readonly kind: 'web' | 'tauri';
   readonly files: FileHost;
   readonly data: DataDirHost;
   readonly windows: WindowHost;
   readonly system: SystemHost;
+  readonly install: InstallHost;
 }

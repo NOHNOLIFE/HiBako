@@ -8,7 +8,7 @@ import { rawMarks } from '../core/markindex.ts';
 import { isMedia, key, markIndex } from './list.ts';
 import { fileChip, typeChip } from '../media/art.ts';
 import { clock, shownName, stem, pageKind, kindIcon, isDocMark, cellRatio } from '../core/model.ts';
-import { fileStem, listName } from './names.ts';
+import { listName } from './names.ts';
 import { nameOf as barText } from '../core/tilespec.ts';
 import { tileRoot, slot, chip, nameBar, setBad, setLoad } from '../ui/tilekit.ts';
 import type { RowText } from '../ui/itemrow.ts';
@@ -93,11 +93,11 @@ export function install(ctx: Ctx, S: MarksShared): void {
   function textOf(book: Book, x: MarkItem, inFile = false): RowText {
     const { bm, i } = x,
       own = listName(bm),
-      file = fileStem(i >= 0 ? book.pages[i] : null, bm.page),
+      file = book.pages[i] ?? { name: bm.page },
       at = isMedia(bm) ? clock(bm.t) : i >= 0 ? ctx.fmt('bmPage', { n: i + 1 }) : t('bmGone');
     if (inFile) return own ? { name: own, sub: at, tag: at } : { name: at };
     if (isDocMark(bm)) return { name: file, sub: count(book, x), tag: count(book, x) };
-    if (own && (!isMedia(bm) || bm.named || bm.pbfName)) return { name: own, sub: file + ' · ' + at, tag: at };
+    if (own && (!isMedia(bm) || bm.named || bm.pbfName)) return { name: own, file, sub: at, tag: at };
     return { name: file, sub: own ? own + ' · ' + at : at, tag: at };
   }
   const labelOf = (book: Book, x: MarkItem, withBook: boolean): string => {

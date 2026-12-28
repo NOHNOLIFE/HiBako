@@ -3,5 +3,6 @@
   "start_url":"./", "scope":"./", "display":"standalone",
   "display_override":["window-controls-overlay","standalone"],
   "theme_color":"#030507","background_color":"#030507",
+  "related_applications":[{"platform":"webapp","url":"./app.webmanifest","id":"https://web.hibako.app/"}],
   "icons":[{"src":"./icons/192.png","sizes":"192x192","type":"image/png"},{"src":"./icons/512.png","sizes":"512x512","type":"image/png"}]
 }

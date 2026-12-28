@@ -14,3 +14,8 @@ CREATE TABLE IF NOT EXISTS visits (
   ref TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS visits_day ON visits (day);
+CREATE TABLE IF NOT EXISTS usage (
+  week TEXT NOT NULL,
+  since TEXT NOT NULL,
+  hours REAL NOT NULL
+);

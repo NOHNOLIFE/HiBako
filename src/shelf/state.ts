@@ -15,7 +15,12 @@ export interface ShelfCounts {
 }
 
 export type FilterPart =
-  { type: 'tag'; tag: string } | { type: 'pages' } | { type: 'rate' } | { type: 'marked' } | { type: 'kinds' };
+  | { type: 'tag'; tag: string }
+  | { type: 'pages' }
+  | { type: 'rate' }
+  | { type: 'marked' }
+  | { type: 'kinds' }
+  | { type: 'states' };
 
 export interface SetFilterOptions {
   preset?: string | null;

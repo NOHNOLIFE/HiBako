@@ -27,7 +27,7 @@ export function bottomBar(ctx: Pick<Ctx, 'get' | 'put'>): BottomBar {
   document.body.append(bar);
 
   const pinned = (page: PageId): boolean => ctx.get(EDGE_PREFS[page].bottom) === true,
-    fits = (p: BarPage): boolean => edgeDocked(ctx, p.page, 'bottom') && (p.canDock?.() ?? true),
+    fits = (p: BarPage): boolean => edgeDocked(ctx, p.page, 'bottom'),
     wanted = (): boolean => !!now && fits(now),
     ready = (): boolean => !!now && !document.querySelector('dialog:modal') && (now.can?.() ?? true),
     hover = (): boolean => !ctx.get('gestureBottom'),

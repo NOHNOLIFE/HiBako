@@ -1,5 +1,5 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { Book } from '../types/model.ts';
+import type { Book, Page } from '../types/model.ts';
 import type { Lang } from '../types/prefs.ts';
 import { extend, detect, languageList } from '../core/lang.ts';
 import { t, fmt, title, lang, langPref, setLangValue } from '../core/locale.ts';
@@ -79,18 +79,18 @@ function paint<T>(key: string, value: T, write: (v: T) => void): void {
   shown[key] = value;
   write(value);
 }
-export const reading: { text: string; ratio: number | null } = { text: '', ratio: null };
+export const reading: { text: string; ratio: number | null; book: Book | null; page: Page | null } = {
+  text: '',
+  ratio: null,
+  book: null,
+  page: null,
+};
 function emptyState(book: Book | null): void {
   const ask = book ? null : waiting(),
-    kind = book
-      ? isVirtual(book) && !book.pages.length
-        ? 'virtual'
-        : ''
-      : (ask?.book.id ?? (ctx.books.size ? 'pick' : 'welcome'));
+    kind = book ? (isVirtual(book) && !book.pages.length ? 'virtual' : '') : (ask?.book.id ?? 'pick');
   paint('empty', kind, () => {
-    byId('empty').hidden = kind !== 'welcome';
     const box = byId('emptyNote');
-    box.hidden = !kind || kind === 'welcome';
+    box.hidden = !kind;
     if (box.hidden) return;
     const [head, hint] = ask
       ? [fmt('accessTitle', { s: title(ask.book) }), t('accessHint')]
@@ -119,7 +119,9 @@ export function updateProgress(flash = false): void {
   emptyState(book);
   reading.text = meta;
   reading.ratio = pos?.ratio ?? null;
-  paint('bar', meta + ratio, () => ctx.route.touch('reader'));
+  if (pos || reading.book !== book) reading.page = pos ? book!.pages[pos.i] : null;
+  reading.book = book;
+  paint('bar', [meta, ratio, pos?.i, book?.id].join(), () => ctx.route.touch('reader'));
   paint('ring', ratio, (v) => (byId<SVGElement>('ring').style.strokeDashoffset = String(100 - v * 100)));
   if (flash && pos) hud.flash();
 }
@@ -140,8 +142,7 @@ export function install(c: Ctx): void {
   const box = make('section');
   box.id = 'emptyNote';
   box.hidden = true;
-  byId('empty').after(box);
-  byId('needChrome').hidden = ctx.host.files.canPickHandles;
+  byId('reader').after(box);
   ctx.on('books', () => ctx.started && updateProgress());
   prefs.sync('lang', (code) => {
     setLangValue(code || detect(ctx.host.system.languages()));

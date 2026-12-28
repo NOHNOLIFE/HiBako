@@ -306,6 +306,8 @@ export interface MediaState {
   clipAim(p: MediaPlayer, from: Seconds, to: Seconds): Seconds | null;
   savedPos(book: Book | null | undefined, page: Page): Seconds;
   resume(book: Book | null | undefined, page: Page): Seconds;
+  entry(book: Book, page: Page): Seconds;
+  reopen(book: Book, fresh: boolean): void;
   rest(page: Page, t: Seconds): void;
   forget(page: Page): void;
   remember(p: MediaPlayer, phase: 'begin' | 'play' | 'pause' | 'ended' | 'position'): void;
@@ -399,6 +401,7 @@ export interface MediaApi {
   cue(i: number): void;
   settleFocus(from?: number): void;
   noteDuration(book: Book, page: Page, d: Seconds): void;
+  reopen(book: Book, fresh: boolean): void;
   hud(host: HudHost): MediaHud;
   goto(book: Book, page: Page, s: Seconds): void;
   press(x: MediaPlayer | Element | null | undefined, from?: PressFrom): void;
