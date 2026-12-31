@@ -7,10 +7,7 @@ export interface RateSpec {
   max: number;
   presets: readonly number[];
 }
-export type ControlButtonId =
-  'play' | 'prevBook' | 'nextBook' | 'scrollRate' | 'mode' | 'single' | 'loop' | 'autoplay' | 'pin';
-
-export const MODES: readonly PlayMode[] = ['comic', 'mixed', 'media'];
+export const MODES: readonly PlayMode[] = ['comic', 'mixed'];
 export const modeOf = (v: unknown): PlayMode => (MODES.includes(v as PlayMode) ? (v as PlayMode) : 'mixed');
 export const RATES: Record<RateKind, RateSpec> = {
   scroll: { min: 0.2, max: 4, presets: [0.5, 1, 1.5, 2, 3] },
@@ -35,8 +32,3 @@ export function boosted(kind: 'scroll' | MediaKind, rate: number): number {
 export const LOOPS: readonly LoopMode[] = ['file', 'book', 'books'];
 export const loopOf = (v: unknown): LoopMode => (LOOPS.includes(v as LoopMode) ? (v as LoopMode) : 'book');
 export const autoplayOk = (mode: PlayMode): boolean => mode !== 'comic';
-export function disabledControls({ mode }: { mode: PlayMode }): Set<ControlButtonId> {
-  const off = new Set<ControlButtonId>();
-  if (mode === 'media') off.add('scrollRate');
-  return off;
-}

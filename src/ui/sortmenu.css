@@ -1,5 +1,4 @@
 .sort-pop {
-  width: max-content;
   min-width: var(--pop-md);
 }
 .sort-pop:popover-open {

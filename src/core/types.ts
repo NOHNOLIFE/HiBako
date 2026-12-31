@@ -41,6 +41,7 @@ export interface ShelvesApi {
   temp(): readonly BookId[];
   has(id: BookId): boolean;
   list(): Book[];
+  last(): BookId | null;
   order(list: Book[]): Book[];
   named(): readonly NamedShelf[];
   history(): Promise<TempShelfInfo[]>;

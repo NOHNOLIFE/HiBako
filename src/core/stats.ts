@@ -186,7 +186,6 @@ export function createRecorder(start: number) {
     },
   };
 }
-export type Recorder = ReturnType<typeof createRecorder>;
 
 export function union(list: readonly StatEntry[]): number {
   let total = 0,

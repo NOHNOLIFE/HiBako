@@ -1,5 +1,4 @@
 .menu-pop {
-  width: max-content;
   min-width: var(--pop-md);
   max-width: min(26rem, 100vw - 2 * var(--sp-2));
   max-height: var(--pop-space, 100dvh);

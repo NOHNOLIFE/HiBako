@@ -1,6 +1,6 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { Actions } from './types.ts';
-import { lang } from '../core/locale.ts';
+import type { MediaPlayer } from '../media/types.ts';
 import { put } from '../core/prefs.ts';
 import { shelf, safe } from '../ui/dom.ts';
 import { step, view } from './session.ts';
@@ -18,10 +18,9 @@ export const actions: Actions = {
     ctx.drawShelf('open');
     ctx.route.sync();
   },
-  help: () => void window.open('https://www.hibako.app/pwa/guide/?lang=' + lang, '_blank', 'noopener'),
   prev: () => step(-1),
   next: () => step(1),
-  copyFile: () => copyFile(ctx),
+  copyFile: (player?: unknown) => copyFile(ctx, player as MediaPlayer | undefined),
   fit: (value?: boolean | 'auto') => {
     if (view.single) {
       view.multiImage = !view.multiImage;

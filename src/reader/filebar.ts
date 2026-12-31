@@ -1,8 +1,6 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { Book } from '../types/model.ts';
-import { t } from '../core/locale.ts';
 import { make, icon } from '../ui/dom.ts';
-import { iconAct } from '../ui/form.ts';
 import { markKit } from '../media/trackbar.ts';
 import { fileCard } from './filecard.ts';
 import type { KeyRow } from '../ui/keyrow.ts';
@@ -23,15 +21,9 @@ export function install(ctx: Ctx, keys: KeyRow): void {
     file,
     after: () => later(),
   });
-  keys.add({ id: 'bookmark', el: kit.buttons.bookmark, tier: 1 });
-  const copy = iconAct({
-    icon: 'copy',
-    label: () => t('cbCopy'),
-    click: () => void ctx.actions.copyFile(),
-    why: () => (file() ? ctx.canCopyFile() : t('cbNoFile')),
-  });
-  const { cover } = fileCard(ctx, { file, player: () => file()?.player ?? null }, keys);
-  keys.add({ id: 'section', el: kit.buttons.section, tier: 2 });
+  keys.add({ id: 'bookmark', el: kit.buttons.bookmark, mid: true });
+  keys.add({ id: 'section', el: kit.buttons.section, mid: true });
+  const { cover, copy } = fileCard(ctx, { file, player: () => file()?.player ?? null }, keys);
   keys.add({ id: 'cover', ...cover, tier: 2 });
   keys.add({ id: 'copy', ...copy, tier: 2 });
   keys.add({ id: 'origin', el: kit.buttons.origin, tier: 2 });

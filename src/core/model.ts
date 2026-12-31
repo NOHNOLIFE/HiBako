@@ -1,6 +1,5 @@
 import type {
   BookBase,
-  Bookmark,
   DefaultSort,
   DocBookmark,
   DocKind,
@@ -137,8 +136,6 @@ export const pageKind = (p: PageNames): PageKind => kindOf(fileOf(p)) ?? 'image'
 export const isAv = (kind: unknown): kind is AvKind => kind === 'video' || kind === 'audio';
 export const isAvPage = (p: PageNames): boolean => isAv(pageKind(p));
 export const isDocMark = (m: { at?: unknown } | null | undefined): m is DocBookmark => Number.isFinite(m?.at);
-export const docMarkCount = (marks: readonly Bookmark[], page: PageName): number =>
-  marks.reduce((n, m) => n + (m.page === page && isDocMark(m) ? 1 : 0), 0);
 const docPages = new WeakMap<readonly Page[], { n: number; set: Set<PageName> }>();
 function docNames(pages: readonly Page[]): Set<PageName> {
   let c = docPages.get(pages);
@@ -304,6 +301,7 @@ export function offsets(
   }
   return starts;
 }
+export const leftOf = (n: number): string => (n > 0 ? '-' : '') + Math.max(0, n);
 export function clock(s: number): string {
   s = Math.max(0, Math.floor(Number.isFinite(s) ? s : 0));
   const h = Math.floor(s / 3600),

@@ -16,7 +16,6 @@ const u64 = (b: Uint8Array, i: number): number => u32(b, i) + u32(b, i + 4) * 0x
 const bytes = async (blob: Blob, a: number, b: number): Promise<Uint8Array> =>
   new Uint8Array(await blob.slice(a, b).arrayBuffer());
 
-export const NAME_ENCODINGS = ['utf-8', 'gbk', 'shift_jis'] as const;
 type Legacy = 'gbk' | 'shift_jis';
 export function nameScore(raw: Uint8Array, enc: Legacy): number {
   let score = 0;

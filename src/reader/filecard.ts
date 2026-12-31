@@ -79,7 +79,7 @@ function showDetail(ctx: Ctx, host: FileCardHost): void {
   art.draw(file);
 }
 
-export function fileCard(ctx: Ctx, host: FileCardHost, keys: KeyRow): Record<'cover' | 'locate', Row> {
+export function fileCard(ctx: Ctx, host: FileCardHost, keys: KeyRow): Record<'cover' | 'copy' | 'locate', Row> {
   const none = (): string | null => (host.file() ? null : t('cbNoFile'));
   const el = make('button', 'cb-file keep-pop'),
     art = preview(ctx, 'cb-file-art'),
@@ -108,14 +108,21 @@ export function fileCard(ctx: Ctx, host: FileCardHost, keys: KeyRow): Record<'co
     art.draw(file);
   }
   keys.add({ id: 'currentFile', el, tier: 2, lead: true, sync });
+  const player = () => host.player?.() ?? undefined,
+    noArt = (): string | null =>
+      none() ?? (player()?.state !== 'failed' && ctx.canSetCover(player()) ? null : t('fcNoCover'));
   return {
     cover: iconAct({
       icon: 'cover',
       label: () => t('coverHere'),
-      click: () => ctx.actions.setCover?.(host.player?.() ?? undefined),
-      why: () =>
-        none() ??
-        (host.player?.()?.state !== 'failed' && ctx.canSetCover(host.player?.() ?? undefined) ? null : t('fcNoCover')),
+      click: () => ctx.actions.setCover?.(player()),
+      why: noArt,
+    }),
+    copy: iconAct({
+      icon: 'copy',
+      label: () => t('cbCopy'),
+      click: () => void ctx.actions.copyFile(player()),
+      why: () => (player() ? noArt() : (none() ?? ctx.canCopyFile())),
     }),
     locate: iconAct({
       icon: 'locate',

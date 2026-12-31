@@ -1,5 +1,5 @@
 import type { Ctx } from '../types/ctx.ts';
-import type { MediaApi, MediaHud, MediaPlayer, MediaSubsApi } from './types.ts';
+import type { MediaApi, MediaPlayer, MediaSubsApi } from './types.ts';
 import type { DialHandle, SliderPreset, SliderSpec } from '../ui/dial.ts';
 import { t } from '../core/locale.ts';
 import { RATES, RATE_STEP, rateOf, rateLabel, rateText, stepRate } from '../core/control.ts';
@@ -7,6 +7,7 @@ import { RATE_PRESETS } from '../core/mediapanel.ts';
 import { icon, iconButton, setLabel } from '../ui/dom.ts';
 import { pressed } from '../ui/ctlbar.ts';
 import { dial } from '../ui/dial.ts';
+import { GAIN } from './volume.ts';
 import * as form from '../ui/form.ts';
 
 function rateSlider(ctx: Pick<Ctx, 'transport'>): { slider: SliderSpec; presets: SliderPreset[] } {
@@ -16,6 +17,7 @@ function rateSlider(ctx: Pick<Ctx, 'transport'>): { slider: SliderSpec; presets:
       min: RATES.play.min,
       max: RATES.play.max,
       step: RATE_STEP,
+      def: 1,
       get: () => transport.playRate,
       set: (v) => transport.setPlayRate(rateOf(v, 'play')),
       text: rateLabel,
@@ -39,46 +41,41 @@ export function rateDial(ctx: Pick<Ctx, 'transport'>): DialHandle {
   });
 }
 
-type VolumeMedia = Pick<MediaApi, 'volume' | 'muted' | 'setVolume' | 'stepVolume' | 'setMuted' | 'volIcon'>;
-export function volume(media: VolumeMedia, hud: MediaHud | null = null) {
-  const level = () => (media.muted ? 0 : media.volume),
-    mute = () => media.setMuted(!media.muted),
-    tip = () => t(media.muted ? 'cbUnmute' : 'cbMute'),
-    step = (d: number) => media.stepVolume(d, hud),
+type VolumeMedia = Pick<
+  MediaApi,
+  'volume' | 'muted' | 'setVolume' | 'stepVolume' | 'setMuted' | 'volIcon' | 'gain' | 'setGain'
+>;
+export function volumeDial(media: VolumeMedia): DialHandle {
+  const mute = () => media.setMuted(!media.muted),
     slider: SliderSpec = {
       min: 0,
       max: 100,
       step: 5,
-      get: () => Math.round(level() * 100),
-      set: (v) => media.setVolume(v / 100, hud),
+      get: () => (media.muted ? 0 : Math.round(media.volume * 100)),
+      set: (v) => media.setVolume(v / 100),
       text: (v) => v + '%',
     };
-  return {
-    nudge: step,
-    row: () =>
-      form.sliderRow({
-        label: () => t('cbVolume'),
-        slider,
-        lead: { icon: () => media.volIcon(), click: mute, pressed: () => media.muted, tip },
-      }),
-    dial: () =>
-      dial({
-        id: 'volume',
-        title: () => t('cbVolume'),
-        label: () => t('cbVolume') + ' ' + slider.text(slider.get()),
-        face: (b) => b.replaceChildren(icon(media.volIcon())),
-        click: mute,
-        nudge: step,
-        slider,
-        lead: form.iconAct({
-          icon: () => media.volIcon(),
-          label: tip,
-          click: mute,
-          pressed: () => media.muted,
-          keep: true,
-        }),
-      }),
-  };
+  return dial({
+    id: 'volume',
+    title: () => t('cbVolume'),
+    label: () => t('cbVolume') + ' ' + slider.text(slider.get()),
+    face: (b) => b.replaceChildren(icon(media.volIcon())),
+    click: mute,
+    nudge: (d) => media.stepVolume(d),
+    slider,
+    lead: form.iconAct({
+      icon: () => media.volIcon(),
+      label: () => t(media.muted ? 'cbUnmute' : 'cbMute'),
+      click: mute,
+      pressed: () => media.muted,
+      keep: true,
+    }),
+    more: form.sliderRow({
+      label: () => t('cbGain'),
+      slider: { ...GAIN, step: 0.1, def: 1, get: () => media.gain, set: media.setGain, text: rateLabel },
+      presets: GAIN.presets.map((v) => ({ value: v, text: rateLabel(v) })),
+    }),
+  });
 }
 
 export function subtitleState(subs: MediaSubsApi, p: MediaPlayer | null) {

@@ -188,7 +188,6 @@
 
 .book-turn {
   --arc-h: clamp(102px, 19.5vh, 156px);
-  --rise: min(1.6 * var(--pull), 0.7 + 0.3 * var(--pull));
   display: grid;
   grid-template: 100% / repeat(2, minmax(0, 1fr));
   width: min(31rem, 100vw - var(--sp-5));
@@ -196,7 +195,8 @@
   gap: var(--sp-3);
   padding-block: var(--sp-5) var(--sp-2);
 }
-.book-turn::before {
+.book-turn::before,
+.book-turn:not(.ready)::after {
   width: 78rem;
   left: 50%;
   translate: -50% 0;
@@ -206,10 +206,31 @@
     curve to 100% 100% with 75% 0% / 85% 100%,
     close
   );
-  transform: scale(calc(0.58 + 0.42 * var(--rise)), calc(0.15 + 0.85 * var(--rise)));
 }
-.book-turn > * {
-  transform: translateY(calc((1 - var(--rise)) * var(--arc-h) * var(--shift, 1)));
+.book-turn:not(.ready)::before,
+.turn-limit::before {
+  opacity: 0.6;
+}
+.book-turn:not(.ready)::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  z-index: -1;
+  background: var(--accent);
+  transform-origin: bottom;
+  transform: scale(var(--pull));
+}
+.book-turn.ready {
+  animation: edge-bump var(--dur) var(--ease);
+}
+:is(.book-turn, .turn-limit) > *,
+:is(.book-turn, .turn-limit)::before {
+  animation: turn-in var(--dur) var(--ease);
+}
+@keyframes turn-in {
+  from {
+    transform: translateY(calc(var(--arc-h, 100%) * var(--shift, 1)));
+  }
 }
 .turn-cue[data-side='top'] > :not(svg) {
   --shift: -1;
@@ -224,12 +245,6 @@
   border-radius: var(--r-btn);
   overflow: hidden;
   --pos: center 25%;
-}
-.book-turn:not(.ready) .turn-cover::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--shade-hi);
 }
 .book-turn strong {
   justify-self: start;
@@ -250,12 +265,6 @@
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--r-btn);
 }
-.turn-limit::before {
-  opacity: calc(0.32 + 0.6 * var(--pull));
-}
-.turn-limit span {
-  opacity: calc(3 * var(--pull) - 1.5);
-}
 .turn-cue.leaving {
   animation: edge-back var(--dur-fast) var(--ease) forwards;
 }
@@ -275,8 +284,10 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .book-turn > *,
-  .book-turn::before,
+  :is(.book-turn, .turn-limit) > *,
+  :is(.book-turn, .turn-limit)::before {
+    animation: none;
+  }
   .page-turn .i,
   .page-turn:not(.ready)::before {
     transform: none;

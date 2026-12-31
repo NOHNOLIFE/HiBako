@@ -2,14 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><meta name="theme-color" content="#030507"><title>HiBako v__MV_VERSION__</title>
+<meta name="description" content="Open local folders of images, videos, ASMR and text in one reader. Free, runs in desktop Chrome and Edge, works offline."><link rel="canonical" href="https://web.hibako.app/"><meta name="theme-color" content="#030507"><title>HiBako</title>
 <script>document.documentElement.lang=navigator.languages.map(x=>x.slice(0,2)).find(x=>/en|zh|ja|ko/.test(x))||'en'</script>
 <script>try{const a=sessionStorage.getItem('mv-tint')||localStorage.getItem('mv-tint');if(a)document.documentElement.style.setProperty('--ambient',a)}catch{}</script>
-<link rel="icon" type="image/svg+xml" href="./icons/icon.svg"><link rel="manifest" href="./app.webmanifest">
+<link rel="icon" type="image/svg+xml" href="./icons/icon-small.svg"><link rel="manifest" href="./app.webmanifest">
 <link rel="stylesheet" href="./src/style.css">
 <link rel="stylesheet" href="./src/ui/motion.css">
+<link rel="stylesheet" href="./src/ui/veil.css">
 <link rel="stylesheet" href="./src/ui/tilekit.css">
 <link rel="stylesheet" href="./src/ui/pic.css">
+<link rel="stylesheet" href="./src/ui/art/art.css">
 <link rel="stylesheet" href="./src/reader/view.css">
 <link rel="stylesheet" href="./src/ui/sidebar.css">
 <link rel="stylesheet" href="./src/ui/pagehud.css">
@@ -75,6 +77,7 @@
 </head>
 <body>
 <svg class="sprite" aria-hidden="true"></svg>
+<div id="touchFloor"></div>
 <main id="reader" tabindex="0" data-aria="reading"><div class="strip"></div></main>
 
 <div id="win-drag"></div>
@@ -105,7 +108,7 @@
 <div class="bar-extra surf">
 <div id="filterPanel" class="filter-panel" hidden>
 <div class="fp-row">
-<div class="fp-cell"><div class="fp-cell"><div id="kindFilter" class="fp-flags" role="group" data-aria="fileTypes"><button type="button" class="icon-btn toggle" data-kind="image" aria-pressed="false" data-label="kindImage"><svg class="i" aria-hidden="true"><use href="#i-photo"/></svg></button><button type="button" class="icon-btn toggle" data-kind="video" aria-pressed="false" data-label="kindVideo"><svg class="i" aria-hidden="true"><use href="#i-film"/></svg></button><button type="button" class="icon-btn toggle" data-kind="audio" aria-pressed="false" data-label="kindAudio"><svg class="i" aria-hidden="true"><use href="#i-music"/></svg></button><button type="button" class="icon-btn toggle" data-kind="doc" aria-pressed="false" data-label="kindDoc"><svg class="i" aria-hidden="true"><use href="#i-doc"/></svg></button></div><div class="fp-flags"><button type="button" id="markedToggle" class="icon-btn toggle" aria-pressed="false" data-label="hasBookmarks"><svg class="i" aria-hidden="true"><use href="#i-bookmark"/></svg></button></div></div><div id="stateFilter" class="fp-flags" role="group" data-aria="shelfProgress"><button type="button" class="icon-btn toggle" data-state="new" aria-pressed="false" data-label="stateNew"><span class="t-ring" data-read="new"></span></button><button type="button" class="icon-btn toggle" data-state="open" aria-pressed="false" data-label="stateOpen"><span class="t-ring" data-read="open"></span></button><button type="button" class="icon-btn toggle" data-state="on" aria-pressed="false" data-label="stateOn"><span class="t-ring" data-read="on" style="--pg:0.6"></span></button><button type="button" class="icon-btn toggle" data-state="done" aria-pressed="false" data-label="stateDone"><span class="t-ring" data-read="done" style="--pg:1"></span></button></div></div>
+<div id="filterGroups" class="fp-groups"></div>
 <div class="fp-ranges">
 <div class="fp-cell range" role="group" id="pageRange"><span class="fp-label"></span><input id="min" type="number" min="0" data-label="min"><span class="dash" aria-hidden="true">–</span><input id="max" type="number" min="0" data-label="max"></div>
 <div class="fp-cell range rate-range" role="group" id="rateRange"><span class="fp-label"></span><input id="rmin" type="number" min="1" max="10" step="0.5" data-label="rateMin"><span class="dash" aria-hidden="true">–</span><input id="rmax" type="number" min="1" max="10" step="0.5" data-label="rateMax"></div>
@@ -129,7 +132,7 @@
 </dialog>
 
 
-<div id="dropOverlay" popover="manual" hidden><div class="drop-panel"><div id="dropTarget" class="import-target"></div><div class="box"><svg class="i" aria-hidden="true"><use href="#i-folder-plus"/></svg><span id="dropText" data-t="dropHere"></span></div><div class="zones"><div id="dropMerge" class="zone" data-zone="merge"><svg class="i" aria-hidden="true"><use href="#i-merge"/></svg><strong data-t="dropMerge"></strong></div><div id="dropLoose" class="zone" data-zone="loose"><svg class="i" aria-hidden="true"><use href="#i-image-plus"/></svg><strong data-t="dropLoose"></strong></div></div></div></div>
+<div id="dropOverlay" popover="manual" hidden><div class="drop-panel"><div id="dropTarget" class="import-target"></div><div class="box"><svg class="i" aria-hidden="true"><use href="#i-folder-plus"/></svg><span id="dropText" data-t="dropHere"></span></div><div class="zones"><div id="dropMerge" class="zone" data-zone="merge"><svg class="i" aria-hidden="true"><use href="#i-merge"/></svg><strong data-t="dropMerge"></strong></div><div id="dropLoose" class="zone" data-zone="loose"><svg class="i" aria-hidden="true"><use href="#i-file-plus"/></svg><strong data-t="dropIntoLoose"></strong></div></div></div></div>
 <p id="notice" class="notice surf" role="status" aria-live="polite"></p>
 <input id="folderInput" type="file" webkitdirectory multiple hidden><input id="fileInput" type="file" accept="image/*,video/*,audio/*,.pdf,.txt,.md,.pbf,.srt,.vtt,.ass,.ssa,.lrc" multiple hidden>
 </body>

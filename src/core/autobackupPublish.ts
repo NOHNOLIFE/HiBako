@@ -169,7 +169,8 @@ async function publish(
 
   const needsUpgrade = ({ head }: Publication) => head.version !== deps.version || head.schemaVersion < SCHEMA_VERSION;
   let old: Publication | null = null,
-    repairDay = false;
+    repairDay = false,
+    takeover = false;
   if ('id' in job) {
     const name = fileName(job.kind, job.id);
     if (kindOf(name) !== job.kind) throw new Error('Invalid event');
@@ -210,6 +211,7 @@ async function publish(
         { head, body } = source,
         id = head.snapshot;
       const recorded = await session.recorded().catch(() => null);
+      takeover = !recorded && head.count > 0 && head.library.instanceId !== initial.instanceId;
       if (recorded !== id || (job.kind === 'check' && !(await present(fileName('day', id))))) {
         if (unchanged) {
           out.target = LATEST;
@@ -249,7 +251,7 @@ async function publish(
   const body = await artifact(blob, snapshot, target, count, deps.version);
   const protect: ('upgrade' | 'shrink')[] = [];
   if (old && needsUpgrade(old)) protect.push('upgrade');
-  if (old && shrunk(old.head.count, count)) protect.push('shrink');
+  if (old && (takeover || shrunk(old.head.count, count))) protect.push('shrink');
   if (old && (repairDay || protect.length)) {
     out.stage = 'protect';
     try {

@@ -1,4 +1,4 @@
-import { hrefScheme, isSafeHref, parseInline, parseMd } from '../core/md.ts';
+import { hrefScheme, isSafeHref, parseMd } from '../core/md.ts';
 import type { Align, Block, Inline } from '../core/md.ts';
 
 export interface MdOptions {
@@ -178,10 +178,4 @@ export function renderBlocks(blocks: Block[], opts?: MdOptions): DocumentFragmen
 
 export function renderMd(src: string, opts?: MdOptions): DocumentFragment {
   return renderBlocks(parseMd(src), opts);
-}
-
-export function renderInline(src: string, opts?: MdOptions): DocumentFragment {
-  const frag = document.createDocumentFragment();
-  emitInline(frag, parseInline(src), policy(opts));
-  return frag;
 }

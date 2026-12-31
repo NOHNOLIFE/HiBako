@@ -4,6 +4,7 @@ import type { Controls } from './controls.ts';
 import type { ListSource } from '../types/panes.ts';
 import type { StageHooks } from './stage.ts';
 import { t } from '../core/locale.ts';
+import { keepLast } from '../core/listlast.ts';
 import { shownName } from '../core/model.ts';
 import { make } from '../ui/dom.ts';
 import { setName } from '../ui/names.ts';
@@ -89,7 +90,13 @@ export function createReader(ctx: Ctx, hooks: ReaderHooks): Reader {
     view.report();
     ui.controls?.sync();
   }
+  function noteLast(): void {
+    const { book, page } = view,
+      list = ctx.doc.list.source();
+    if (list && book && page && ctx.doc.list.index(book, page) >= 0) keepLast(list, book.id, page.name);
+  }
   function refresh(): void {
+    noteLast();
     if (ctx.route.current() === 'text') edgeRefresh();
     sync();
     for (const side of ['left', 'right'] as const) {
@@ -185,6 +192,7 @@ export function createReader(ctx: Ctx, hooks: ReaderHooks): Reader {
       else if (at != null) view.jump(at, source === 'open' ? 'mark' : 'restore');
     },
     listed() {
+      noteLast();
       ctx.lists.changed('left');
       ctx.lists.changed('right');
       bar.navigation();

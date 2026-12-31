@@ -20,7 +20,7 @@ export interface LeaveWatchOptions {
 }
 export const EDGE = 48,
   EDGE_BOTTOM = 72,
-  CONTROLS = 'button, a[href], input, select, textarea, [role="slider"], .mv-tbox, .mv-cover, .mv-head, .mv-go';
+  CONTROLS = 'button, a[href], input, select, textarea, [role="slider"], .mv-tbox, .mv-cover, .mv-head';
 const sizes: Record<EdgeSide, number> = { left: EDGE, right: EDGE, top: EDGE, bottom: EDGE_BOTTOM };
 let measured = false;
 function measure(): void {

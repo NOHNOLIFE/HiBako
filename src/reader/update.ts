@@ -21,6 +21,23 @@ const CHECK = LOCAL ? 3e3 : 3600e3,
 let cover: ReturnType<typeof busyBox> | null = null;
 export const updating = (): boolean => !!cover;
 
+export async function reloadFresh(): Promise<void> {
+  const reg = await navigator.serviceWorker?.getRegistration().catch(() => undefined);
+  if (reg?.active) {
+    const swapped = new Promise((done) => navigator.serviceWorker.addEventListener('controllerchange', done)),
+      swap = async () => {
+        await reg.update().catch(() => {});
+        const next = reg.waiting ?? reg.installing;
+        if (!next) return;
+        busyBox('startUpdate', t('updateRun'));
+        next.postMessage('skipWaiting');
+        await swapped;
+      };
+    await Promise.race([swap(), new Promise((done) => setTimeout(done, START))]);
+  }
+  location.reload();
+}
+
 export function install(ctx: Ctx, cold: boolean): void {
   ctx.on('dbUpgraded', () =>
     alertBox({
@@ -29,13 +46,13 @@ export function install(ctx: Ctx, cold: boolean): void {
       title: t('dbUpgradedTitle'),
       body: plainBody(t('dbUpgraded')),
       blocking: true,
-      actions: [{ text: t('dbReload'), primary: true, run: () => void location.reload() }],
+      actions: [{ text: t('dbReload'), primary: true, run: () => void reloadFresh() }],
     }),
   );
   const sw = navigator.serviceWorker;
   if (!sw || import.meta.env.DEV) return;
-  const controlled = !!sw.controller;
-  let reg: ServiceWorkerRegistration | null = null,
+  let controlled = !!sw.controller,
+    reg: ServiceWorkerRegistration | null = null,
     reloading = false,
     applying = false,
     checked = performance.now();
@@ -86,6 +103,7 @@ export function install(ctx: Ctx, cold: boolean): void {
   });
   sw.addEventListener('controllerchange', () => {
     if (controlled) reload();
+    controlled = true;
   });
   function ready() {
     hold();
@@ -93,7 +111,7 @@ export function install(ctx: Ctx, cold: boolean): void {
     ctx.emit('swReady', true);
   }
   function track(w: ServiceWorker | null) {
-    if (!w || !sw.controller) return;
+    if (!w || !controlled) return;
     hold();
     w.addEventListener('statechange', () => {
       if (w.state === 'installed') ready();
@@ -107,7 +125,8 @@ export function install(ctx: Ctx, cold: boolean): void {
   function watch(r: ServiceWorkerRegistration | undefined) {
     if (!r || r === reg) return;
     reg = r;
-    if (r.waiting && sw.controller) ready();
+    if (r.active?.state === 'activated') controlled = true;
+    if (r.waiting && controlled) ready();
     else ctx.emit('swReady', false);
     track(r.installing);
     r.addEventListener('updatefound', () => track(r.installing));

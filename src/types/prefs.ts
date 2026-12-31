@@ -13,22 +13,27 @@ import type {
 import type { DocExt } from './doc.ts';
 
 export type Lang = 'en' | 'zh' | 'ja' | 'ko';
-export type PrefCategory = 'sync' | 'layout' | 'runtime';
 export type TileMode = 'fit' | 'fill' | 'masonry';
 export type ListView = TileMode | 'mix' | 'text';
 export type RowView = Exclude<ListView, TileMode>;
 export type ViewSize = 'normal' | 'compact';
-export type Density = ViewSize | 'roomy';
-export interface ListLook {
+export type Density = 'normal' | 'roomy';
+export interface FocusLook {
+  edge: 'scale' | 'crop';
+  bend: 's' | 'm' | 'l';
+  dim: 0 | 35 | 55;
+}
+export interface ListLook extends Partial<FocusLook> {
   view: ListView;
-  size?: ViewSize;
+  size: ViewSize;
+  focus?: boolean;
   one?: boolean;
 }
 export type LookKey = `look${'Reader' | 'Player' | 'Text'}${'L' | 'R'}` | 'lookPdf' | 'lookLibrary';
 export type ShelfView = 'shelf' | 'library';
 export type LibScope = 'library' | 'archive' | 'all';
 export type DocLeading = 'tight' | 'normal' | 'loose';
-export type PlayMode = 'comic' | 'mixed' | 'media';
+export type PlayMode = 'comic' | 'mixed';
 export type LoopMode = 'file' | 'book' | 'books';
 export type PlayScope = 'file' | 'list' | 'books';
 export interface WindowSize {
@@ -52,6 +57,7 @@ export interface SyncPrefs {
   gestureLeft: boolean;
   gestureRight: boolean;
   gestureQuick: boolean;
+  collectAs: 'range' | 'file';
   autoCheck: boolean;
   focusMode: boolean;
   packCacheMax: number;
@@ -154,9 +160,6 @@ export interface UserDataSchema {
 }
 export type UserDataKey = keyof UserDataSchema;
 export type ReadingPosKey = `pos:${BookId}`;
-export interface DeviceDataSchema {
-  deckLast: { frame: WindowRect | null };
-}
 export interface WindowRect extends WindowSize {
   x: number;
   y: number;

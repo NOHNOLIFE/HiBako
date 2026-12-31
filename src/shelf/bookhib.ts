@@ -10,7 +10,7 @@ import { buildHib, openHib } from '../core/hib.ts';
 import { keepBook, keepKind } from '../core/thumbkeys.ts';
 import { normalize } from '../core/normalize.ts';
 import { storage } from '../core/store.ts';
-import { fsOf, timed } from '../core/handles.ts';
+import { errName, fsOf, timed } from '../core/handles.ts';
 import { extend } from '../core/lang.ts';
 import { say } from '../ui/dom.ts';
 import { openZip } from '../pack/zip.ts';
@@ -132,7 +132,10 @@ async function writeBook(id: BookId): Promise<HibWrite> {
   const { dir, name } = hibTarget(root);
   if (!dir || (await access(dir, false)) !== 'granted') return 'wait';
   const io = fsOf(),
-    prior = await timed(dir, async () => io.getFile(await io.child(dir, name))).catch(() => null);
+    prior = await timed(dir, async () => io.getFile(await io.child(dir, name))).catch((e) => {
+      if (errName(e) === 'NotFoundError') return null;
+      throw e;
+    });
   if (prior && (await openHib(openZip, prior))?.hib.newer) {
     if (!warned.has(id)) say(ctx!.fmt('bookHibNewer', { name: ctx!.title(book) }));
     warned.add(id);

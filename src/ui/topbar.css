@@ -32,22 +32,15 @@
   position: absolute;
   inset: calc(-1 * var(--top)) 0 calc(-1 * var(--shade-tail));
   z-index: -1;
-  background: var(--scrim-top);
+  --veil: rgb(0 0 0 / 72%);
+  --veil-to: 180deg;
   pointer-events: none;
 }
-.mv-toolbar.pinned > .mv-topbar::before,
 .mv-topbar.seated::before {
+  bottom: 0;
+}
+.mv-toolbar.pinned > .mv-topbar::before {
   content: none;
-}
-.seated {
-  transition: none;
-}
-.peek {
-  transform: translateY(var(--peek));
-}
-.peek,
-.peek * {
-  pointer-events: none !important;
 }
 .mv-topbar > * {
   pointer-events: auto;
@@ -113,17 +106,18 @@
 }
 .tb-b {
   --rt-slot: 70px;
-  --rt-disc: 62px;
-  --rt-rail: 50px;
-  --rt-over: calc((var(--rt-disc) - var(--rt-slot)) / 2 + var(--sp-1) + 1px);
+  --rt-disc: 68px;
+  --rt-rail: 54px;
+  --rt-small: 0.735;
+  --rt-over: calc((var(--rt-disc) - var(--rt-slot)) / 2 + var(--sp-0) + 1px);
   position: relative;
-  display: flex;
+  width: calc(var(--rt-slot) * 4);
   height: 100%;
   margin-inline: var(--rt-over);
 }
 .tb-b.compact {
   --rt-slot: 56px;
-  --rt-disc: 54px;
+  --rt-disc: 58px;
   --rt-rail: 46px;
 }
 .rt-rail {
@@ -134,7 +128,8 @@
 .rt-rail::after {
   content: '';
   position: absolute;
-  inset: calc(50% - var(--rt-rail) / 2) calc(var(--rt-over) + (var(--rt-slot) - var(--rt-rail)) / 2);
+  inset: calc(50% - var(--rt-rail) / 2)
+    calc(var(--rt-over) + (var(--rt-slot) - var(--rt-rail)) / 2 + var(--pad, 0) * var(--rt-slot));
   border-radius: var(--r-pill);
   box-shadow: var(--drop);
 }
@@ -163,96 +158,88 @@
 }
 .rt-btn,
 .rt-btn:not(:disabled):is(:hover, :active) {
-  position: relative;
-  flex: none;
+  position: absolute;
+  left: 0;
   width: var(--rt-slot);
   height: 100%;
   padding: 0;
   border: 0;
   background: none;
-  color: var(--ink-2);
-  transform: none;
+  color: var(--white);
+  transform: translateX(calc(var(--at, 1.5) * var(--rt-slot)));
+  transition: transform var(--dur) var(--ease);
 }
 .rt-disc,
-.rt-disc > * {
+.rt-disc > .rt-face {
   position: absolute;
   inset: 0;
-  border-radius: var(--r-pill);
+  border-radius: 50%;
 }
 .rt-disc {
   inset: calc(50% - var(--rt-disc) / 2) auto auto calc(50% - var(--rt-disc) / 2);
   width: var(--rt-disc);
   height: var(--rt-disc);
-  background: var(--surf-active);
-  transform: scale(0.72);
+  transform: scale(var(--rt-small));
   transition:
     transform var(--dur) var(--ease),
-    background-color var(--dur);
+    visibility var(--dur);
 }
 .rt-btn[aria-current] .rt-disc {
   transform: none;
 }
+.rt-btn[inert] .rt-disc {
+  transform: scale(0.01);
+  visibility: hidden;
+}
 .rt-face {
   --pos: center 15%;
+  background: rgb(255 255 255 / 10%);
+  backdrop-filter: blur(32px) saturate(1.8) brightness(0.42);
+}
+.rt-face.has-pic {
   background: none;
+  backdrop-filter: none;
 }
-.rt-face > img {
-  opacity: 0.5;
-  transition: opacity var(--dur);
-}
-.rt-btn:is([aria-current], :hover) .rt-face > img {
-  opacity: 1;
-}
-.rt-btn[aria-current] .rt-face:not(.has-pic) {
-  background: var(--accent);
-}
-.rt-ring {
-  display: none;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  fill: none;
-  stroke: var(--white);
-  stroke-width: 2;
-  stroke-dasharray: 0 200;
-  transform: rotate(-90deg);
-}
-.rt-btn[aria-current] .rt-ring {
-  display: block;
+:is(.rt-face, .reel-page).has-pic::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  --veil: rgb(0 0 0 / 76%);
+  --veil-from: 20%;
+  --veil-end: 72%;
 }
 .rt-mark {
   display: grid;
   place-items: center;
-  border: 1px solid transparent;
-  transition:
-    transform var(--dur) var(--ease),
-    background-color var(--dur);
+  filter: drop-shadow(0 0 1.5px rgb(0 0 0 / 70%));
 }
 .rt-disc > .rt-mark {
-  inset: 8px;
+  position: absolute;
+  inset: 27%;
+  transform-origin: bottom;
+  transition: transform var(--dur) var(--ease);
+}
+.rt-face.has-pic + .rt-mark {
+  inset: 47.5% 27.5% 7.5%;
 }
 .rt-mark > .i {
-  width: 70%;
-  height: 70%;
+  width: 100%;
+  height: 100%;
+  stroke-width: 2.1;
 }
 .rt-btn[aria-current] .rt-mark {
-  color: var(--surf-base);
-}
-.rt-face.has-pic ~ .rt-mark {
-  border-color: var(--surf-line);
-  background: var(--surf-active);
-  transform: translate(39%, 39%) scale(0.62);
-}
-.rt-btn[aria-current] .rt-face.has-pic ~ .rt-mark {
   color: var(--accent-hi);
+}
+.rt-btn[aria-current] .rt-face.has-pic + .rt-mark {
+  transform: scale(0.8);
 }
 .rt-eq {
   display: none;
   align-items: center;
   justify-content: center;
   gap: 10%;
-  width: 56%;
-  height: 56%;
+  width: 80%;
+  height: 80%;
 }
 :is(.live, .live ~ .reel-cap) .rt-mark > .i {
   display: none;
@@ -293,13 +280,13 @@
   transition: opacity var(--dur-fast);
 }
 .rt-btn:not([aria-disabled]):hover .rt-disc::after {
-  opacity: 0.12;
+  opacity: 0.1;
 }
 .rt-btn:not([aria-disabled]):active .rt-disc::after {
   opacity: 0.2;
 }
-.rt-btn[aria-disabled] .rt-disc {
-  opacity: 0.35;
+.rt-btn[aria-disabled] .rt-mark {
+  opacity: calc(var(--edge-o) * 0.35);
 }
 .tb-c {
   justify-self: end;
@@ -334,7 +321,7 @@
 @container (width < 355px) {
   .tb-b.compact {
     --rt-slot: 46px;
-    --rt-disc: 48px;
+    --rt-disc: 50px;
     --rt-rail: 42px;
   }
   .tb-c-more {

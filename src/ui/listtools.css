@@ -51,6 +51,10 @@
     & .deck-list-name {
       display: none;
     }
+    & .deck-list-btn > .i {
+      width: var(--ico);
+      height: var(--ico);
+    }
   }
 }
 .list-tools:has([data-id='filter'][aria-pressed='true']) > .deck-list-btn::before {

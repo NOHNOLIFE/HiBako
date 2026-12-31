@@ -9,9 +9,7 @@ import {
   stopsOf,
   stopAt,
   cruise,
-  seek,
   parked,
-  leaving,
   restTime,
   EPS,
   watchPlayback,
@@ -48,13 +46,11 @@ export interface WalkerOptions {
 export interface Walker {
   tick(now: number): void;
   ended(page: Page): void;
-  first(instant?: boolean): void;
   top(instant?: boolean): void;
   stay(): void;
   goto(i: number): void;
   hold(i: number): void;
   readonly playing: Page | null;
-  readonly arriving: number | null;
   reset(): void;
   halt(): void;
 }
@@ -107,7 +103,6 @@ export function walker(ctx: Ctx, { ended = () => {}, stopped = () => {}, progres
   let prev: number | null = null,
     quiet = 0,
     moves: number | null = null,
-    leave: number | null = null,
     passed: number | null = null,
     on: Parked | null = null,
     arriving: number | null = null,
@@ -124,8 +119,7 @@ export function walker(ctx: Ctx, { ended = () => {}, stopped = () => {}, progres
     passed = i;
     on = { book, i, page, since: now, until: now + wait, play };
     shifted = false;
-    leave = null;
-    if (play) run().play(page, 'scroll', true);
+    if (play) run().play(page, 'scroll');
   }
   function park(book: Book, i: number): void {
     passed = i;
@@ -149,16 +143,10 @@ export function walker(ctx: Ctx, { ended = () => {}, stopped = () => {}, progres
     });
     if (live && motion.sliding && motion.owner === own) arriving = r.i;
   }
-  function depart(geo: ScrollGeometry, i: number, now: number): void {
+  function depart(geo: ScrollGeometry, i: number): void {
     on = null;
     passed = i;
-    leave = i;
     const c = motion.here().y + geo.H / 2;
-    if (geo.mode === 'media') {
-      const r = seek({ c, dir: 1, stops: geo.stops, leave: i });
-      if (r.type === 'land') return reach(geo, r, now, true);
-      return ended();
-    }
     const here = geo.stops.find((s) => s.i > i && s.at <= c + EPS);
     if (here) park(geo.book, here.i);
   }
@@ -182,7 +170,7 @@ export function walker(ctx: Ctx, { ended = () => {}, stopped = () => {}, progres
     on = null;
     if (s === 'away' || book !== ctx.current) return;
     const geo = geometry(ctx, book);
-    if (geo) depart(geo, i, now);
+    if (geo) depart(geo, i);
   }
   function imageAt(book: Book, center: number) {
     const i = at(ctx.view.panes[0].starts, center).i;
@@ -223,16 +211,10 @@ export function walker(ctx: Ctx, { ended = () => {}, stopped = () => {}, progres
         i = shifted || f !== on.i ? parked(geo.stops, c, f) : on.i;
       if (i === on.i && !shifted && pageKind(on.page) === 'doc') progress('display');
       on = null;
-      if (i != null) return depart(geo, i, now);
+      if (i != null) return depart(geo, i);
       passed = null;
     }
     if (now < quiet) return;
-    if (leave != null && !leaving(geo.stops, leave, c)) leave = null;
-    if (geo.mode === 'media') {
-      const r = seek({ c, dir: 1, stops: geo.stops, leave });
-      if (r.type === 'land') return reach(geo, r, now, true);
-      return ended();
-    }
     if (geo.mode === 'mixed' && passed == null) passed = initPassed(geo, c);
     const distance = travel(scrollSpeed(ctx.transport.speed('scroll')), dt);
     if (ctx.view.fit === 'auto') {
@@ -311,17 +293,6 @@ export function walker(ctx: Ctx, { ended = () => {}, stopped = () => {}, progres
       const state = run().state(page);
       if (state === 'failed' || state === 'done') after(state, performance.now(), ctx.current);
     },
-    first(instant = false) {
-      const geo = geometry(ctx);
-      if (!geo) return;
-      const r = seek({ c: -Infinity, dir: 1, stops: geo.stops });
-      if (r.type !== 'land') return;
-      if (instant) {
-        motion.to(r.to - geo.H / 2, { owner: own, instant: true });
-        return park(geo.book, r.i);
-      }
-      reach(geo, r, performance.now(), true);
-    },
     top(instant = false) {
       passed = -1;
       if (instant) motion.to(0, { owner: own, instant: true });
@@ -347,7 +318,6 @@ export function walker(ctx: Ctx, { ended = () => {}, stopped = () => {}, progres
           s?.at ??
           Math.min(geo.hi, Math.max(geo.lo, (ctx.view.panes[0].starts[i] + ctx.view.panes[0].starts[i + 1]) / 2));
       on = null;
-      leave = null;
       passed = i;
       reach(geo, { i, to }, performance.now(), true);
     },
@@ -361,13 +331,9 @@ export function walker(ctx: Ctx, { ended = () => {}, stopped = () => {}, progres
     get playing() {
       return on?.play ? on.page : null;
     },
-    get arriving() {
-      return arriving;
-    },
     reset() {
       on = null;
       arriving = null;
-      leave = null;
       passed = null;
       moves = null;
       prev = null;

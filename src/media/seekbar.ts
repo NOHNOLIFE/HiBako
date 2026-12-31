@@ -25,7 +25,7 @@ export interface SeekbarShared {
     stop(): void;
   };
   makeBar?: (get: () => MediaPlayer | null) => SeekBarParts;
-  makeTime?: (get: () => MediaPlayer | null, cls: string, hud?: MediaHud) => TimeBox;
+  makeTime?: (get: () => MediaPlayer | null, hud?: MediaHud) => TimeBox;
   paintBar?: (parts: SeekBarParts, p: MediaPlayer | null, at?: Seconds) => string;
   paintLine?: (
     parts: SeekBarParts,
@@ -128,9 +128,8 @@ export function install(ctx: Ctx, S: SeekbarShared): void {
     parts.bar.setAttribute('aria-valuetext', text);
     return text;
   }
-  const timeWidth = (d: Seconds | null | undefined): number => (clock(d || 0) + ' / ' + clock(d || 0)).length;
-  function makeTime(get: () => MediaPlayer | null, cls: string, hud: MediaHud = S.hud): TimeBox {
-    const box = make('span', 'mv-tbox ' + cls),
+  function makeTime(get: () => MediaPlayer | null, hud: MediaHud = S.hud): TimeBox {
+    const box = make('span', 'mv-tbox mv-time'),
       text = make('span', 'mv-clock'),
       steps = make('span', 'mv-steps');
     function step(name: string, label: string, d: -1 | 1): HTMLButtonElement {
@@ -161,16 +160,11 @@ export function install(ctx: Ctx, S: SeekbarShared): void {
     box.append(text, steps);
     return {
       box,
-      text,
+      paint(left) {
+        text.textContent = left == null ? '-:--' : '-' + clock(left);
+      },
       sync(p) {
         back.disabled = fwd.disabled = !p || p.state === 'failed';
-      },
-      size(d) {
-        const w = String(timeWidth(d));
-        if (box.dataset.w === w) return false;
-        box.dataset.w = w;
-        box.style.width = w + 'ch';
-        return true;
       },
       labels() {
         setLabel(back, t('mvBack'));

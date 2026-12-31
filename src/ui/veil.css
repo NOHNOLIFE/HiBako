@@ -1,0 +1,47 @@
+@property --veil {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: rgb(0 0 0 / 90%);
+}
+@property --veil-to {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+@property --veil-from {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+@property --veil-end {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 100%;
+}
+.tile > .t-bk::before,
+.tile > .t-bk::after,
+.il-shade::before,
+.il-shade::after,
+.mv-topbar::before,
+.mv-peek-pic > .mv-peek-sub,
+.edge-hot::before,
+.rt-face::after,
+.reel-page::after {
+  --veil-len: calc(var(--veil-end) - var(--veil-from));
+  background-image: linear-gradient(
+    var(--veil-to),
+    var(--veil) var(--veil-from),
+    color-mix(in srgb, var(--veil) 98%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.0833),
+    color-mix(in srgb, var(--veil) 92.6%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.1667),
+    color-mix(in srgb, var(--veil) 84.4%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.25),
+    color-mix(in srgb, var(--veil) 74.1%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.3333),
+    color-mix(in srgb, var(--veil) 62.4%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.4167),
+    color-mix(in srgb, var(--veil) 50%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.5),
+    color-mix(in srgb, var(--veil) 37.6%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.5833),
+    color-mix(in srgb, var(--veil) 25.9%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.6667),
+    color-mix(in srgb, var(--veil) 15.6%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.75),
+    color-mix(in srgb, var(--veil) 7.4%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.8333),
+    color-mix(in srgb, var(--veil) 2%, transparent) calc(var(--veil-from) + var(--veil-len) * 0.9167),
+    transparent var(--veil-end)
+  );
+}

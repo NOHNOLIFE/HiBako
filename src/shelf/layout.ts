@@ -10,6 +10,7 @@ import { rowView } from '../core/viewmode.ts';
 import { dropPicked } from '../core/selection.ts';
 import { getLook } from '../ui/viewmode.ts';
 import { itemList } from '../ui/itemlist.ts';
+import { clipRect, showCue } from '../ui/cue.ts';
 import { bulkPop } from '../ui/bulkmenu.ts';
 import { openPopovers } from '../ui/noticelayer.ts';
 import { remove } from './remove.ts';
@@ -23,6 +24,7 @@ extend({
     '만료된 책은 정렬할 수 없습니다',
   ],
 });
+const CUE = 2000;
 const MOVES: Record<string, SheetMoveAction> = {
   ArrowUp: 'up',
   ArrowDown: 'down',
@@ -58,11 +60,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
   const list = itemList<Book, ListGroup<Book>>({
     scroller: holder,
     look: () => getLook(ctx, 'lookLibrary'),
-    grid(width, size) {
-      const ideal = size === 'compact' ? 120 : 176,
-        gap = size === 'compact' ? 8 : width < 520 ? 12 : 18;
-      return { cols: Math.max(2, Math.round((width + gap) / (ideal + gap))), gap };
-    },
+    roomy: true,
     rows: { mix: { min: 400, normal: 68 }, text: { min: 480, normal: 44 } },
     mount: { all: 0, margin: 0.75 },
     groups: () => [{ key: '', n: S.shown.length, items: () => S.shown }],
@@ -148,12 +146,20 @@ export function install(ctx: Ctx, S: ShelfState): void {
     if (prev) mark(prev, false);
     if (el) mark(el, true);
   }
-  function setActive(id: BookId | null, { focus: into = false, scroll = null }: SetActiveOptions = {}): void {
+  function setActive(id: BookId | null, { focus: into = false, scroll = null, cue }: SetActiveOptions = {}): void {
     const k = S.shown.findIndex((b) => b.id === id);
     if (into || scroll) list.select(k);
     else list.point(k);
     list.reveal(scroll ? k : -1, scroll ?? 'seen');
     activate(id);
+    if (cue)
+      showCue(
+        () => {
+          const el = id && shelf.open ? nodes.get(id) : null;
+          return el?.isConnected ? clipRect(el.getBoundingClientRect(), holder.getBoundingClientRect()) : null;
+        },
+        { flash: CUE, tone: 'here' },
+      );
     if (into) focus();
   }
   grid.addEventListener('keydown', (e) => {

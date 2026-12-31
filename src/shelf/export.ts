@@ -163,10 +163,10 @@ extend({
   exportWasVirtual: ['Now an ordinary book', '已成为普通书', '通常の本になりました', '일반 책이 되었습니다'],
   exportRepointKept: ['Not switched', '未启用', '未使用', '사용 안 함'],
   exportKeptLoose: [
-    'Loose images are shared by the whole app',
-    '散图图集是全局的',
-    '個別の画像はアプリ全体で共有されています',
-    '낱장 이미지는 앱 전체에서 공유됩니다',
+    'Loose files are shared by the whole app and cannot switch to the new package',
+    '零散文件集由整个应用共用，不能改用新文件包',
+    '個別ファイルはアプリ全体で共有されるため、新しいパッケージに切り替えできません',
+    '낱개 파일은 앱 전체에서 공유되므로 새 패키지로 전환할 수 없습니다',
   ],
   exportKeptPartial: [
     'Some files were missing',

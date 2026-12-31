@@ -71,7 +71,6 @@ dialog[data-mask]::backdrop {
   .deck-menu,
   .menu-pop,
   .cycle-pop,
-  .range-pop,
   .dr-filter,
   .deck-pop,
   .dial-pop,
@@ -90,7 +89,6 @@ dialog[data-mask]::backdrop {
     .deck-menu,
     .menu-pop,
     .cycle-pop,
-    .range-pop,
     .dr-filter,
     .deck-pop,
     .dial-pop,
@@ -183,9 +181,11 @@ dialog[data-mask]::backdrop {
 .rt-rail::before,
 .rt-rail::after,
 .rt-rail > svg,
-.rt-btn,
+.rt-face,
+.rt-mark,
 .bar-panel::before,
-.bar-body > * {
+.bar-body > :not(.cb-line),
+:where(.bar-body > .cb-line) > * {
   opacity: var(--edge-o);
 }
 
@@ -202,6 +202,8 @@ dialog[data-mask]::backdrop {
 * {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
+}
+:where(:hover, [data-sb]) {
   transition: scrollbar-color var(--dur) var(--ease);
 }
 *:hover,

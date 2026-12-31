@@ -12,24 +12,23 @@
   background: none;
   pointer-events: none;
 }
-.mv-mk::before {
+:is(.mv-mk, .dr-bm)::before {
   content: '';
   position: absolute;
-  box-sizing: border-box;
-}
-.mv-mk.mark::before {
-  left: 50%;
   top: 50%;
-  width: 8px;
+  left: 50%;
+  width: 1px;
   height: 8px;
-  margin: -4px 0 0 -4px;
-  border-radius: 50%;
+  margin: -4px 0 0 -0.5px;
   background: var(--mark);
-  border: 1.5px solid var(--black);
+  opacity: 0.7;
+  transition:
+    transform var(--dur-fast),
+    opacity var(--dur-fast);
 }
-.mv-mk.mark.hot::before {
-  background: var(--white);
-  border-color: var(--mark);
+:is(.mv-mk.hot, .doc-card .mv-mk:hover, .dr-bm:hover)::before {
+  opacity: 1;
+  transform: scale(2, 1.4);
 }
 .mv-mk:not(:disabled):hover {
   background: none;
@@ -38,11 +37,11 @@
   position: absolute;
   top: 50%;
   z-index: 1;
-  width: 6px;
-  height: 14px;
-  margin: -7px 0 0 -2px;
+  width: 4px;
+  height: 12px;
+  margin: -6px 0 0 -1px;
   box-sizing: border-box;
-  border: 2px solid var(--virt);
+  border: 1px solid var(--virt);
   border-right: 0;
   pointer-events: none;
 }
@@ -76,8 +75,8 @@
 .mv-hud-bar {
   flex: none;
   width: 6.86em;
-  height: 0.286em;
-  border-radius: 0.143em;
+  height: 0.2em;
+  border-radius: 0.1em;
   background: linear-gradient(
     90deg,
     var(--accent-hi) calc(var(--v, 0) * 100%),

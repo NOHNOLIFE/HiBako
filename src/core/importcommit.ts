@@ -61,7 +61,7 @@ export async function commitImport(
     if (!current() || !snapshot.valid()) return 'conflict';
     const base = target && state(target).base;
     if (target && !base) return 'conflict';
-    const keys = refresh ? ['pages', 'parked', 'folderTime', 'ordered', 'shuffleRevision'] : undefined;
+    const keys = refresh ? ['pages', 'parked', 'sources', 'folderTime', 'ordered', 'shuffleRevision'] : undefined;
     const sent: Intent = {
       mine: capture(book, keys),
       keys,
@@ -127,8 +127,8 @@ export async function commitImport(
     if (!planned?.value || !planned.version || !current()) return 'conflict';
     const { version, status } = planned;
     if (target && before) {
-      if (refresh) reuseRefresh(target, book);
       publish(target, { ...sent, mine: before }, planned);
+      if (refresh) reuseRefresh(target, book);
       target.sources = book.sources;
       target.pages = book.pages;
       if (book.parked) target.parked = book.parked;

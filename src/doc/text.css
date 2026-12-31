@@ -12,17 +12,23 @@
   user-select: text;
   overflow-anchor: none;
 }
-.doc-text::before {
+.doc-paper {
+  position: absolute;
+  z-index: -1;
+  inset: var(--read-head) 0 var(--read-tail);
+  pointer-events: none;
+}
+.doc-paper::before {
   content: '';
   position: sticky;
-  z-index: -1;
   top: 0;
   display: block;
-  --h: calc(100dvh - var(--tpin-y, 0px) - var(--cbpin, 0px));
-  height: var(--h);
-  margin: calc(-1 * var(--head)) calc(-1 * var(--sp-5)) calc(var(--head) - var(--h));
+  height: min(100%, 100dvh - var(--tpin-y, 0px) - var(--cbpin, 0px));
   border-radius: var(--r-panel);
   background: var(--doc-pad, #1b1a19);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--drop);
 }
 .doc-block {
   white-space: pre-wrap;
@@ -44,9 +50,9 @@
   --faint: color-mix(in srgb, var(--doc-fg, #d5d2cc) 68%, var(--doc-bg, #1b1a19));
   --line: color-mix(in srgb, var(--doc-fg, #d5d2cc) 18%, var(--doc-bg, #1b1a19));
   --line2: color-mix(in srgb, var(--doc-fg, #d5d2cc) 32%, var(--doc-bg, #1b1a19));
-  --surf-raised: color-mix(in srgb, var(--doc-fg, #d5d2cc) 8%, var(--doc-bg, #1b1a19));
-  --surf-active: color-mix(in srgb, var(--doc-fg, #d5d2cc) 13%, var(--doc-bg, #1b1a19));
-  --surf-base: color-mix(in srgb, var(--doc-fg, #d5d2cc) 6%, var(--doc-bg, #1b1a19));
+  --surf-raised: color-mix(in srgb, var(--doc-fg, #d5d2cc) 8%, transparent);
+  --surf-active: color-mix(in srgb, var(--doc-fg, #d5d2cc) 13%, transparent);
+  --surf-base: color-mix(in srgb, var(--doc-fg, #d5d2cc) 6%, transparent);
   --accent: var(--doc-link, #8ab4ff);
   --accent-hi: var(--doc-link, #8ab4ff);
   --accent-soft: color-mix(in srgb, var(--doc-link, #8ab4ff) 45%, transparent);

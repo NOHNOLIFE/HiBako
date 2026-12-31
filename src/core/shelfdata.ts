@@ -39,11 +39,6 @@ export const cleanTempSearches = (v: unknown): TempSearch[] =>
     .filter((p): p is Record<string, unknown> => isRec(p) && typeof p.id === 'string' && !!p.id && isRec(p.f))
     .map((p) => ({ id: p.id as string, f: normalizeFilter(p.f), updatedAt: time(p.updatedAt) }))
     .filter((s) => hasFilter(s.f));
-export const pruneTempSearches = (
-  list: readonly TempSearch[],
-  busy: ReadonlySet<string> = new Set(),
-  max = TEMP_MAX,
-): TempSearch[] => pruneTempList(list, (s) => !hasFilter(s.f), busy, max);
 
 export function sample<T>(list: readonly T[], n: number, random: () => number = Math.random): T[] {
   const pool = [...list],

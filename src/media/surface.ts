@@ -6,7 +6,6 @@ import { offset } from '../core/scrub.ts';
 import { length, has, toAxis, stepBy, atEdge } from '../core/timeline.ts';
 import { cueDir, cueStep } from '../core/subtitles.ts';
 import { sideways, tap } from '../ui/dragscroll.ts';
-import { hoverGate } from '../ui/hoverintent.ts';
 
 extend({
   mvCuePrev: ['Previous subtitle', '上一条字幕', '前の字幕', '이전 자막'],
@@ -26,10 +25,6 @@ extend({
     '자막이 없어 다음 자막으로 이동할 수 없음',
   ],
 });
-
-const AWAKE = 2000,
-  LEAVE = 220,
-  NEAR = 8;
 
 interface ResolvedSurfaceOptions {
   player(el: Element): MediaPlayer | null;
@@ -177,71 +172,10 @@ export function install(ctx: Ctx, S: MediaState): void {
 
   surface(ctx.main, {
     player: (t) => S.playerOf(t.closest('.page.media')),
-    play: (t, p) => p.kind === 'video' || !!t.closest('.mv-cover,.deck-art,.mv-go'),
+    play: (t, p) => p.kind === 'video' || !!t.closest('.mv-cover,.deck-art'),
     width: (p) => p.node,
     gestures: false,
   });
-  let awake: MediaPlayer | null = null,
-    aim: MediaPlayer | null = null,
-    asleep = 0;
-  const panelOf = (p: MediaPlayer): HTMLElement | null => p.node.querySelector('.mv-panel');
-  function stay(): void {
-    clearTimeout(asleep);
-    asleep = 0;
-  }
-  function wake(p: MediaPlayer): void {
-    stay();
-    if (awake !== p) awake?.node.classList.remove('mv-awake');
-    awake = p;
-    p.node.classList.add('mv-awake');
-  }
-  function doze(ms: number): void {
-    clearTimeout(asleep);
-    asleep = setTimeout(() => {
-      asleep = 0;
-      if (awake && panelOf(awake)?.matches(':active')) return doze(ms);
-      awake?.node.classList.remove('mv-awake');
-      awake = null;
-    }, ms);
-  }
-  S.wake = (p) => {
-    wake(p);
-    doze(AWAKE);
-  };
-  const gate = hoverGate(() => aim && wake(aim));
-  function away(): void {
-    gate.stop();
-    if (awake && !asleep) doze(LEAVE);
-  }
-  ctx.main.addEventListener(
-    'pointermove',
-    (e) => {
-      if (e.pointerType === 'touch') return;
-      const p = S.playerOf(elOf(e.target)?.closest('.page.video')),
-        panel = p && panelOf(p),
-        r = panel?.getBoundingClientRect(),
-        { clientX: x, clientY: y } = e;
-      if (!r?.width || x < r.left - NEAR || x > r.right + NEAR || y < r.top - NEAR || y > r.bottom + NEAR)
-        return away();
-      if (p === awake) return stay();
-      aim = p;
-      gate.arm(panel!, { moved: true });
-    },
-    { passive: true },
-  );
-  ctx.main.addEventListener('pointerleave', (e) => e.pointerType !== 'touch' && away());
-  ctx.main.addEventListener('pointerout', (e) => {
-    const panel = e.pointerType !== 'touch' && elOf(e.target)?.closest('.mv-panel');
-    if (panel && !panel.contains(elOf(e.relatedTarget))) away();
-  });
-  ctx.main.addEventListener(
-    'pointerdown',
-    (e) => {
-      const p = e.pointerType !== 'mouse' && S.playerOf(elOf(e.target)?.closest('.page.video'));
-      if (p) S.wake(p);
-    },
-    { passive: true },
-  );
   S.hudAt = (el) => areas.get(areaOf(el)!)?.hud(S.track!) ?? S.hud;
   ctx.media.surface = surface;
   ctx.media.tap = click;

@@ -1,8 +1,7 @@
 import { make, icon, iconButton, setIcon, setLabel, say } from './dom.ts';
 import type { Row } from './form.ts';
 import { hoverPop } from './hoverpop.ts';
-import { BAR_H, edgeHolds, SIDE_GAP, sideRoom, TOPBAR_H } from '../core/edgefit.ts';
-import { SIDE_MIN } from '../core/tilegrid.ts';
+import { BAR_H, edgeHolds, SIDE_GAP, SIDE_MIN, sideFor, sideRoom, TOPBAR_H } from '../core/edgefit.ts';
 import { extend } from '../core/lang.ts';
 import { t } from '../core/locale.ts';
 import type { Ctx } from '../types/ctx.ts';
@@ -63,7 +62,7 @@ export const EDGE_PREFS = {
 } as const satisfies Record<PageId, Partial<Record<Edge, PrefKey>>>;
 
 const COARSE = matchMedia('(pointer: coarse)');
-export const sideMin = (): number => (COARSE.matches ? 280 : SIDE_MIN);
+export const sideMin = (): number => (COARSE.matches ? sideFor(44) : SIDE_MIN);
 const thickness = (edge: Edge): number => (edge === 'top' ? TOPBAR_H : edge === 'bottom' ? BAR_H : sideRoom(sideMin()));
 function edgeRoom(edge: Edge, pinned: (edge: Edge) => boolean): boolean {
   const after = edge === 'left' ? 'right' : edge === 'top' ? 'bottom' : null;

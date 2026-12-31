@@ -118,15 +118,40 @@ export interface AssignPair {
   book: { id?: string };
   cand: unknown;
   merged?: boolean;
+  near?: number;
 }
+export function pathTail(a: string | null | undefined, b: string | null | undefined): number {
+  const [x, y] = [a, b].map((p) => norm(p).split('/').reverse());
+  let n = 0;
+  while (x[n] && x[n] === y[n]) n++;
+  return n;
+}
+export const byFit = (x: Pick<AssignPair, 'score' | 'near'>, y: Pick<AssignPair, 'score' | 'near'>): number =>
+  y.score - x.score || (y.near ?? 0) - (x.near ?? 0);
 export function assign<T extends AssignPair>(pairs: Iterable<T>): T[] {
   const slots = new Set<unknown>(),
     singles = new Set<unknown>(),
     used = new Map<unknown, Set<unknown>>(),
     out: T[] = [];
-  for (const p of [...pairs].sort(
+  const list = [...pairs],
+    rivals = new Map<unknown, T[]>();
+  for (const p of list)
+    for (const k of [p.source ?? p.book, p.cand]) {
+      const same = rivals.get(k);
+      if (same) same.push(p);
+      else rivals.set(k, [p]);
+    }
+  const tied = (p: T, slot = p.source ?? p.book) =>
+    rivals.get(slot)!.some((q) => q.cand !== p.cand && byFit(p, q) === 0) ||
+    rivals
+      .get(p.cand)!
+      .some(
+        (q) =>
+          (q.source ?? q.book) !== slot && byFit(p, q) === 0 && (p.merged ? q.merged && q.book === p.book : !q.merged),
+      );
+  for (const p of [...list].sort(
     (x, y) =>
-      y.score - x.score ||
+      byFit(x, y) ||
       (x.book.id ?? '').localeCompare(y.book.id ?? '') ||
       (x.source?.key ?? '').localeCompare(y.source?.key ?? ''),
   )) {
@@ -141,7 +166,7 @@ export function assign<T extends AssignPair>(pairs: Iterable<T>): T[] {
       singles.add(p.cand);
     }
     slots.add(slot);
-    out.push(p);
+    out.push(p.level === 2 && tied(p) ? { ...p, level: 1 } : p);
   }
   return out;
 }

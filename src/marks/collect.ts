@@ -9,14 +9,15 @@ import { actionRows } from '../ui/bulkmenu.ts';
 import { showCue } from '../ui/cue.ts';
 import type { CueWhere } from '../ui/cue.ts';
 import { sharedPop } from '../ui/hoverpop.ts';
-import { make, sayKey } from '../ui/dom.ts';
+import { iconButton, make, sayKey, setIcon, setLabel } from '../ui/dom.ts';
 
 extend({
   collectFile: ['Add this file', '收藏此文件', 'このファイルを追加', '이 파일 추가'],
+  collectPin: ['Make this the default button', '设为默认按钮', '既定のボタンにする', '기본 버튼으로 설정'],
   rangeMark: ['Add a range', '范围收藏', '範囲を追加', '범위 추가'],
   rangeHow: [
     'Press once at the start and once at the end to add everything in between\n\nFor scattered files: select several in the right sidebar, then add them',
-    '在起点和终点各按一次，收藏中间的内容\n\n收藏零散文件：在右侧栏多选后添加',
+    '在起点和终点各按一次，收藏中间的内容\n\n收藏不连续的文件：在右侧栏多选后添加',
     '始点と終点で 1 回ずつ押すと、その間の内容を追加します\n\n離れたファイル：右サイドバーで複数選択して追加します',
     '시작점과 끝점에서 한 번씩 누르면 그 사이의 내용을 추가합니다\n\n흩어진 파일: 오른쪽 사이드바에서 여러 개를 선택해 추가합니다',
   ],
@@ -47,6 +48,11 @@ export function collectFile(ctx: Ctx, { file, spot }: CollectOptions): Promise<B
   return ctx.addTo.file(f);
 }
 
+const whole = (ctx: Ctx, o: CollectOptions): boolean => !o.range || ctx.get('collectAs') === 'file';
+export const collectLook = (ctx: Ctx, o: CollectOptions): { icon: string; label: string } =>
+  whole(ctx, o) ? { icon: 'heart', label: 'collectFile' } : { icon: 'bm-section', label: 'rangeMark' };
+export const collect = (ctx: Ctx, o: CollectOptions): unknown => (whole(ctx, o) ? collectFile(ctx, o) : o.range!());
+
 function popFor(ctx: Ctx): SharedPopHandle {
   if (shared) return shared;
   const pop = make('div', 'menu-pop collect-pop');
@@ -65,6 +71,9 @@ function popFor(ctx: Ctx): SharedPopHandle {
         },
       });
     owner = btn;
+    const look = collectLook(ctx, o);
+    setIcon(btn, look.icon);
+    setLabel(btn, t(look.label));
     btn.setAttribute('data-popped', '');
     o.hot?.(true);
     const groups = [
@@ -78,13 +87,26 @@ function popFor(ctx: Ctx): SharedPopHandle {
             item('range-cancel', 'close', t('rangeCancel'), () => ctx.range.clear()),
           ]
         : [],
-      [item('target', 'book-virtual', ctx.addTo.label(), () => ctx.addTo.pick())],
+      [item('target', 'folder-heart', ctx.addTo.label(), () => ctx.addTo.pick())],
     ];
     pop.replaceChildren(...actionRows(groups, -1, at).slice(1));
     const range = pop.querySelector<HTMLElement>('[data-bulk="range"]');
-    if (range) range.dataset.tip = t('rangeHow');
+    if (!range) return;
+    range.dataset.tip = t('rangeHow');
+    for (const id of ['range', 'file'] as const) {
+      const item = pop.querySelector<HTMLElement>(`[data-bulk="${id}"]`)!,
+        row = make('div', 'collect-row'),
+        pin = iconButton('pin', t('collectPin'), () => {
+          ctx.put('collectAs', id);
+          ctx.emit('range');
+        });
+      pin.setAttribute('aria-pressed', String((id === 'file') === whole(ctx, o)));
+      item.replaceWith(row);
+      row.append(item, pin);
+    }
   }
   document.body.append(pop);
+  ctx.prefs.sync('collectAs', () => ctx.emit('range'), 'range');
   shared = sharedPop(pop, {
     fill,
     closed() {
@@ -106,13 +128,16 @@ export function collectPop(ctx: Ctx, btn: HTMLElement, o: CollectOptions): void 
 }
 export const collectKey = (ctx: Ctx, o: CollectOptions): PanelKey => ({
   id: 'collect',
-  icon: o.range ? 'bm-section' : 'heart',
-  label: () => t(o.range ? 'rangeMark' : 'collectFile'),
-  hint: o.range && (() => t('hkHold') + ' Shift+F / Shift+\\'),
+  icon: collectLook(ctx, o).icon,
+  label: () => t(collectLook(ctx, o).label),
+  hint: () => (whole(ctx, o) ? '' : t('hkHold') + ' Shift+F / Shift+\\'),
   main: true,
   tone: 'virt',
   spot: o.spot,
-  run: () => (o.range ? o.range() : collectFile(ctx, o)),
+  run: () => collect(ctx, o),
   wire: (el, close, hot) => collectPop(ctx, el, { ...o, after: close, hot }),
-  sync: (el) => lit(ctx, el),
+  sync(el) {
+    setIcon(el, collectLook(ctx, o).icon);
+    lit(ctx, el);
+  },
 });

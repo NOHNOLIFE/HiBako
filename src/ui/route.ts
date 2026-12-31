@@ -9,31 +9,34 @@ export function createRoute(host: RouteHost): Route {
     watchers = new Set<(page?: MainPage, cover?: Book) => void>();
   let switching = false,
     last: PageId | null = null,
+    grouped = false,
     source: MainPage | null = null;
   const base = (): MainPage => source ?? (host.current() as MainPage);
   const can = (p: PageId): boolean => host.can?.(p, base()) ?? true;
-  const notify = (): void => {
-    for (const fn of [...listeners]) fn(last!);
-  };
   function sync(): void {
     if (switching) return;
     const now = host.current();
     if (now !== 'library' && MAIN.includes(now)) source = null;
-    if (now === last) return;
+    if (now === last && grouped === !!source) return;
     last = now;
-    notify();
+    grouped = !!source;
+    for (const fn of [...listeners]) fn(now);
+  }
+  function quiet(run: () => void): void {
+    const nested = switching;
+    switching = true;
+    try {
+      run();
+    } finally {
+      switching = nested;
+      sync();
+    }
   }
   function go(page: PageId): void {
     if (page === host.current() || !can(page)) return;
     const from = base();
     if (!MAIN.includes(page)) source = from;
-    switching = true;
-    try {
-      host.go(page, from);
-    } finally {
-      switching = false;
-      sync();
-    }
+    quiet(() => host.go(page, from));
   }
   return {
     get pages() {
@@ -43,7 +46,7 @@ export function createRoute(host: RouteHost): Route {
     base,
     go,
     can,
-    look: host.look,
+    look: (page) => host.look(page, base()),
     cover: host.cover,
     draw: host.draw,
     drop: host.drop,
@@ -64,8 +67,17 @@ export function createRoute(host: RouteHost): Route {
     back() {
       const to = base();
       source = null;
-      if (to === host.current()) notify();
+      if (to === host.current()) sync();
       else go(to);
+    },
+    restore(run, over, from) {
+      quiet(() => {
+        host.uncover();
+        source = null;
+        const ok = run();
+        source = from;
+        if (over && ok && can(over)) host.go(over, base());
+      });
     },
     sync,
     on(fn) {

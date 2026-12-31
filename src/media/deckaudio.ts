@@ -8,6 +8,7 @@ import { artBook } from './art.ts';
 import { tap } from '../ui/dragscroll.ts';
 import { panelHead } from '../ui/filepanel.ts';
 import { blank, loadPic, setPic } from '../ui/pic.ts';
+import { swatch } from '../ui/swatch.ts';
 import { coverFx } from './coverfx.ts';
 import type { CaptureMediaElement } from './wave.ts';
 
@@ -71,11 +72,12 @@ export function deckAudio(ctx: Ctx, host: HTMLElement, locate?: () => void): Dec
     void ctx.artwork.look(book, page);
     blank(art, 'audio');
     if (pic && pic.url === artUrl) return;
-    const img = await loadPic(art, pic?.url);
+    const img = await loadPic(art, pic?.url),
+      dots = img && (await swatch(pic!.url));
     if (late()) return;
     artUrl = img ? pic!.url : null;
     art.classList.remove('pending');
-    fx.tint(img);
+    fx.tint(dots);
     if (!img || !pic?.from) return;
     const { naturalWidth: w, naturalHeight: tall } = img;
     if (COVER * devicePixelRatio <= Math.min(w, tall)) return;

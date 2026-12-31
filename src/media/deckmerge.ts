@@ -6,16 +6,21 @@ import { hoverPop } from '../ui/hoverpop.ts';
 import type { Ctx } from '../types/ctx.ts';
 
 extend({
-  deckMerge: ['Merged progress bar', '合并进度条', '連結シークバー', '진행 바 합치기'],
+  deckMerge: ['Joined progress bar', '拼接进度条', '連結シークバー', '진행 바 이어붙이기'],
   deckMergeOn: [
-    'Merged progress bar: {n} min',
-    '合并进度条：{n} 分钟',
-    '連結シークバー：{n} 分',
-    '진행 바 합치기: {n}분',
+    'Joined progress bar: {n} min',
+    '拼接进度条：{n} min',
+    '連結シークバー：{n} min',
+    '진행 바 이어붙이기: {n} min',
   ],
-  deckMergeSpan: ['Length', '时长', '長さ', '길이'],
-  deckMergeMin: ['{n} min', '{n} 分钟', '{n} 分', '{n}분'],
-  deckMergeForce: ['Cut strictly', '强制切分', '厳密に区切る', '엄격하게 자르기'],
+  deckMergeSpan: ['Joined length', '拼接时长', '連結の長さ', '이어붙일 길이'],
+  deckMergeForce: ['Split long media', '切开长媒体', '長いメディアを分割', '긴 미디어 나누기'],
+  deckMergeOff: [
+    'Turn on the joined progress bar first',
+    '请先开启拼接进度条',
+    '先に連結シークバーをオンにしてください',
+    '먼저 진행 바 이어붙이기를 켜세요',
+  ],
   deckMergeReading: [
     'Reading lengths {k} / {n}',
     '正在读取时长 {k} / {n}',
@@ -42,16 +47,17 @@ export function mergeButton(ctx: Ctx): MergeButtonHandle {
   const main = toggle({ label: () => t('deckMerge'), get: () => M().on, set: flip }),
     span = select({
       label: () => t('deckMergeSpan'),
-      options: () => MINUTES.map((n) => ({ value: String(n), label: fmt('deckMergeMin', { n }) })),
+      options: () => MINUTES.map((n) => ({ value: String(n), label: n + ' min' })),
       get: () => String(M().minutes),
       set: (v) => M().set({ on: true, minutes: MINUTES.find((n) => String(n) === v)! }),
     }),
     force = toggle({
       label: () => t('deckMergeForce'),
       get: () => M().on && M().force,
-      set: (v) => M().set({ on: true, force: v }),
+      set: (v) => M().set({ force: v }),
+      why: () => (M().on ? null : t('deckMergeOff')),
     });
-  pop.append(main.el, span.el, force.el, note);
+  pop.append(main.el, force.el, span.el, note);
   const hover = hoverPop(button, pop, refresh);
   const unwatch = M().watch();
 
@@ -68,8 +74,8 @@ export function mergeButton(ctx: Ctx): MergeButtonHandle {
     if (p) button.dataset.pending = p.known + '/' + p.total;
     else delete button.dataset.pending;
     main.sync();
-    span.sync();
     force.sync();
+    span.sync();
   }
   refresh();
   return {

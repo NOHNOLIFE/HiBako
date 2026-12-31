@@ -197,7 +197,11 @@ export function publish(book: Book, sent: Intent, plan: Plan, ack = true): strin
     if (actual === undefined) base.fields.delete(k);
     else {
       const fp = field(actual);
-      if (!plan.rebound && fp.s !== fp.l && before.get(k)?.l === fp.l) fp.s = before.get(k)!.s;
+      if (!plan.rebound && fp.s !== fp.l) {
+        const was = before.get(k),
+          held = was?.l === fp.l ? was : print(live[k]).s === was?.s ? print(capture(book, [k])[k]) : null;
+        if (held?.l === fp.l) fp.s = held.s;
+      }
       base.fields.set(k, fp);
     }
   }
@@ -208,9 +212,9 @@ export function publish(book: Book, sent: Intent, plan: Plan, ack = true): strin
   if (ordinary && merged !== null) {
     const shape = layout(value);
     if (!plan.rebound) {
-      const sentShape = basis?.layout ?? plan.localShape;
-      if (sentShape?.l === shape.l) shape.s = sentShape.s;
-      else if (!book.parked?.length && plan.localShape?.l !== shape.l) shape.s = layout(book).s;
+      const sentShape = [basis?.layout, plan.localShape].find((x) => x?.l === shape.l);
+      if (sentShape) shape.s = sentShape.s;
+      else if (!book.parked?.length) shape.s = layout(book).s;
     }
     base.ordinary = pageBasis(value, shape);
   }

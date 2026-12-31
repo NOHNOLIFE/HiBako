@@ -1,15 +1,15 @@
 import type { ActionAt, BulkGroups, BulkHandle, ListEdit, ListGroup } from '../types/panes.ts';
-import type { TileLayout } from '../core/tilegrid.ts';
-import { cell, range } from '../core/tilegrid.ts';
+import type { VGridHandle } from './vgrid.ts';
+import { cell, hit } from '../core/tilegrid.ts';
 import { invertPicked, keepPicked, pickAt, toggleGroup } from '../core/selection.ts';
 import { fmt, t } from '../core/locale.ts';
 import { drawBulkMenu } from './bulkmenu.ts';
 import { sharedPop } from './hoverpop.ts';
 import { touching } from './inuse.ts';
-import { dragSort } from './dragsort.ts';
+import { dragSort, dropLine } from './dragsort.ts';
 import type { DropAim } from './dragsort.ts';
 import { make, setLabel } from './dom.ts';
-import { setPicked, slot, tileButton } from './tilekit.ts';
+import { layer, setPicked, slot, tileButton } from './tilekit.ts';
 
 export interface ListPickHost<T> {
   edit: ListEdit<T>;
@@ -20,7 +20,7 @@ export interface ListPickHost<T> {
   keys(): readonly string[];
   items(): readonly T[];
   start(g: number): number;
-  layout(): TileLayout | null;
+  grid: Pick<VGridHandle, 'layout' | 'lens' | 'box' | 'at'>;
   rows(): boolean;
   filtered(): boolean;
   repaint(): void;
@@ -32,7 +32,7 @@ export interface ListPick<T> {
   paint(el: HTMLElement, k: number): void;
   paintHead(el: HTMLElement, g: number): void;
   picked(): T[];
-  dragging(): boolean;
+  pickGroup(g: number): void;
   multi(): boolean;
   tap(k: number): boolean;
   escape(): boolean;
@@ -123,14 +123,17 @@ export function listPick<T>(o: ListPickHost<T>): ListPick<T> {
   });
   scroller.addEventListener('scroll', () => keys.open() && keys.hide(), { passive: true, signal: ctl.signal });
   function pickKeys(el: HTMLElement, yes: boolean): void {
-    let box = el.querySelector<HTMLElement>(':scope > .t-picks');
+    const ui = layer(el);
+    let box = ui.querySelector<HTMLElement>(':scope > .t-picks');
     if (!on) return box?.remove();
     if (!box) {
       const quit = tileButton('exit', t('bulkExit'));
       quit.onclick = exit;
       box = make('span', 't-tr t-picks');
       box.append(quit);
-      (el.querySelector(':scope > .t-tr') ?? el.firstElementChild!).after(box);
+      const own = ui.querySelector(':scope > .t-tr') ?? ui.firstElementChild;
+      if (own) own.after(box);
+      else ui.append(box);
     }
     let key = keyOf(box);
     if (!yes) return key?.remove();
@@ -169,10 +172,13 @@ export function listPick<T>(o: ListPickHost<T>): ListPick<T> {
       const head = target.closest<HTMLElement>('.il-head'),
         g = head ? o.groups().findIndex((x) => x.key === head.dataset.group) : -1;
       if (g < 0) return false;
-      const keys = keysOf(g);
-      set(toggleGroup(keys, picked), keys[0]);
+      pickGroup(g);
     }
     return true;
+  }
+  function pickGroup(g: number): void {
+    const keys = keysOf(g);
+    set(toggleGroup(keys, picked), keys[0]);
   }
   space.addEventListener(
     'contextmenu',
@@ -196,36 +202,21 @@ export function listPick<T>(o: ListPickHost<T>): ListPick<T> {
 
   const load = (): T[] => (carried == null ? chosen() : o.items().filter((_, k) => o.keys()[k] === carried));
   function aim(x: number, y: number): DropAim<number> | null {
-    const L = o.layout(),
-      r = space.getBoundingClientRect(),
-      px = x - r.left,
-      py = y - r.top;
-    if (!L?.total) return null;
-    const near = range(L, py - scroller.clientHeight, py + scroller.clientHeight).items;
-    let k = -1,
-      best = Infinity;
-    for (const i of near) {
-      const c = cell(L, i),
-        d = Math.max(0, c.x - px, px - c.x - c.w) + 4 * Math.max(0, c.top - py, py - c.top - c.h);
-      if (d < best) [k, best] = [i, d];
-    }
-    if (k < 0) return null;
+    const L = o.grid.layout,
+      { x: px, y: py } = o.grid.at(x, y),
+      k = L ? hit(L, px, py, scroller.clientHeight) : -1;
+    if (!L || k < 0) return null;
     const over = cell(L, k),
-      flat = o.rows() && over.w > L.w * 0.75 && over.w > space.clientWidth * 0.6,
+      flat = o.rows() && L.n === 1,
       after = flat ? py > over.top + over.h / 2 : px > over.x + over.w / 2,
       list = load(),
       want = k + (after ? 1 : 0),
       to = edit.aim ? edit.aim(list, want) : want;
     if (to == null) return null;
     const bar = (i: number, end: boolean): DropAim<number>['line'] => {
-      const c = cell(L, i),
-        head = !end && L.heads?.[c.g],
-        lead = head && head.h && i === o.start(c.g) && to !== k && whole(list, c.g) ? head : null,
-        top = lead ? Math.min(lead.y, c.top) : c.top;
-      if (flat) return { x: c.x + 6, y: Math.max(0, (end ? c.top + c.h : top) - 1), w: c.w - 12, h: 2 };
-      const out = L.gap && L.gap / 2 + 2,
-        at = end ? c.x + c.w + L.gap / 2 - 2 : c.x - L.gap / 2 - 2;
-      return { x: Math.max(-out, Math.min(space.clientWidth - 4 + out, at)), y: top, w: 4, h: c.top + c.h - top };
+      const g = groupAt(i),
+        lead = !end && i === o.start(g) && to !== k && whole(list, g);
+      return o.grid.box(dropLine(L, i, end, flat, lead ? L.heads?.[g].y : undefined));
     };
     if (to === want) return { line: bar(k, after), value: to };
     const tail = to === L.total || (to > 0 && inGroup(list, to - 1) && !inGroup(list, to));
@@ -249,6 +240,7 @@ export function listPick<T>(o: ListPickHost<T>): ListPick<T> {
     area: space,
     scroller,
     layer: space,
+    across: () => !!o.grid.lens,
     grab,
     hold(target) {
       if (grab(target)) return true;
@@ -299,7 +291,7 @@ export function listPick<T>(o: ListPickHost<T>): ListPick<T> {
     },
     paintHead: (el, g) => mark(el, picked.size > 0 && keysOf(g).every((x) => picked.has(x))),
     picked: chosen,
-    dragging: () => space.classList.contains('drag-sorting'),
+    pickGroup,
     multi: () => on,
     tap(k) {
       if (on) toggle(k);

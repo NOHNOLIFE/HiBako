@@ -1,7 +1,8 @@
 {
   "name": "hibako",
-  "version": "2.2.41",
+  "version": "2.3.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "description": "HiBako: a local-first PWA reader for images, video and audio.",
   "engines": {

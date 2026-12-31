@@ -7,22 +7,8 @@ import type {
   LoosePage,
   Page,
   ProviderKind,
-  Source,
   SourceLocator,
 } from './model.ts';
-
-export type SourceErrorName =
-  | 'NotFoundError'
-  | 'NotAllowedError'
-  | 'SecurityError'
-  | 'NotReadableError'
-  | 'TimeoutError'
-  | 'EncodingError'
-  | 'AbortError'
-  | 'NotSupportedError';
-export interface SourceError extends Error {
-  name: SourceErrorName;
-}
 
 export interface ResourceInfo {
   readonly name: string;
@@ -166,10 +152,3 @@ export interface FsDriver {
   resolve(dir: DirRef, ref: DirRef | FileRef): Promise<string[] | null>;
   readable(ref: DirRef | FileRef): boolean;
 }
-
-export interface PageLocation {
-  book: Book;
-  page: Page;
-  source?: Source;
-}
-export type ProviderRegistry = Partial<Record<ProviderKind, SourceProvider>>;

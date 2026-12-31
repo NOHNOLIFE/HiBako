@@ -1,6 +1,7 @@
-import type { Book, Page, PageKind, ReadState, ShelfFilter } from '../types/model.ts';
+import type { Book, BookFlag, Page, PageKind, ReadState, ShelfFilter } from '../types/model.ts';
 import type { FilterPart } from './state.ts';
 import { pageKind, markCount } from '../core/model.ts';
+import { isLoose } from '../core/sources.ts';
 import { norm } from '../core/match.ts';
 import type { Reading } from '../core/readstate.ts';
 import { percent } from '../core/readstate.ts';
@@ -30,6 +31,20 @@ export const STATE_LABEL: Record<ReadState, string> = {
   open: 'stateOpen',
   on: 'stateOn',
   done: 'stateDone',
+};
+export const FLAG_LABEL: Record<BookFlag, string> = {
+  virtual: 'virtualName',
+  loose: 'loose',
+  marked: 'hasBookmarks',
+  unrated: 'rateNone',
+  untagged: 'noTags',
+};
+const FLAG_TEST: Record<BookFlag, (b: Book) => boolean> = {
+  virtual: (b) => !!b.virtual,
+  loose: isLoose,
+  marked: (b) => marksOf(b) > 0,
+  unrated: (b) => ratingOf(b) == null,
+  untagged: (b) => !tagsOf(b).length,
 };
 export const readText = (t: (key: string) => string, { state, ratio }: Reading): string =>
   t(STATE_LABEL[state]) + (ratio > 0 && ratio < 1 ? ' ' + percent(ratio) + '%' : '');
@@ -76,15 +91,14 @@ export function parts(f: ShelfFilter): FilterPart[] {
     ...f.tags.map((tag): FilterPart => ({ type: 'tag', tag })),
     ...(f.min || f.max ? ([{ type: 'pages' }] as const) : []),
     ...(f.rmin || f.rmax ? ([{ type: 'rate' }] as const) : []),
-    ...(f.marked ? ([{ type: 'marked' }] as const) : []),
     ...(f.kinds.length ? ([{ type: 'kinds' }] as const) : []),
     ...(f.states?.length ? ([{ type: 'states' }] as const) : []),
+    ...(f.flags ?? []).map((flag): FilterPart => ({ type: 'flag', flag })),
   ];
 }
-export const PART_RESET: Record<Exclude<FilterPart['type'], 'tag'>, Partial<ShelfFilter>> = {
+export const PART_RESET: Record<Exclude<FilterPart['type'], 'tag' | 'flag'>, Partial<ShelfFilter>> = {
   pages: { min: '', max: '' },
   rate: { rmin: '', rmax: '' },
-  marked: { marked: false },
   kinds: { kinds: [] },
   states: { states: [] },
 };
@@ -132,7 +146,7 @@ export function compileFilter(
     tags = f.tags.map(norm);
   return (b, title) => {
     const n = pagesOf(b);
-    if (n < min || n > max || (f.marked && !marksOf(b))) return false;
+    if (n < min || n > max || f.flags?.some((k) => !FLAG_TEST[k](b))) return false;
     if (rated) {
       const r = ratingOf(b);
       if (r == null || r < rmin || r > rmax) return false;

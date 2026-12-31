@@ -14,17 +14,18 @@ export function install(ctx: Ctx): void {
   const stack = create();
   let busy = false;
   const live = (): NavState => {
-    const deck = !!ctx.deck?.on,
+    const { route } = ctx,
+      page = route.current(),
+      from = route.base(),
       doc = ctx.doc?.on ? ctx.doc.current : null;
     return {
       book: doc?.book ?? ctx.current?.id ?? null,
       view: shelfEl.open ? ctx.shelfView() : null,
-      deck,
+      deck: !!ctx.deck?.on,
       doc,
+      over: page === 'marks' || page === 'thumbs' ? page : null,
+      from: route.pages.includes('marks') && from !== page ? from : null,
     };
-  };
-  const record = (auto = false): void => {
-    if (!busy) note(stack, live(), auto || !ctx.started);
   };
   const usable = (e: NavState): boolean => {
     if (!e.book) return true;
@@ -45,17 +46,21 @@ export function install(ctx: Ctx): void {
         note(stack, live(), true);
         return;
       }
-      if (ctx.doc.on && !e.doc) ctx.doc.exit();
-      if (ctx.deck.on && !e.deck) ctx.deck.exit();
-      if (e.doc) {
-        const now = ctx.doc.current;
-        if (now?.book !== e.doc.book || now.page !== e.doc.page) ctx.doc.restore(e.doc);
-      } else if ((ctx.current ?? null) !== book) ctx.select(book, { auto: true });
-      if (e.view) {
-        if (!shelfEl.open) ctx.actions.shelf();
-        ctx.shelfGo(e.view);
-      } else if (shelfEl.open) shelfEl.close();
-      if (e.deck && !ctx.deck.on) ctx.deck.enter();
+      const under = (): boolean => {
+        if (ctx.doc.on && !e.doc) ctx.doc.exit();
+        if (ctx.deck.on && !e.deck) ctx.deck.exit();
+        if (e.doc) {
+          const now = ctx.doc.current;
+          if (now?.book !== e.doc.book || now.page !== e.doc.page) ctx.doc.restore(e.doc);
+        } else if ((ctx.current ?? null) !== book && (book || !(e.view || e.deck))) ctx.select(book, { auto: true });
+        if (e.view) {
+          if (!shelfEl.open) ctx.actions.shelf();
+          ctx.shelfGo(e.view);
+        } else if (shelfEl.open) shelfEl.close();
+        if (e.deck && !ctx.deck.on) ctx.deck.enter();
+        return !book || !!e.doc || ctx.current === book;
+      };
+      ctx.route.restore(under, e.over ?? null, e.from ?? null);
     } finally {
       busy = false;
     }
@@ -63,40 +68,38 @@ export function install(ctx: Ctx): void {
   }
   function walk(d: number): boolean {
     if (busy || blocked()) return false;
-    if (['marks', 'thumbs'].includes(ctx.route.current())) {
-      if (d < 0) ctx.route.back();
-      return d < 0;
+    const now = live();
+    note(stack, now, true);
+    for (;;) {
+      const e = go(stack, d, (x) => usable(x) && !same(x, now));
+      if (!e) return false;
+      apply(e);
+      if (!same(live(), now)) return true;
     }
-    record(true);
-    const now = live(),
-      e = go(stack, d, (x) => usable(x) && !same(x, now));
-    if (!e) return false;
-    apply(e);
-    return true;
   }
   const save = () => remember(ctx);
-  let pending = false;
-  function changed(): void {
-    if (pending) return;
-    pending = true;
+  let pending: { auto: boolean } | null = null;
+  function changed(auto = false): void {
+    auto ||= busy || !ctx.started;
+    if (pending) {
+      pending.auto &&= auto;
+      return;
+    }
+    const now = (pending = { auto });
     queueMicrotask(() => {
-      pending = false;
+      pending = null;
+      note(stack, live(), now.auto);
       save();
     });
   }
-  ctx.route.on(changed);
-  ctx.on('shelves', changed);
+  ctx.route.on(() => changed());
+  ctx.on('shelves', () => changed(true));
   ctx.on('kv', (key) => {
-    if (key === 'playlist') changed();
+    if (key === 'playlist') changed(true);
   });
   window.addEventListener('focus', save);
   ctx.nav = {
-    back: () => walk(-1),
-    forward: () => walk(1),
-    note(auto) {
-      record(auto);
-      changed();
-    },
+    note: changed,
   };
 
   const mark = (k: NavMark) => ({ mvNav: k });
@@ -129,10 +132,8 @@ export function install(ctx: Ctx): void {
   ctx.on('select', (book, auto) => ctx.nav.note(auto || !book));
   ctx.on('shelfview', () => ctx.nav.note());
   ctx.on('media', (key) => {
-    if (key === 'deck') record();
-    if (key === 'track') changed();
+    if (key === 'track') changed(true);
   });
-  new MutationObserver(() => record()).observe(shelfEl, { attributes: true, attributeFilter: ['open'] });
 
   const onSide = (type: 'mousedown' | 'mouseup' | 'auxclick') => (e: MouseEvent) => {
     plant();

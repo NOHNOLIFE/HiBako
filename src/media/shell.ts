@@ -2,14 +2,15 @@ import type { Book, MediaKind, Page } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { MediaPlayer, MediaState, PageNode } from './types.ts';
 import { extend } from '../core/lang.ts';
-import { clock } from '../core/model.ts';
-import { filePanel, panelFoot, panelHead } from '../ui/filepanel.ts';
+import { setIcon, setLabel } from '../ui/dom.ts';
+import { filePanel } from '../ui/filepanel.ts';
 import { faceOf } from './stage.ts';
 import { wave } from './wave.ts';
 
 extend({
   mvPlay: ['Play', '播放', '再生', '재생'],
   mvPause: ['Pause', '暂停', '一時停止', '일시 정지'],
+  mvInDeck: ['Open in player', '在播放器中打开', 'プレーヤーで開く', '플레이어에서 열기'],
   mvNoPicture: ["Can't show the picture", '无法显示画面', '映像を表示できません', '화면을 표시할 수 없습니다'],
   mvNoPictureWhy: [
     'The video format is not supported, or the file has no picture. Sound still plays.',
@@ -40,6 +41,35 @@ export function install(ctx: Ctx, S: MediaState): void {
     const b = ctx.iconButton(name, label, action, cls);
     b.dataset.nodrag = '';
     return b;
+  }
+
+  function playKeys(get: () => MediaPlayer | null) {
+    const open = button('deck', '', () => {
+        const p = get();
+        if (!p) return;
+        ctx.media.queue.opening(p);
+        ctx.deck.enter(p);
+      }),
+      play = button(
+        'play',
+        '',
+        () => {
+          const p = get();
+          if (p) S.press(p, 'page');
+        },
+        'mv-play',
+      );
+    return {
+      open,
+      play,
+      sync() {
+        const p = get(),
+          on = p?.state === 'ready' && !p.el.paused;
+        setIcon(play, on ? 'pause' : 'play');
+        setLabel(play, t(on ? 'mvPause' : 'mvPlay'));
+        setLabel(open, t('mvInDeck'));
+      },
+    };
   }
 
   function build(node: PageNode | null, book: Book, page: Page, kind: MediaKind): MediaPlayer {
@@ -80,7 +110,7 @@ export function install(ctx: Ctx, S: MediaState): void {
       card: null,
       wave: null,
       ...S.makeBar(() => p),
-      clockEl: S.makeTime(() => p, 'mv-time'),
+      clockEl: S.makeTime(() => p),
     };
     host.classList.add('media', kind);
     p.subs = make('div', 'mv-subs');
@@ -89,17 +119,12 @@ export function install(ctx: Ctx, S: MediaState): void {
       p.big = make('span', 'mv-big');
       p.big.setAttribute('aria-hidden', 'true');
       p.big.append(icon('play'));
-      const rail = make('div', 'mv-rail'),
-        panel = make('div', 'mv-panel surf');
-      panel.append(panelHead(page), panelFoot(GO, p.bar, p.clockEl.box));
-      rail.append(panel);
-      host.replaceChildren(el, poster(p), p.subs, p.big, rail);
+      host.replaceChildren(el, poster(p), p.subs, p.big);
     } else host.replaceChildren(audioPanel(p, p.subs), el);
     p.fail = make('div', 'mv-fail');
     p.fail.hidden = true;
     host.append(p.fail);
-    el.volume = S.volume;
-    el.muted = S.muted;
+    S.sound(el);
     el.defaultPlaybackRate = el.playbackRate = ctx.transport.speed(kind);
     if (node) {
       node._dispose = () => S.letGo(p);
@@ -189,23 +214,19 @@ export function install(ctx: Ctx, S: MediaState): void {
     p.wave = wave(p, bars, glow, () => parseFloat(p.knob.style.left) / 100 || 0);
     ctx.pic.show(art, p.book, p.page);
     ctx.pic.show(glass, p.book, p.page, { fog: true });
-    const go = foot.firstElementChild as HTMLElement;
-    go.onclick = () => S.press(p, 'page');
-    go.dataset.nodrag = '';
     cover.before(glow);
     foot.before(subs);
     return (p.card = card);
   }
   function progress(p: MediaPlayer, at?: number): void {
     S.paintBar(p, p, at);
-    p.clockEl.text.textContent = p.left == null ? '-:--' : '-' + clock(p.left);
+    p.clockEl.paint(p.left);
   }
   function render(p: MediaPlayer): void {
     const on = !p.el.paused && p.state === 'ready';
     p.node.classList.toggle('playing', on);
     p.card?.lastElementChild!.toggleAttribute('data-nodrag', on);
-    for (const el of p.node.querySelectorAll('.mv-go, .mv-cover'))
-      el.setAttribute('aria-label', t(on ? 'mvPause' : 'mvPlay'));
+    for (const el of p.node.querySelectorAll('.mv-cover')) el.setAttribute('aria-label', t(on ? 'mvPause' : 'mvPlay'));
     p.wave?.kick();
     p.clockEl.sync(p);
     progress(p);
@@ -230,5 +251,5 @@ export function install(ctx: Ctx, S: MediaState): void {
       render(p);
     }
   });
-  Object.assign(S, { button, build, progress, render, decorate, refreshAll });
+  Object.assign(S, { button, playKeys, build, progress, render, decorate, refreshAll });
 }

@@ -84,9 +84,8 @@ export interface SeekBarParts extends SeekBarTarget {
 }
 export interface TimeBox {
   box: HTMLSpanElement;
-  text: HTMLSpanElement;
+  paint(left: Seconds | null | undefined): void;
   sync(p: MediaPlayer | null): void;
-  size(d: Seconds | null | undefined): boolean;
   labels(): void;
 }
 
@@ -190,7 +189,7 @@ export interface MediaSubsApi {
 export interface MediaRunApi {
   playable(page: Page | null | undefined): boolean;
   first(): Page | null;
-  play(page: Page, by?: PlayOrigin, fresh?: boolean): void;
+  play(page: Page, by?: PlayOrigin): void;
   autoplays(page: Page): boolean;
   busy(): boolean;
   state(page: Page): RunMediaState;
@@ -228,7 +227,6 @@ export interface QueueFavoritesApi extends ListSwitchApi {
   source(): string;
   tempId(): string;
   named(): readonly FavoritePlaylist[];
-  busyIds(): Promise<Set<string>>;
   flush(): void;
 }
 export interface MediaQueueApi {
@@ -300,6 +298,9 @@ export interface MediaState {
   setVolume(v: unknown, hud?: MediaHud | null): void;
   stepVolume(d: number, hud?: MediaHud | null): void;
   setMuted(on: boolean): void;
+  gain: number;
+  setGain(v: number): void;
+  sound(el: HTMLMediaElement): void;
   volIcon(): VolumeIcon;
   clipOf(p: MediaPlayer | null | undefined): MediaTimeRange | null;
   clipStart(p: MediaPlayer, t: Seconds): Seconds;
@@ -315,7 +316,7 @@ export interface MediaState {
   hud: MediaHud;
   makeHud(host: HudHost): MediaHud;
   makeBar(get: () => MediaPlayer | null): SeekBarParts;
-  makeTime(get: () => MediaPlayer | null, cls: string, hud?: MediaHud): TimeBox;
+  makeTime(get: () => MediaPlayer | null, hud?: MediaHud): TimeBox;
   paintBar(parts: SeekBarTarget | MediaPlayer, p: MediaPlayer | null, at?: Seconds): string;
   paintLine(
     parts: SeekBarTarget | MediaPlayer,
@@ -325,6 +326,7 @@ export interface MediaState {
     t: Seconds,
   ): string;
   button(name: string, label: string, action: (e: MouseEvent) => unknown, cls?: string): HTMLButtonElement;
+  playKeys(get: () => MediaPlayer | null): { open: HTMLButtonElement; play: HTMLButtonElement; sync(): void };
   build(node: PageNode | null, book: Book, page: Page, kind: MediaKind): MediaPlayer;
   progress(p: MediaPlayer, at?: Seconds): void;
   render(p: MediaPlayer): void;
@@ -410,11 +412,11 @@ export interface MediaApi {
   setVolume(v: unknown, hud?: MediaHud | null): void;
   stepVolume(d: number, hud?: MediaHud | null): void;
   setMuted(b: boolean): void;
+  readonly gain: number;
+  setGain(v: number): void;
   volIcon(): VolumeIcon;
   step(d: number): void;
   canStep(d: number): boolean;
-  hasMedia(book: Book | null | undefined): boolean;
-  hasTrack(): boolean;
   run: MediaRunApi;
   queue: MediaQueueApi;
   merge: MediaMergeApi;
@@ -422,6 +424,7 @@ export interface MediaApi {
   surface(root: Element, opts: MediaSurfaceOptions): () => void;
   tap(target: EventTarget | null): boolean;
   follow: MediaFollowApi;
+  videoRow: HTMLElement;
 }
 export type BarMarkSeek = (t: Seconds, file?: { book?: Book | null; page: Page } | null) => void;
 
@@ -429,7 +432,7 @@ export interface PlayerApi {
   add(c: PlayerControl): void;
   controls(): PlayerControl[];
   seekBar(get: () => MediaPlayer | null): SeekBarParts;
-  timeBox(get: () => MediaPlayer | null, cls: string, hud?: MediaHud): TimeBox;
+  timeBox(get: () => MediaPlayer | null, hud?: MediaHud): TimeBox;
   paintBar(parts: SeekBarTarget | MediaPlayer, p: MediaPlayer | null, at?: Seconds): string;
   paintLine(
     parts: SeekBarTarget | MediaPlayer,

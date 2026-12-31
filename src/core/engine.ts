@@ -23,33 +23,18 @@ export interface FullMediaStop extends MediaStop {
 }
 export type PageAction = 'play' | 'show' | null;
 export type PageStep = { type: 'play' | 'show'; i: number } | { type: 'end' };
-export interface ChainedStep {
-  type: 'play';
+export type CruiseStep = { type: 'end' } | { type: 'scroll'; to: number };
+export interface LandStep {
+  type: 'land';
   i: number;
   to: number;
 }
-export type CruiseStep = { type: 'end' } | { type: 'scroll'; to: number };
-export type SeekStep = { type: 'end' } | { type: 'land'; i: number; to: number };
-export type StrideStep = CruiseStep | SeekStep;
 export interface CruiseInput {
   c: number;
   d?: number;
   dir?: number;
   lo?: number;
   hi?: number;
-}
-export interface WalkInput extends CruiseInput {
-  stops?: readonly MediaStop[];
-  leave?: number | null;
-}
-export interface SeekInput {
-  c: number;
-  dir?: number;
-  stops?: readonly MediaStop[];
-  leave?: number | null;
-}
-export interface StrideInput extends WalkInput {
-  mode?: PlayMode;
 }
 export interface TapStopInput {
   mode: PlayMode;
@@ -115,8 +100,6 @@ export const stopsOf = (pages: readonly PageSpan[], lo: number, hi: number): Ful
   pages
     .map((p) => ({ i: p.i, at: clamp((p.top + p.bottom) / 2, lo, hi), top: p.top, bottom: p.bottom }))
     .sort((a, b) => a.at - b.at || a.i - b.i);
-const entry = (s: MediaStop, dir: number): number =>
-  dir > 0 ? Math.min(s.top ?? s.at, s.at) : Math.max(s.bottom ?? s.at, s.at);
 export type StopIndex = readonly MediaStop[];
 function bound(stops: StopIndex, key: keyof MediaStop, value: number, dir = 1): number {
   let lo = 0,
@@ -134,35 +117,12 @@ export function stopAt(stops: StopIndex, i: number): MediaStop | undefined {
   const s = stops[bound(stops, 'i', i)];
   return s?.i === i ? s : undefined;
 }
-function candidate(stops: StopIndex, c: number, dir: number, leave: number | null, walk: boolean): number {
-  const edge = c - dir * EPS;
-  let k = bound(stops, 'at', edge, dir);
-  if (walk) {
-    const key = dir > 0 ? 'bottom' : 'top',
-      s = stops[k];
-    if (s && dir * (s[key] ?? s.at) < dir * edge) k = bound(stops, key, edge, dir);
-  }
-  const s = stops[k];
-  if (s && leave != null && dir * (s.i - leave) <= 0) {
-    const j = bound(stops, 'i', leave),
-      l = stops[j];
-    if (l?.i === leave && Math.abs(s.at - l.at) <= EPS) return j + dir;
-  }
-  return k;
-}
-export function entering(stops: StopIndex, c: number, d = 0, dir = 1, skip?: ReadonlySet<number>): MediaStop | null {
-  let k = candidate(stops, c, dir, null, false);
-  while (stops[k] && skip?.has(stops[k].i)) k += dir;
-  const s = stops[k];
-  return s && dir * (entry(s, dir) - c) <= d + EPS ? s : null;
-}
 export const PAGE_MS = 5000;
 export const pageInterval = (rate: number): number => PAGE_MS / (rate > 0 ? rate : 1);
 export function pageAction(mode: PlayMode, image: boolean, playable: boolean, hidden: boolean): PageAction {
   if (hidden) return null;
   if (mode === 'comic') return image ? 'show' : null;
-  if (playable) return 'play';
-  return mode === 'media' ? null : 'show';
+  return playable ? 'play' : 'show';
 }
 export function pageAfter(n: number, i: number, action: (j: number) => PageAction): PageStep {
   for (let j = Math.max(-1, i) + 1; j < n; j++) {
@@ -172,24 +132,13 @@ export function pageAfter(n: number, i: number, action: (j: number) => PageActio
   return { type: 'end' };
 }
 
-export function chained(
-  stops: readonly MediaStop[],
-  i: number,
-  skip?: ReadonlySet<number>,
-  dir = 1,
-): ChainedStep | null {
-  const s = stopAt(stops, i + dir);
-  return s && !skip?.has(s.i) ? { type: 'play', i: s.i, to: s.at } : null;
-}
-
-export function beside(stops: readonly MediaStop[], i: number, c: number, dir = 1): SeekStep | null {
+export function beside(stops: readonly MediaStop[], i: number, c: number, dir = 1): LandStep | null {
   const k = bound(stops, 'i', i + dir, dir),
     j = bound(stops, 'at', c - dir * EPS, dir),
     s = stops[dir > 0 ? Math.max(k, j) : Math.min(k, j)];
   return s && Math.abs(s.at - c) <= EPS ? { type: 'land', i: s.i, to: s.at } : null;
 }
 
-export const DWELL = 600;
 export const REST = 1000;
 export const restTime = (rate: number): number => REST / (rate > 0 ? rate : 1);
 export const WAIT = 30000;
@@ -232,7 +181,9 @@ export function watchPlayback(w: PlayWatch, now: number, state: WatchState, time
 export function parked(stops: readonly MediaStop[], c: number, last: number | null = null): number | null {
   const l = last == null ? null : stopAt(stops, last);
   if (l && Math.abs(l.at - c) <= EPS) return l.i;
-  const s = stops[candidate(stops, c, 1, null, true)];
+  const edge = c - EPS;
+  let s = stops[bound(stops, 'at', edge)];
+  if (s && (s.bottom ?? s.at) < edge) s = stops[bound(stops, 'bottom', edge)];
   return s && Math.abs(s.at - c) <= EPS && (s.top ?? s.at) <= c + EPS ? s.i : null;
 }
 export function cruise({ c, d = 0, dir = 1, lo = 0, hi = Infinity }: CruiseInput): CruiseStep {
@@ -241,39 +192,13 @@ export function cruise({ c, d = 0, dir = 1, lo = 0, hi = Infinity }: CruiseInput
     ? { type: 'end' }
     : { type: 'scroll', to };
 }
-export function walk({ c, d = 0, dir = 1, lo = 0, hi = Infinity, stops = [], leave = null }: WalkInput): StrideStep {
-  const s = stops[candidate(stops, c, dir, leave, true)];
-  if (s && dir * (entry(s, dir) - c) <= d + EPS) return { type: 'land', i: s.i, to: s.at };
-  return cruise({ c, d, dir, lo, hi });
-}
-export function seek({ c, dir = 1, stops = [], leave = null }: SeekInput): SeekStep {
-  const s = stops[candidate(stops, c, dir, leave, false)];
-  return s ? { type: 'land', i: s.i, to: s.at } : { type: 'end' };
-}
-export function stride(a: StrideInput): StrideStep {
-  if (a.mode === 'comic') return cruise(a);
-  if (a.mode === 'media') return seek(a);
-  return walk(a);
-}
-export const leaving = (stops: StopIndex, leave: number | null | undefined, c: number): boolean => {
-  const s = leave == null ? null : stopAt(stops, leave);
-  return !!s && entry(s, 1) - EPS <= c && c <= entry(s, -1) + EPS;
-};
-export function tapStop({
-  mode,
-  stops,
-  from,
-  c,
-  viewTop,
-  viewBottom,
-  dir,
-}: TapStopInput): { type: 'land'; i: number; to: number } | null {
+export function tapStop({ mode, stops, from, c, viewTop, viewBottom, dir }: TapStopInput): LandStep | null {
   if (mode === 'comic' || !stops.length) return null;
   const near = beside(stops, from, c, dir);
-  if (near?.type === 'land') return near;
+  if (near) return near;
   const s = stops[bound(stops, 'i', from + dir, dir)];
   if (!s) return null;
-  if (mode === 'media' || (s.i === from + dir && stopAt(stops, from))) return { type: 'land', i: s.i, to: s.at };
+  if (s.i === from + dir && stopAt(stops, from)) return { type: 'land', i: s.i, to: s.at };
   const top = s.top ?? s.at,
     bottom = s.bottom ?? s.at;
   return bottom > viewTop + EPS && top < viewBottom - EPS ? { type: 'land', i: s.i, to: s.at } : null;

@@ -15,6 +15,7 @@ import type { CueWhere } from '../ui/cue.ts';
 import type { FileRef } from '../types/panes.ts';
 import { say, sayKey } from '../ui/dom.ts';
 import { isMarkKey, markKey } from '../ui/markkey.ts';
+import { getLook } from '../ui/viewmode.ts';
 
 const NEAR = 2;
 export function install(ctx: Ctx, S: MarksShared): void {
@@ -312,7 +313,7 @@ export function install(ctx: Ctx, S: MarksShared): void {
     range: () => markRange(),
     spot: () => spotHere(),
     step(d) {
-      const shelf = S.pinned() && ctx.transport.loop === 'books';
+      const shelf = !getLook(ctx, 'lookReaderL').one;
       step(shelf ? S.shelfBooks() : ctx.current ? [ctx.current] : [], d, shelf ? S.emptyKey() : 'bmNone');
     },
   }));

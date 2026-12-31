@@ -227,7 +227,6 @@ export interface VirtualBook extends BookBase {
   order?: PageName[];
 }
 export type Book = FolderBook | LooseBook | VirtualBook;
-export type BookGuard<T extends Book> = (book: Book | null | undefined) => book is T;
 
 export interface ShelfFilter {
   q: string;
@@ -236,9 +235,9 @@ export interface ShelfFilter {
   rmin: string;
   rmax: string;
   tags: string[];
-  marked: boolean;
   kinds: PageKind[];
   states?: ReadState[];
+  flags?: BookFlag[];
 }
 export interface SearchPreset {
   id: string;
@@ -283,6 +282,7 @@ export interface TempPlaylist {
   updatedAt: EpochMs;
 }
 export type ReadState = 'new' | 'open' | 'on' | 'done';
+export type BookFlag = 'virtual' | 'loose' | 'marked' | 'unrated' | 'untagged';
 export interface ReadingAnchor {
   name: PageName;
   f: number;
@@ -302,29 +302,10 @@ export interface ThumbRecord {
   at?: EpochMs;
 }
 
-export interface BackupThumbEntry {
-  key: string;
-  w: number;
-  h: number;
-  type: string;
-  data: string;
-}
 export interface BackupImageEntry {
   key: string;
   sum: string;
   w: number;
   h: number;
   type: string;
-}
-export interface BackupFile {
-  app: 'HiBako';
-  format: 1;
-  schemaVersion?: SchemaVersion;
-  exported: string;
-  version?: string;
-  count?: number;
-  storage: Record<string, string>;
-  books: Book[];
-  thumbs?: BackupThumbEntry[];
-  images?: BackupImageEntry[];
 }

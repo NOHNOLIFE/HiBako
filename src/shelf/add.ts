@@ -105,7 +105,7 @@ function draw(focus?: AddItem) {
   );
   const i = focus ? items.indexOf(focus) : -1;
   if (i >= 0 && grid.layout) {
-    const { y, h } = cell(grid.layout, i),
+    const { top: y, h } = cell(grid.layout, i),
       top = scroller.scrollTop;
     if (y < top) scroller.scrollTop = y;
     else if (y + h > top + scroller.clientHeight) scroller.scrollTop = y + h - scroller.clientHeight;

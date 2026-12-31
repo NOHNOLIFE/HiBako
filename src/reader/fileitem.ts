@@ -7,7 +7,7 @@ import { kindIcon, pageKind, shownName, stem } from '../core/model.ts';
 import { fileChip } from '../media/art.ts';
 import { icon, make } from '../ui/dom.ts';
 import { itemRow, rowText } from '../ui/itemrow.ts';
-import { chip, nameBar, setBad, setLoad, slot, tileRoot } from '../ui/tilekit.ts';
+import { chip, layer, nameBar, setBad, setLoad, slot, tileRoot } from '../ui/tilekit.ts';
 
 export interface FileItem {
   book: Book;
@@ -27,14 +27,15 @@ export const baseName = (page: Page): string => shownName(page).split('/').pop()
 
 function longMark(el: HTMLElement, { w = 0, h = 0 }: Page): void {
   const iconId = isLong(w, h) ? (h > w ? 'long-y' : 'long-x') : '',
-    old = el.querySelector<HTMLElement>(':scope > .t-long');
+    ui = layer(el),
+    old = ui.querySelector<HTMLElement>(':scope > .t-long');
   if ((old?.dataset.id ?? '') === iconId) return;
   old?.remove();
   if (!iconId) return;
   const mark = chip(iconId, null);
   mark.classList.add('t-long');
   mark.dataset.id = iconId;
-  el.append(mark);
+  ui.append(mark);
 }
 
 export function fileTiles(ctx: Ctx): FileTiles {
@@ -56,7 +57,7 @@ export function fileTiles(ctx: Ctx): FileTiles {
       else {
         tileRoot(el, { kind: 'page', av: kind === 'image' ? undefined : kind, profile: 'lite' });
         el._bk = slot(el, 'bk');
-        if (kind !== 'image') nameBar(el, { main: stem(shownName(page)), when: 'on' });
+        if (kind !== 'image') nameBar(el, { main: stem(shownName(page)), when: 'hot' });
       }
       if (kind === 'image' || row) el.dataset.tip = shownName(page);
       else el.setAttribute('aria-label', ctx.t(KIND_LABEL[kind]) + ' · ' + shownName(page));
@@ -84,14 +85,16 @@ export function fileTiles(ctx: Ctx): FileTiles {
       }
       if (pageKind(page) !== 'image') slot(el, 'br').replaceChildren(fileChip(page));
       const has = !!marks?.n || n !== undefined,
-        bl = has ? slot(el, 'bl') : el.querySelector(':scope > .t-bl');
+        bl = has ? slot(el, 'bl') : el.querySelector('.t-bl');
       if (has)
         bl!.replaceChildren(
-          ...(marks?.n ? [chip('bookmark', String(marks.n), { tone: 'mark', fill: true, keep: 'text' })] : []),
+          ...(marks?.n
+            ? [chip('bookmark', String(marks.n), { tone: 'mark', fill: true, keep: 'text', hotOnly: true })]
+            : []),
           ...(n === undefined ? [] : [chip(null, String(n), { hotOnly: true })]),
         );
       else bl?.remove();
-      if (f == null) el.querySelector(':scope > .t-el')?.remove();
+      if (f == null) el.querySelector('.t-el')?.remove();
       else slot(el, 'el').style.setProperty('--f', f * 100 + '%');
     },
     load(el: FileEl, { book, page }, away, resized) {

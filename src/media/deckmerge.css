@@ -1,11 +1,16 @@
 .deck-merge-pop {
-  min-width: var(--pop-md);
   padding: var(--sp-1) var(--sp-3);
 }
 .deck-merge-pop > :first-child {
   color: var(--ink-muted);
   font-size: var(--fs-xs);
   font-weight: 600;
+}
+.deck-merge-pop .dropdown {
+  min-width: 0;
+}
+.deck-merge-pop button.dial-value {
+  padding: 0 var(--sp-2);
 }
 .deck-merge-note {
   display: block;

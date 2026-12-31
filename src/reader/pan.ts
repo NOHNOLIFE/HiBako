@@ -55,7 +55,8 @@ export function hitEdge(view: ReaderView, i: number, axis: Axis, d: number, held
   const area = view.main.getBoundingClientRect();
   const start = axis === 'y' ? Math.max(area.left, image.left) : Math.max(area.top, image.top);
   const end = axis === 'y' ? Math.min(area.right, image.right) : Math.min(area.bottom, image.bottom);
-  limitCue(axis, d, start, end, limit, held);
+  const free = view.local(i)?.axis === axis || (view.single ? view.navigate(-d) >= 0 : view.max > 1);
+  limitCue(axis, d, free, start, end, limit, held);
 }
 
 let glide: { i: number; to: number; frame: number } | null = null;

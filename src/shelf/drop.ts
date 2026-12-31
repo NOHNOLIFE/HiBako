@@ -6,13 +6,9 @@ import type { AddItem } from './addlist.ts';
 import type { SkippedCounter } from '../types/provider.ts';
 import { importAs, importTarget, showImportTarget } from './import.ts';
 import { hasFiles, dragCounter, itemsOfDrop } from './addlist.ts';
-import { extend } from '../core/lang.ts';
 
 let files: FileHost;
 
-extend({
-  dropImages: ['Drop to add images', '松开即可添加散图', 'ドロップして画像を追加', '놓으면 이미지가 추가됩니다'],
-});
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => $(id) as T;
 const drag = dragCounter();
 let onlyImages = false;
@@ -54,10 +50,10 @@ function overlay(show: boolean, dt?: DataTransfer | null): void {
     onlyImages = imagesOnly(dt ?? null);
     byId('dropTarget').hidden = !!into;
     dropOverlay.classList.toggle('images', onlyImages || !!into);
-    dropOverlay.querySelector('.box > .i > use')?.setAttribute('href', onlyImages ? '#i-image-plus' : '#i-folder-plus');
+    dropOverlay.querySelector('.box > .i > use')?.setAttribute('href', onlyImages ? '#i-file-plus' : '#i-folder-plus');
     dropOverlay.querySelector('.src-into')?.remove();
     if (into) byId('dropText').after(into.book());
-    byId('dropText').textContent = into?.text(onlyImages) ?? t(onlyImages ? 'dropImages' : 'dropHere');
+    byId('dropText').textContent = into?.text(onlyImages) ?? t(onlyImages ? 'dropIntoLoose' : 'dropHere');
     dropOverlay.hidden = false;
     if (dropOverlay.showPopover && !dropOverlay.matches(':popover-open'))
       try {

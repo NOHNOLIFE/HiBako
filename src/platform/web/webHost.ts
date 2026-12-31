@@ -123,12 +123,6 @@ export function createFileHost(): FileHost {
         },
       };
     },
-    async saveFile(blob, suggestedName, types) {
-      const target = await host.beginSave(suggestedName, types);
-      if (!target) return false;
-      await target.write(blob);
-      return true;
-    },
     async openFile(types) {
       const pick = fsa().showOpenFilePicker;
       if (pick) {
@@ -367,8 +361,6 @@ function createWindowHost(): WindowHost {
     },
     fullscreen: {
       active: () => !!document.fullscreenElement,
-      toggle: () =>
-        document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(),
       onChange: (fn) => listen('fullscreenchange', fn),
     },
   };
@@ -415,7 +407,6 @@ export function createSystemHost(): SystemHost {
       navigator.mediaSession?.setActionHandler('previoustrack', () => fn(-1));
       navigator.mediaSession?.setActionHandler('nexttrack', () => fn(1));
     },
-    clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
     async quota(): Promise<QuotaInfo | null> {
       if (!navigator.storage?.estimate) return null;
       const { usage, quota } = await navigator.storage.estimate();
@@ -428,7 +419,6 @@ export function createSystemHost(): SystemHost {
       return s.persist().catch(() => false);
     },
     languages: () => navigator.languages || [navigator.language],
-    browserVersion: () => /(?:Chrome|Firefox|Version)\/(\d+)/.exec(navigator.userAgent)?.[1] || null,
     platform: () => platformOf((navigator as Navigator & UaNavigator).userAgentData?.platform),
   };
 }

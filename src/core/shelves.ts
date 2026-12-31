@@ -3,13 +3,12 @@ import type { Book, BookId, NamedShelf, TempShelf } from '../types/model.ts';
 import type { WindowHost } from '../types/platform.ts';
 import type { SessionSchema } from '../types/prefs.ts';
 import type { ShelvesApi, ShelfTarget, ShelfCommand, ShelfResult } from './types.ts';
-export { takeHandoff } from './handoff.ts';
-export type Handoff = import('./handoff.ts').Handoff;
 import { persistFields, requireSaved } from './books.ts';
 import { applyReferenceDelta } from './references.ts';
 import { listStore, editRecord, failure } from './liststore.ts';
 import { cleanNamed, cleanTemps, editShelf, sameIds, without } from './shelfdata.ts';
 import { createTempStore } from './tempstore.ts';
+import { carryLast, keepLast, lastIn } from './listlast.ts';
 
 type ShelvesCtx = Pick<
   Ctx,
@@ -68,6 +67,7 @@ export function install(
   });
 
   const ids = (): readonly BookId[] => (cur ? (named().find((s) => s.id === cur)?.ids ?? []) : temp.get());
+  const listId = (): string => cur ?? temp.id();
   const changed = (): void => {
     idSet = null;
     ctx.emit('shelves');
@@ -153,6 +153,7 @@ export function install(
       }
       return out;
     },
+    last: () => lastIn(listId())?.book ?? null,
     order(list) {
       const pos = new Map(ids().map((id, i) => [id, i])),
         on = list.filter((b) => pos.has(b.id)).sort((a, b) => pos.get(a.id)! - pos.get(b.id)!),
@@ -166,6 +167,7 @@ export function install(
     async openTemp(id) {
       const result = await temp.open(id);
       if (result === null) return null;
+      if (result) carryLast(id, temp.id());
       generation++;
       if (cur === null) changed();
       else use(null);
@@ -179,6 +181,7 @@ export function install(
         updatedAt: Date.now(),
       };
       void store.commit((s) => ({ namedShelves: [...s.namedShelves, p] }));
+      carryLast(from ? temp.id() : listId(), p.id);
       if (!stay) use(p.id);
       return p;
     },
@@ -193,12 +196,15 @@ export function install(
       const s = named().find((x) => x.id === id);
       if (!s) return;
       temp.replace(s.ids, true);
-      if (cur === null) changed();
-      else use(null);
+      carryLast(id, temp.id());
+      if (cur !== null) return use(null);
+      generation++;
+      changed();
     },
     clear: (target = captureTarget()) => commit(target, { kind: 'clear' }),
     ensure: (book) => {
       void edit(captureTarget(), { kind: 'ensure', ids: [book.id] });
+      keepLast(listId(), book.id);
     },
     front: (list) => send('front', list),
     back: (list) => send('back', list),
@@ -224,4 +230,7 @@ export function install(
     flush: () => temp.flush(),
   };
   ctx.shelves = api;
+  ctx.on('select', (book) => {
+    if (book && api.has(book.id)) keepLast(listId(), book.id);
+  });
 }

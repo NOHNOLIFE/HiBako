@@ -1,4 +1,6 @@
 import { storage } from '../core/store.ts';
+import { SWATCH_BYTES, lend, revoke } from '../ui/swatch.ts';
+import type { Swatch } from '../ui/swatch.ts';
 import { convertImage, imageBlob } from './shrink.ts';
 import { origin } from '../core/virtual.ts';
 import type { Book, Page } from '../types/model.ts';
@@ -18,6 +20,7 @@ export interface PageThumbEntry {
   blob: Blob;
   whole: Blob | null;
   wholeUrl?: string;
+  dots?: Swatch;
   w: number;
   h: number;
   stamp: string;
@@ -56,8 +59,9 @@ export async function getThumb(key: string): Promise<ThumbView | null> {
   if (!rec) return null;
   const again = cache.get(key);
   if (again) return again.out;
-  const size = rec.blob?.size ?? 0,
+  const size = (rec.blob?.size ?? 0) + SWATCH_BYTES,
     out: ThumbView = { url: URL.createObjectURL(rec.blob), w: rec.w, h: rec.h };
+  lend(out.url, rec.blob);
   cache.set(key, { out, size });
   thumbBytes += size;
   for (const k of cache.keys()) {
@@ -71,8 +75,8 @@ function dropThumb(key: string, later: boolean): void {
   if (!e) return;
   cache.delete(key);
   thumbBytes -= e.size;
-  if (later) setTimeout(URL.revokeObjectURL, 10000, e.out.url);
-  else URL.revokeObjectURL(e.out.url);
+  if (later) setTimeout(revoke, 10000, e.out.url);
+  else revoke(e.out.url);
 }
 export const thumbCacheSize = (): { count: number; bytes: number; limit: number } => ({
   count: cache.size,
@@ -89,11 +93,6 @@ export async function saveThumb(key: string, { blob, w, h }: { blob: Blob; w: nu
 }
 export function forget(prefix: string): void {
   for (const k of [...cache.keys()]) if (k === prefix || k.startsWith(prefix)) dropThumb(k, false);
-}
-export async function dropThumbs(bookId: string): Promise<void> {
-  forget(bookId + ':');
-  forgetPages(bookId + ':');
-  await storage().thumbs.deletePrefix(bookId + ':');
 }
 
 const PAGE_BYTES = 64 * 1024 * 1024,
@@ -117,7 +116,7 @@ export function pageThumb(key: string): ReadyPageThumbEntry | null {
   if (!e) return null;
   pages.delete(key);
   pages.set(key, e);
-  e.url ??= URL.createObjectURL(e.blob);
+  if (!e.url) lend((e.url = URL.createObjectURL(e.blob)), e.dots ?? e.blob);
   return e as ReadyPageThumbEntry;
 }
 export const hasPageThumb = (key: string): boolean => pages.has(key);
@@ -134,11 +133,11 @@ export function keepPageThumb(
   w: number,
   h: number,
   stamp: string,
-  whole: Blob | null = null,
+  { whole = null, dots }: { whole?: Blob | null; dots?: Swatch } = {},
 ): void {
   dropPage(key);
-  pages.set(key, { blob, whole, w, h, stamp, epoch, url: null });
-  pageBytes += blob.size + (whole?.size ?? 0);
+  pages.set(key, { blob, whole, dots, w, h, stamp, epoch, url: null });
+  pageBytes += blob.size + (whole?.size ?? 0) + SWATCH_BYTES;
   for (const k of pages.keys()) {
     if (pageBytes <= PAGE_BYTES) break;
     dropPage(k);
@@ -148,8 +147,8 @@ export function dropPage(key: string): void {
   const e = pages.get(key);
   if (!e) return;
   pages.delete(key);
-  pageBytes -= e.blob.size + (e.whole?.size ?? 0);
-  for (const url of [e.url, e.wholeUrl]) if (url) setTimeout(URL.revokeObjectURL, 10000, url);
+  pageBytes -= e.blob.size + (e.whole?.size ?? 0) + SWATCH_BYTES;
+  for (const url of [e.url, e.wholeUrl]) if (url) setTimeout(revoke, 10000, url);
 }
 export function forgetPages(prefix: string): void {
   for (const k of [...pages.keys()]) if (k.startsWith(prefix)) dropPage(k);

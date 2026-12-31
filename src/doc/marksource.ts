@@ -4,12 +4,15 @@ import type { ListGroup, ListSource } from '../types/panes.ts';
 import type { RowView } from '../types/prefs.ts';
 import type { DocMarks } from './marks.ts';
 import type { DocView } from './types.ts';
+import type { DocItem } from '../types/doc.ts';
 import { markTarget } from '../core/markcommands.ts';
 import { docMarks, docNear, markAt, markSlack } from '../core/docreader.ts';
 import { shownName } from '../core/model.ts';
+import { pageNumber } from '../core/pageindex.ts';
 import { refKey } from '../core/playlist.ts';
 import { fmt, t } from '../core/locale.ts';
 import { make } from '../ui/dom.ts';
+import { fileLead } from '../reader/filequeue.ts';
 import { itemButton, itemRow, rowText } from '../ui/itemrow.ts';
 import { slot } from '../ui/tilekit.ts';
 import { markPlace } from './marks.ts';
@@ -130,6 +133,13 @@ export function markSources(ctx: Ctx, view: DocView, marker: DocMarks): { one: M
       groups: list,
       empty: () => ({ text: t('smListEmpty') }),
       title: () => t('bookmarks'),
+      lead: fileLead<DocItem, DocGroup>(ctx, {
+        icon: 'doc',
+        open: ({ book, page }) => view.open(book, pageNumber(book, page.name)),
+        items: () => ctx.doc.list.items(),
+        grouped: () => ctx.get('docGrouped'),
+        move: (list, to) => ctx.doc.list.move(list, to),
+      }),
     },
   };
 }

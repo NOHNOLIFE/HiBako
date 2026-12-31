@@ -14,6 +14,7 @@ import { allPages, isLoose, keyOf } from '../core/sources.ts';
 import { fmt, t } from '../core/locale.ts';
 import { emit } from '../core/events.ts';
 import { books, pull, background } from '../core/books.ts';
+import { fullOf } from '../core/virtual.ts';
 import { accessTarget, expired, lostSources, probeAll } from '../core/status.ts';
 import { safe, say, sayKey } from '../ui/dom.ts';
 import { current, here } from '../reader/session.ts';
@@ -244,7 +245,7 @@ export function packBroken(src: Source): void {
 }
 let refreshing: Promise<void> | null = null;
 function busy(on: boolean): void {
-  for (const el of document.querySelectorAll<HTMLButtonElement>('[data-act="refresh"]')) {
+  for (const el of document.querySelectorAll<HTMLButtonElement>('[data-act^="refresh"]')) {
     el.classList.toggle('busy', on);
     el.disabled = on;
   }
@@ -255,7 +256,7 @@ export async function recheck(list: Book[]): Promise<void> {
   ctx.redrawShelf();
   if (r?.changed || r?.updated) emit('books');
 }
-export async function refreshAll(manual: boolean): Promise<void> {
+export async function refreshAll(manual: boolean, only?: Book): Promise<void> {
   if (!manual && !(await ctx.disk.check())) return;
   if (refreshing) return refreshing;
   refreshing = (async () => {
@@ -280,17 +281,22 @@ export async function refreshAll(manual: boolean): Promise<void> {
       await new Promise<void>((ok) => (ric ? ric(() => ok(), { timeout: 2000 }) : setTimeout(ok, 300)));
       if (!(await ctx.disk.check())) return;
     }
-    const list = [...books.values()].filter((b) => b !== first);
-    if (manual && first) list.unshift(first);
+    const list = only?.virtual
+      ? [...new Set(fullOf(only).map((p) => books.get(p.ref.book)))].filter((b) => !!b)
+      : only
+        ? [only]
+        : [...books.values()].filter((b) => b !== first);
+    if (manual && first && !only) list.unshift(first);
     const r = await sync(list, manual);
     if (!r) return;
-    ctx.disk.done();
+    if (!only) ctx.disk.done();
     ctx.redrawShelf();
     emit('books');
     if (!manual) return;
     const parts: string[] = [],
       partial = list.filter(lostSources).length;
-    if (r.updated) parts.push(fmt('updatedN', { n: r.updated }));
+    if (only && !only.virtual && (r.added || r.removed)) parts.push(fmt('pagesChanged', { a: r.added, r: r.removed }));
+    else if (r.updated) parts.push(fmt('updatedN', { n: r.updated }));
     if (partial) parts.push(fmt('partialN', { n: partial }));
     if (r.incomplete) parts.push(t('refreshIncomplete'));
     if (parts.length) say(parts.join(' · '));
@@ -304,6 +310,10 @@ export async function refreshAll(manual: boolean): Promise<void> {
 export function install(c: Ctx): void {
   ctx = c;
   ctx.actions.refresh = () => refreshAll(true);
+  ctx.actions.refreshBook = async () => {
+    const book = curBook();
+    if (book) await refreshAll(true, book);
+  };
   toggle(ctx, { id: 'autoCheck', group: 'general', label: 'autoCheck', more: 'autoCheckHint' });
   ctx.on('checkAll', (more) =>
     refreshAll(false)

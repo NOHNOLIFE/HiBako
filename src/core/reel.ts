@@ -34,7 +34,7 @@ export function spot(u: number, { unit, rows, open }: ReelShape): ReelSpot {
         (1 - pull * bend(flat / span)) * tail * (1 - Math.exp(-over / tail))),
     scale: 1 - shrink * bend(k),
     opacity: clamp((open ? 3.2 : reachOf(rows) - 0.4) - a / unit, 0, 1),
-    dim: 0.75 * (1 - Math.exp((open ? -0.35 : -0.13) * k * k)),
+    dim: 0.75 * (1 - Math.exp(-0.13 * k * k)),
     caption: clamp(1.6 - (a / unit) * 2.6, 0, 1),
   };
 }

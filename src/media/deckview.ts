@@ -10,7 +10,7 @@ import type { PinParts, SideWidths } from '../core/deck.ts';
 import { edgesChanged, registerEdge, sideMin } from '../ui/edgepins.ts';
 import { cycle as makeCycle } from '../ui/cycle.ts';
 import { make, icon, iconButton, setIcon, setLabel, say } from '../ui/dom.ts';
-import { cueKey, rateDial, subtitleKey, volume } from './rows.ts';
+import { cueKey, rateDial, subtitleKey, volumeDial } from './rows.ts';
 import { fileCard } from '../reader/filecard.ts';
 import { deckAudio } from './deckaudio.ts';
 import { markKit, trackBar } from './trackbar.ts';
@@ -71,10 +71,11 @@ interface DeckViewInternal {
 const SCOPE_ICON: Record<PlayScope, string> = { file: 'loop-file', list: 'loop-book', books: 'loop-books' };
 const SCOPE_SHORT: Record<PlayScope, string> = { file: 'cbLoopFile', list: 'deckScopeList', books: 'cbLoopBooks' };
 const ORDER = [
-  ...['rate', 'bookmark', '|', 'scope', 'merge', 'cues', 'volume'],
-  ...['|', 'subs', 'section', 'cover', 'locate', 'origin'],
+  ...['rate', 'scope', 'merge', '|', 'volume'],
+  ...['cues', 'section', 'bookmark'],
+  ...['|', 'subs', 'cover', 'copy', 'locate', 'origin'],
 ];
-const COLLAPSE = ['volume', 'merge', 'cues', 'scope', 'bookmark', 'rate'];
+const COLLAPSE = ['merge', 'cues', 'scope', 'volume', 'section', 'bookmark', 'rate'];
 const BAR_PIN = 'deckBarPin',
   LIST_PIN = 'deckListPin',
   LEFT_PIN = 'deckMarksPin',
@@ -141,8 +142,9 @@ export function install(ctx: Ctx): (box: HTMLElement, resize: boolean) => DeckVi
       },
       after: () => later(),
     });
-    const play = btn('play', 'play', 'mvPlay', () => (tp() ? Q().toggle() : Q().start()), 'tb-play cb-round run');
+    const play = btn('play', 'play', 'mvPlay', () => (tp() ? Q().toggle() : Q().start()), 'cb-round');
     const rate = rateDial(ctx),
+      sound = volumeDial(ctx.media),
       subs = subtitleKey(ctx.media.subs, tp),
       cues = cueKey(ctx.media.subs, tp);
     let pins: PinParts = pinParts(ctx.get(BAR_PIN), ctx.get(LIST_PIN), ctx.get(LEFT_PIN));
@@ -165,8 +167,10 @@ export function install(ctx: Ctx): (box: HTMLElement, resize: boolean) => DeckVi
         { id: 'scope', el: scopeCycle.button, pop: scopeCycle.pop },
         { id: 'merge', el: mg.button, pop: mg.pop },
         { id: 'rate', el: rate.button, pop: rate.pop },
-        { id: 'cues', el: cues.button, sync: cues.sync },
-        { id: 'bookmark', el: kit.buttons.bookmark },
+        { id: 'volume', el: sound.button, pop: sound.pop },
+        { id: 'cues', el: cues.button, sync: cues.sync, mid: true },
+        { id: 'bookmark', el: kit.buttons.bookmark, mid: true },
+        { id: 'section', el: kit.buttons.section, mid: true },
       ],
       {
         ctx,
@@ -183,25 +187,12 @@ export function install(ctx: Ctx): (box: HTMLElement, resize: boolean) => DeckVi
     shell.mount(play, B.prev, B.next);
     shell.seek.append(bar.seek.bar);
     shell.info.append(bar.time.box);
-    const sound = volume(ctx.media, hud),
-      volumeRow = sound.row(),
-      file = fileCard(ctx, { file: tp, player: tp }, tools);
+    const file = fileCard(ctx, { file: tp, player: tp }, tools);
     tools.add({ id: 'subs', el: subs.button, sync: subs.sync, tier: 2 });
-    tools.add({ id: 'section', el: kit.buttons.section, tier: 2 });
     tools.add({ id: 'cover', ...file.cover, tier: 2 });
+    tools.add({ id: 'copy', ...file.copy, tier: 2 });
     tools.add({ id: 'locate', ...file.locate, tier: 2 });
     tools.add({ id: 'origin', el: kit.buttons.origin, tier: 2 });
-    volumeRow.el.dataset.id = 'volume';
-    tools.add({ id: 'volume', el: volumeRow.el, wide: true, sync: volumeRow.sync });
-    volumeRow.el.addEventListener(
-      'wheel',
-      (e) => {
-        if (!e.deltaY || e.ctrlKey) return;
-        e.preventDefault();
-        sound.nudge(e.deltaY < 0 ? 1 : -1);
-      },
-      { passive: false },
-    );
     tools.arrange(ORDER);
     tools.setCollapse(COLLAPSE);
     const syncRows = (): void => {
@@ -367,7 +358,7 @@ export function install(ctx: Ctx): (box: HTMLElement, resize: boolean) => DeckVi
       (e) => {
         if (!e.deltaY || e.ctrlKey || (e.target instanceof Element && e.target.closest('[popover],dialog'))) return;
         e.preventDefault();
-        sound.nudge(e.deltaY < 0 ? 1 : -1);
+        M().stepVolume(e.deltaY < 0 ? 1 : -1, hud);
       },
       { passive: false },
     );
@@ -469,7 +460,7 @@ export function install(ctx: Ctx): (box: HTMLElement, resize: boolean) => DeckVi
           if (b.dataset.label) setKey(b, b.dataset.label);
       scopeCycle.sync();
       rate.sync();
-      volumeRow.sync();
+      sound.sync();
       mg.refresh();
       root.setAttribute('aria-label', t('deckPanel'));
       dock.setAttribute('aria-label', t('controlBar'));
@@ -482,10 +473,7 @@ export function install(ctx: Ctx): (box: HTMLElement, resize: boolean) => DeckVi
           states();
           return progress();
         }
-        if (key === 'volume') {
-          volumeRow.sync();
-          return syncRows();
-        }
+        if (key === 'volume') return sound.sync();
         if (key === 'merge') {
           mg.refresh();
           syncRows();
@@ -531,6 +519,7 @@ export function install(ctx: Ctx): (box: HTMLElement, resize: boolean) => DeckVi
         deckkeys.destroy();
         subs.destroy();
         rate.hide();
+        sound.hide();
         scopeCycle.hide();
         mg.destroy();
         unsurface();

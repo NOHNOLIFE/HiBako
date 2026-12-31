@@ -91,15 +91,21 @@ export function install(ctx: Ctx, S: ShelfState): void {
     close: (refocus) => close(refocus),
   };
   function plan(b: Book, ex: boolean, lost: number): Array<BulkItem | null> {
-    const virtual = ctx.virtual.is(b);
+    const virtual = ctx.virtual.is(b),
+      on = ctx.shelves.has(b.id);
     return [
       (ex || lost) && !virtual
         ? { id: 'restore', icon: 'link', label: t('restore'), run: () => S.restoreOne(live(b)) }
         : { id: 'tag', icon: 'tag', label: t('editTags'), run: () => S.editTags([live(b)]) },
       ex && !virtual && S.view === 'expired'
         ? null
-        : S.view === 'shelf'
-          ? { id: 'place', icon: 'shelf-off', label: t('offShelf'), run: () => S.unshelve([live(b)]) }
+        : on || S.view === 'shelf'
+          ? {
+              id: 'place',
+              ...(S.view === 'shelf' ? { icon: 'shelf-off' } : { icon: 'library', pressed: true }),
+              label: t('offShelf'),
+              run: () => S.unshelve([live(b)]),
+            }
           : { id: 'place', icon: 'library', label: t('toShelf'), run: () => S.shelve([live(b)]) },
       { id: 'rate', icon: 'star', label: t('rate'), run: () => S.openRate([live(b)], at.anchor()) },
     ];
@@ -258,7 +264,9 @@ export function install(ctx: Ctx, S: ShelfState): void {
         gap.setAttribute('aria-hidden', 'true');
         return tools.append(gap);
       }
-      tools.append(x.id === 'rate' ? S.rateButton(b) : button(x.icon, x.label, () => x.run(at)));
+      const el = x.id === 'rate' ? S.rateButton(b) : button(x.icon, x.label, () => x.run(at));
+      if (x.pressed) el.setAttribute('aria-pressed', 'true');
+      tools.append(el);
     });
     const more = button('more', t('more'), () => {}, 'more');
     pop.attach(more);
@@ -283,5 +291,5 @@ export function install(ctx: Ctx, S: ShelfState): void {
   S.addToDocs = addToDocs;
   S.closeMenu = () => close(false);
   S.actionKey = (b, ex, lost) =>
-    [ex ? 'x' : lost ? 'l' : 'ok', S.view, ctx.lang, ctx.virtual.is(b), S.tier()].join('|');
+    [ex ? 'x' : lost ? 'l' : 'ok', S.view, ctx.shelves.has(b.id), ctx.lang, ctx.virtual.is(b), S.tier()].join('|');
 }

@@ -102,7 +102,7 @@ export function createView(callbacks: SessionHooks): Reader {
         if (!hudFrame)
           hudFrame = requestAnimationFrame(() => {
             hudFrame = 0;
-            hooks.updateProgress(!ctx.transport?.running);
+            hooks.updateProgress(!ctx?.transport?.running);
           });
       },
       measured() {

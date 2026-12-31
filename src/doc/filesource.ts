@@ -8,6 +8,7 @@ import type { DocView } from './types.ts';
 import { DOC_EXTS, toggleExt } from '../core/doclist.ts';
 import { MODES } from '../core/viewmode.ts';
 import { fmt, t } from '../core/locale.ts';
+import { lastIn } from '../core/listlast.ts';
 import { fileQueue, queueInfo } from '../reader/filequeue.ts';
 import { icon, iconButton, make, pickCheck, setLabel } from '../ui/dom.ts';
 import { listSwitch } from '../ui/listswitch.ts';
@@ -166,8 +167,16 @@ export function docSource(ctx: Ctx, view: DocView, filtered: () => void): DocSou
 
   function follow(): void {
     const { book, page } = view,
-      first = docs().firstMatch() ?? docs().items()[0];
-    if (first && !(book && page && docs().index(book, page) >= 0)) open(first);
+      id = docs().source(),
+      last = id && lastIn(id);
+    if (book && page && docs().index(book, page) >= 0) return;
+    const to =
+      (last &&
+        docs()
+          .items()
+          .find((it) => it.book.id === last.book && it.page.name === last.page && filter().passes(it))) ||
+      (docs().firstMatch() ?? docs().items()[0]);
+    if (to) open(to);
   }
   const switching = (): ListSwitchApi => {
     const api = docs();

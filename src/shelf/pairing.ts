@@ -6,7 +6,7 @@ import { scan } from '../core/scan.ts';
 import { fileIn, fsOf } from '../core/handles.ts';
 import { newBook, folderSource } from '../core/normalize.ts';
 import { allPages, keyOf, isLoose, isWhole, down, makePage } from '../core/sources.ts';
-import { norm, coverName, planGrade, assign, overlap, digest, isMedia as mediaName } from '../core/match.ts';
+import { norm, coverName, pathTail, planGrade, assign, overlap, digest, isMedia as mediaName } from '../core/match.ts';
 import { idle } from '../core/async.ts';
 import { books, background } from '../core/books.ts';
 import { expired } from '../core/status.ts';
@@ -67,7 +67,8 @@ export async function matchPair(slot: RestoreSlot, cand: Candidate, signal?: Abo
     }
   }
   signal?.throwIfAborted();
-  return { book, source, merged, cand, ...plan.finish(cand.sizes) };
+  const near = pathTail(merged ? source.path : book.path, cand.path);
+  return { book, source, merged, cand, near, ...plan.finish(cand.sizes) };
 }
 export function slotsOf(b: Book, want?: ((title: string | null) => boolean) | null, all = false): RestoreSlot[] {
   if (isLoose(b)) return [];

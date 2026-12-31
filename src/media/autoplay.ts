@@ -115,6 +115,6 @@ export function install(ctx: Ctx, S: MediaState): void {
     S.after({ type: 'book' });
   });
 
-  ctx.prefs.runtime('autoplay', false);
+  ctx.prefs.runtime('autoplay', true);
   S.autoplayOn = allowed;
 }

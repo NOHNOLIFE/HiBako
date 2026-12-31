@@ -183,7 +183,7 @@ export function fade(el: FadeElement, show: boolean): void {
   if (show) {
     el.fadeTok = (el.fadeTok ?? 0) + 1;
     clearTimeout(el.fadeTimer);
-    el.classList.remove('leaving', 'seated', 'peek');
+    el.classList.remove('leaving', 'seated');
     el.hidden = false;
     return;
   }
@@ -212,8 +212,7 @@ export function leavePopover(el: HTMLElement): void {
     if (el.matches(':popover-open')) el.hidePopover();
   });
 }
-export const showing = (el: HTMLElement): boolean =>
-  !el.hidden && !el.classList.contains('leaving') && !el.classList.contains('peek');
+export const showing = (el: HTMLElement): boolean => !el.hidden && !el.classList.contains('leaving');
 export const floating = (el: HTMLElement): boolean => showing(el) && !el.classList.contains('seated');
 export async function copy(value: string): Promise<void> {
   await navigator.clipboard.writeText(value);

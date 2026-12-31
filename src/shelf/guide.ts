@@ -5,10 +5,10 @@ import { $, icon, localizeTree, make, safe } from '../ui/dom.ts';
 
 extend({
   gdHow: [
-    'Drag a folder into this window and let go to start reading',
-    '把文件夹拖拽到窗口内然后松手，即可开始阅读',
-    'フォルダーをこのウィンドウにドラッグして離すと、すぐに読めます',
-    '폴더를 이 창으로 끌어와 놓으면 바로 읽을 수 있습니다',
+    'Drop in a folder to start right away',
+    '拖入文件夹立即开始',
+    'フォルダーをドロップしてすぐに開始',
+    '폴더를 끌어다 놓으면 바로 시작',
   ],
   gdFolder: ['Folder', '文件夹', 'フォルダー', '폴더'],
   gdFolderSub: ['One folder, one book', '一个就是一本', '1 つで 1 冊', '하나가 한 권'],
@@ -50,7 +50,7 @@ const SLOTS = [
     '<small>ZIP · CBZ</small>',
   ),
   slot(
-    'image-plus',
+    'file-plus',
     '<circle cx="52" cy="34" r="13"/><path d="M0 100Q26 74 54 96T104 82V139H0Z"/><path d="M0 118Q34 104 62 116T104 108V139H0Z"/>',
     ['film', 'music'],
     svgs(['photo', 'film', 'music']),
@@ -58,7 +58,7 @@ const SLOTS = [
     '<small data-t="gdFilesSub"></small>',
   ),
 ].join('');
-const HTML = `<div class="g-body"><div class="g-zone"><p class="g-how" data-t="gdHow"></p><div class="g-slots">${SLOTS}</div></div><div class="g-side"><p class="g-say">${svg('lock')}<span data-t="featLocal"></span></p><p id="needChrome" data-t="needChrome" hidden></p><div id="install" hidden><p class="g-ready" role="status">${svg('check')}<span></span></p></div></div></div>`;
+const HTML = `<div class="g-body"><div class="g-zone"><div class="g-slots">${SLOTS}</div></div><div class="g-side"><p class="g-say">${svg('lock')}<span data-t="featLocal"></span></p><p class="g-how" data-t="gdHow"></p><p id="needChrome" data-t="needChrome" hidden></p><div id="install" hidden><p class="g-ready" role="status">${svg('check')}<span></span></p></div></div></div>`;
 const FOX = '<img src="./icons/icon.svg" alt="">';
 const CTA = `<span class="g-fox" aria-hidden="true">${FOX}${FOX}</span><button type="button" class="g-install"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14.5V18q0 2 2 2h12q2 0 2-2v-3.5"/><path class="g-arrow" d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5"/></svg><span><b data-t="installApp"></b><small data-t="installSub"></small></span></button>`;
 

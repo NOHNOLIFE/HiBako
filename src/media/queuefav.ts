@@ -23,6 +23,7 @@ import type { RunCommand } from '../core/playlist.ts';
 import { say } from '../ui/dom.ts';
 import { listName } from '../ui/listswitch.ts';
 import { createTempStore } from '../core/tempstore.ts';
+import { carryLast, lastIn } from '../core/listlast.ts';
 
 extend({
   qFavGone: [
@@ -47,7 +48,7 @@ export interface FavoritesEnv {
   indexOf(book: Book, name: PageName): number;
   playable(page: Page | null | undefined): boolean;
   oks(items?: readonly QueueEntry[]): boolean[];
-  go(k: number, play: boolean): unknown;
+  go(k: number, play: boolean, resume?: boolean): unknown;
   emit(key: QueueEventKey): void;
   keyOf(e: QueueEntry): string;
   hasTrackIn(items: readonly QueueEntry[]): boolean;
@@ -55,6 +56,7 @@ export interface FavoritesEnv {
 }
 export interface Favorites {
   api: QueueFavoritesApi;
+  listId(): string;
   edit(op: RunCommand): boolean;
   refresh(): void;
   replaceTemp(items: readonly QueueEntry[]): void;
@@ -156,7 +158,8 @@ export function favorites(
     if (next.length !== old.length || next.some((e, i) => e.book !== old[i].book || e.name !== old[i].name))
       replace(next);
   }
-  const source = () => generation + ':' + (cur ?? temp.id());
+  const listId = () => cur ?? temp.id(),
+    source = () => generation + ':' + listId();
   function change(fn: ReturnType<typeof favoriteEdit>, optimistic = true) {
     return store.commit((s) => {
       const playlists = fn(s.playlists);
@@ -201,8 +204,11 @@ export function favorites(
     emit('favorites');
     if (runsCount(runs) && !liveCount(runs)) say(ctx.t('qFavGone'));
     if (play && list.length && !hasTrackIn(list)) {
-      const k = oks(list).indexOf(true);
-      if (k >= 0) go(k, true);
+      const ok = oks(list),
+        last = lastIn(listId()),
+        k = last ? list.findIndex((e) => e.book.id === last.book && e.name === last.page) : -1;
+      if (ok[k]) go(k, true, true);
+      else if (ok.includes(true)) go(ok.indexOf(true), true);
     }
   }
   function use(id: string | null, play = false): boolean {
@@ -222,7 +228,6 @@ export function favorites(
     named: sets,
     temp: () => temp.get(),
     history: () => temp.history(),
-    busyIds: () => temp.busyIds(),
     defaultName: (runs) => nameFor(runs ?? temp.get(), sets()),
     save(name, from, stay = false) {
       const runs = cloneRuns(from ?? currentRuns()),
@@ -238,6 +243,7 @@ export function favorites(
       quiet = !stay;
       void store.commit((s) => ({ playlists: [...s.playlists, created] }));
       quiet = false;
+      carryLast(from ? temp.id() : listId(), created.id);
       if (!stay) use(created.id);
       return { ...created, count: favoriteCount(created) };
     },
@@ -250,6 +256,7 @@ export function favorites(
     async openTemp(id, play = false) {
       const forked = await temp.open(id);
       if (forked === null) return null;
+      if (forked) carryLast(id, temp.id());
       generation++;
       cur = null;
       put('playlist', null);
@@ -260,6 +267,7 @@ export function favorites(
       const f = sets().find((x) => x.id === id);
       if (!f) return false;
       temp.replace(f.runs, true);
+      carryLast(id, temp.id());
       return use(null);
     },
     async clearNamed(id, expected) {
@@ -299,6 +307,7 @@ export function favorites(
   };
   return {
     api,
+    listId,
     edit,
     refresh,
     replaceTemp(list) {

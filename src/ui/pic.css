@@ -5,7 +5,7 @@
 }
 :where(.pic) {
   --off: max(var(--pic-ar) / var(--box-ar, 0.75), var(--box-ar, 0.75) / var(--pic-ar));
-  --near: clamp(0, (1.18 - var(--off)) * 9999, 1);
+  --near: clamp(0, (1.25 - var(--off)) * 9999, 1);
   position: relative;
   overflow: hidden;
   background: var(--page-bg);
@@ -25,6 +25,34 @@
     object-fit: cover;
   }
 }
+.pic > .pic-fill {
+  --x: calc(50% - min(1, var(--pic-ar) / var(--box-ar, 0.75)) * 50%);
+  --y: calc(50% - min(1, var(--box-ar, 0.75) / var(--pic-ar)) * 50%);
+  --l: calc(var(--x) + min(1px, var(--x)));
+  --t: calc(var(--y) + min(1px, var(--y)));
+  --r: calc(100% - var(--l));
+  --b: calc(100% - var(--t));
+  display: none;
+  object-fit: cover;
+  clip-path: polygon(
+    evenodd,
+    0 0,
+    100% 0,
+    100% 100%,
+    0 100%,
+    0 0,
+    var(--l) var(--t),
+    var(--r) var(--t),
+    var(--r) var(--b),
+    var(--l) var(--b),
+    var(--l) var(--t)
+  );
+}
+@container style(--fit: contain) and (not style(--near: 1)) {
+  .pic > .pic-fill {
+    display: block;
+  }
+}
 .pic[data-long] {
   --fit: cover;
   --pos: 0 0;
@@ -41,41 +69,5 @@
   --pos: center;
 }
 .has-pic > .pic-ph {
-  display: none;
-}
-
-.pic-ph {
-  position: absolute;
-  inset: 0;
-  background: center / var(--fit, cover) no-repeat;
-  pointer-events: none;
-}
-[data-ph='book'] > .pic-ph {
-  background-image: url('./art/book.svg');
-}
-[data-ph='audio'] > .pic-ph {
-  background-image: url('./art/audio.svg');
-}
-[data-ph='video'] > .pic-ph {
-  background-image: url('./art/video.svg');
-}
-[data-ph='pdf'] > .pic-ph {
-  background-image: url('./art/pdf.svg');
-}
-[data-ph='txt'] > .pic-ph {
-  background-image: url('./art/txt.svg');
-}
-[data-ph='md'] > .pic-ph {
-  background-image: url('./art/md.svg');
-}
-[data-ph='mark'] > .pic-ph {
-  background: url('./art/mark.svg') center / contain no-repeat #22272e;
-}
-[data-ph='bad'] > .pic-ph {
-  background:
-    url('./art/bad.svg') center / contain no-repeat,
-    #22272e;
-}
-:is([data-ph='pdf'], [data-ph='txt'], [data-ph='md']):not(.has-pic) ~ .t-br > .t-type {
   display: none;
 }

@@ -2,20 +2,24 @@
   --li-gx: var(--sp-2);
   --li-gy: var(--sp-1);
   --li-px: var(--sp-3);
-  --li-bg: color-mix(in srgb, var(--hover) 50%, transparent);
-  --head-gap: var(--sp-2);
+  --li-r: var(--r-grp);
+  --li-bg: var(--surf-card);
+  --li-hot: rgb(148 170 178 / 18%);
   position: relative;
 }
 .il.tile-inset {
-  --li-gx: var(--sp-1);
+  --li-gx: 0px;
   --li-gy: 1px;
-  --li-px: var(--sp-2);
+  --li-px: calc(var(--side-pad) - var(--sp-0));
   --li-bg: transparent;
-  --head-gap: var(--sp-1);
+  --li-hot: var(--hover);
 }
 .il:is([data-view='mix'], [data-view='text']) {
   max-width: var(--bar-w);
   margin-inline: auto;
+}
+.bleed > .il:not(.il-seam) {
+  margin-left: calc(-1 * var(--li-px));
 }
 .il > * {
   position: absolute;
@@ -23,75 +27,211 @@
 .il .tile {
   cursor: pointer;
 }
-.tile-inset .tile > .t-bk::before {
+.is-lens {
+  touch-action: pan-y pinch-zoom;
+}
+#books.is-lens,
+.is-lens > .ov-list {
+  padding: 0;
+}
+#books.is-lens {
+  overflow-x: hidden;
+}
+.ov-scroll.is-lens::before,
+.ov-scroll.is-lens::after {
+  display: none;
+}
+.is-lens .il {
+  position: sticky;
+  top: 0;
+  box-sizing: border-box;
+  --lens-t: calc(max(0px, var(--top) + var(--edge-hot-t) - var(--tpin-y)) + var(--sp-3));
+  --lens-b: max(var(--sp-2), calc(var(--edge-hot-b) - var(--cbpin)));
+  padding-block: var(--lens-t) var(--lens-b);
+}
+.is-lens .tile {
+  --t-drop: none;
+  contain: layout size;
+  transform-origin: 0 0;
+}
+.is-lens .tile > :is(.t-bk, .pick) {
+  border-radius: var(--t-r);
+}
+.is-lens [data-edge='crop'] .tile > .t-bk > :is(img, canvas, .pic-ph) {
+  inset: 0 auto 0 calc(50% - var(--lens-w) / 2);
+  width: var(--lens-w);
+}
+.is-lens .tile:is(:not(.is-hot), .at-top) > .t-ui > :is(.t-bl, .t-br, .t-nm, .t-long) {
+  display: none;
+}
+.is-lens .tile:is(:not(.is-hot), .at-top) > .t-bk::after {
+  opacity: 0;
+}
+.il-shade {
+  z-index: 1;
+  inset: 0 auto 0 0;
+  width: 200%;
+  pointer-events: none;
+  will-change: transform;
+}
+.is-lens [data-edge='crop'] > .il-shade {
+  inset-block: var(--lens-t) var(--lens-b);
+}
+.il-shade::before,
+.il-shade::after {
+  --veil: color-mix(in srgb, var(--black) var(--dim), transparent);
+  --veil-to: 90deg;
+  --veil-from: 40%;
+  --veil-end: 90%;
   content: '';
   position: absolute;
-  z-index: 1;
-  inset: 0;
-  border: solid var(--shade-hi);
-  border-width: 0 1px 1px 0;
-  pointer-events: none;
+  inset: 0 50% 0 0;
 }
+.il-shade::after {
+  --veil-to: 270deg;
+  inset: 0 0 0 50%;
+}
+.is-lens .drag-line {
+  min-width: 4px;
+  min-height: 4px;
+}
+.is-lens .tile.is-hot {
+  z-index: 2;
+}
+.is-lens .il > :is(.il-head, .il-mask) {
+  z-index: 3;
+}
+
 .il {
   --fit: contain;
 }
-.il[data-view='fill'],
+.il:is([data-view='fill'], [data-view='masonry']),
 .li-pic {
   --fit: cover;
 }
 
 .il-head {
+  z-index: 4;
   display: flex;
   align-items: flex-end;
-  gap: var(--sp-1);
-  box-sizing: border-box;
-  padding: 0 var(--sp-1) calc(var(--head-gap) + var(--sp-1));
-  color: var(--ink-muted);
+  pointer-events: none;
+}
+.il-star {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  padding: var(--sp-1);
+  border: 0;
+  background: none;
+  color: var(--text);
   font-size: var(--fs-sm);
+  font-weight: 400;
   line-height: 16px;
+  cursor: grab;
+  pointer-events: auto;
 }
-.il-head::after {
-  content: '';
+.il-star:not(:disabled):is(:hover, :active) {
+  background: none;
+  transform: none;
+}
+.il-star > .i:first-child {
+  width: var(--ico-xs);
+  height: var(--ico-xs);
+  opacity: 0.65;
+  filter: drop-shadow(0 0 1px var(--shade));
+  transition:
+    transform var(--dur) var(--ease),
+    opacity var(--dur-fast);
+}
+:is(.is-near, .current) > .il-star > .i:first-child {
+  opacity: 1;
+}
+.is-on > .il-star > .i:first-child {
+  opacity: 1;
+  transform: scale(1.5) rotate(90deg);
+}
+.current > .il-star > :is(.i, strong) {
+  color: var(--accent);
+}
+.is-picked > .il-star > .i:first-child {
+  color: var(--pick);
+  opacity: 1;
+}
+.il-seam .il-star {
   position: absolute;
-  inset: auto 0 var(--head-gap);
-  height: 1px;
-  background: var(--line2);
+  top: calc(var(--seam) / -2);
+  left: calc(var(--seam) / -2);
+  padding: var(--sp-2);
+  translate: -50% -50%;
 }
-.il:is([data-view='mix'], [data-view='text']):not(.multi) .il-head {
-  padding-inline: calc(var(--li-gx) + var(--li-px));
+.il-seam .is-on > .il-star > .i {
+  transform: scale(2.2) rotate(90deg);
 }
-.il-head strong {
+.il-seam .at-edge > .il-star {
+  left: max(-2px, var(--seam) / -2);
+}
+.il-seam .at-edge.is-on > .il-star > .i {
+  translate: var(--sp-2) 0;
+}
+.il:not(.il-seam) > .il-head {
+  padding: 0 var(--li-px) var(--sp-0) calc(var(--li-gx) + var(--sp-1));
+}
+.il-star strong {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text);
   font-weight: 600;
 }
-.multi .il-head {
-  padding-left: calc(var(--t-tick) + var(--sp-2));
-}
-.il-head > .t-tick {
-  top: auto;
-  bottom: 4px;
-  left: 2px;
-  --t-tick: 16px;
-}
-.il-head.current strong {
-  color: var(--accent);
-}
-.il-head .count {
+.il-star .count {
   flex: none;
   padding: 0;
   background: none;
   color: var(--ink-muted);
   font-size: var(--fs-xs);
-  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.il-head > .virt-mark > .i {
+.il-star > .virt-mark > .i {
   width: var(--ico-sm);
   height: var(--ico-sm);
+}
+.il-head > .t-tick,
+.il-head.t-tn::before {
+  content: none;
+  display: none;
+}
+@media (pointer: coarse) {
+  .il-star {
+    padding: var(--sp-2);
+  }
+  .il-seam .il-star {
+    padding: var(--sp-3);
+  }
+}
+.il-mask {
+  z-index: 3;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  fill: color-mix(in srgb, var(--accent) 52%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast);
+}
+.il-mask.on {
+  opacity: 1;
+}
+.il-seam {
+  --star-r: var(--sp-3);
+}
+.sm-list.bleed {
+  margin-left: 0;
+  padding-left: var(--side-pad);
 }
 
 .li {
@@ -103,7 +243,7 @@
   overflow: hidden;
   border: solid transparent;
   border-width: var(--li-gy) var(--li-gx);
-  border-radius: calc(var(--li-gx) + 7px) / calc(var(--li-gy) + 7px);
+  border-radius: calc(var(--li-gx) + var(--li-r)) / calc(var(--li-gy) + var(--li-r));
   background-color: var(--li-bg);
   background-clip: padding-box;
   color: var(--ink-2);
@@ -111,7 +251,7 @@
   cursor: pointer;
 }
 .li.is-hot {
-  background-color: var(--hover);
+  background-color: var(--li-hot);
   color: var(--text);
 }
 .li.is-picked {
@@ -139,7 +279,7 @@
 .li.is-cur::after {
   content: '';
   position: absolute;
-  inset: 8px auto 8px 3px;
+  inset: 8px auto 8px 0;
   width: 3px;
   border-radius: 2px;
   background: var(--accent);
@@ -155,6 +295,12 @@
 }
 .li.is-cur > .i {
   color: var(--accent);
+}
+.il:not(.tile-inset) > .li-mix {
+  padding-left: var(--sp-1);
+}
+.il:not(.tile-inset) .li-pic {
+  height: calc(100% - 2 * var(--sp-1));
 }
 .li-pic {
   position: relative;
@@ -192,9 +338,16 @@
   flex: 0 1 auto;
   max-width: 45%;
 }
+:is(.li, .xc) > .t-tr {
+  right: var(--sp-1);
+  padding: var(--sp-0);
+  border: 1px solid var(--surf-line);
+  border-radius: var(--r-btn);
+  background: var(--surf-hi);
+  box-shadow: 0 2px 8px var(--shade);
+}
 .li > .t-tr {
   top: 50%;
-  right: var(--sp-1);
   translate: 0 -50%;
 }
 .li > .bm-edit {
@@ -208,16 +361,9 @@
 [data-size='roomy'] .li-sub {
   font-size: var(--fs-sm);
 }
-[data-size='roomy'] .il-head {
-  color: var(--text);
-  font-size: var(--fs-md);
-  line-height: 22px;
-}
-[data-size='roomy'] .il-head strong {
+[data-size='roomy'] .il-star {
   font-size: var(--fs-lg);
-}
-[data-size='roomy'] .il-head::after {
-  height: 2px;
+  line-height: 22px;
 }
 
 .xc {
@@ -245,12 +391,12 @@
   padding-block: var(--sp-1);
   border: solid transparent;
   border-width: var(--li-gy) var(--li-gx);
-  border-radius: calc(var(--li-gx) + 7px) / calc(var(--li-gy) + 7px);
+  border-radius: calc(var(--li-gx) + var(--li-r)) / calc(var(--li-gy) + var(--li-r));
   background-color: var(--li-bg);
   background-clip: padding-box;
 }
 .xc.is-hot {
-  background-color: var(--hover);
+  background-color: var(--li-hot);
 }
 .xc.is-cur {
   background-color: var(--accent-soft);

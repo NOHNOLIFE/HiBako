@@ -4,7 +4,7 @@ import type { MarkItem } from '../marks/types.ts';
 import { extend } from '../core/lang.ts';
 import { t } from '../core/locale.ts';
 import { isLong } from '../core/imagecrop.ts';
-import { pageKind, shownName } from '../core/model.ts';
+import { leftOf, pageKind, shownName } from '../core/model.ts';
 import { fileChip } from '../media/art.ts';
 import { markTarget, resolveMark } from '../core/markcommands.ts';
 import type { MarkTarget } from '../core/markcommands.ts';
@@ -38,10 +38,8 @@ const clamp = (v: number): number => Math.min(1, Math.max(0, v));
 export function readBar(ctx: Ctx, { seek, info, showing }: ReadBarOptions): ReadBar {
   const { view } = ctx;
   const line = seekLine(t('rbProgress')),
-    pos = make('span', 'cb-pos'),
-    text = make('span', 'cb-pos-t');
+    pos = make('span', 'cb-pos');
   line.bar.setAttribute('aria-valuemax', '100');
-  pos.append(text);
   seek.append(line.bar);
   info.append(pos);
 
@@ -51,14 +49,14 @@ export function readBar(ctx: Ctx, { seek, info, showing }: ReadBarOptions): Read
   function paint(): void {
     const p = view.position(),
       r = held ?? p?.ratio ?? 0,
-      n = p ? String(p.n).length : 0,
-      msg = p ? `${!view.single && view.atEnd ? p.n : p.i + 1} / ${p.n} · ${Math.round(r * 100)}%` : '';
+      at = p ? (!view.single && view.atEnd ? p.n : p.i + 1) : 0,
+      msg = p ? `${at} / ${p.n} · ${Math.round(r * 100)}%` : '',
+      left = p ? leftOf(p.n - at) : '';
     line.paint(r);
     line.bar.setAttribute('aria-valuenow', String(Math.round(r * 100)));
     line.bar.setAttribute('aria-valuetext', msg);
-    if (text.textContent !== msg) text.textContent = msg;
-    const room = p ? `${'0'.repeat(n)} / ${'0'.repeat(n)} · 100%` : '';
-    if (pos.dataset.room !== room) pos.dataset.room = room;
+    if (pos.textContent !== left) pos.textContent = left;
+    if (pos.dataset.tip !== msg) pos.dataset.tip = msg;
   }
 
   interface Node extends HTMLButtonElement {
@@ -121,6 +119,7 @@ export function readBar(ctx: Ctx, { seek, info, showing }: ReadBarOptions): Read
       node = tileRoot(make('div'), { kind: 'page', av: kind }),
       n = pageMarks(book).get(i)?.n;
     ctx.pic.drop(pic);
+    node.classList.add('t-full');
     tile = node;
     pic = slot(node, 'bk');
     size = page.w && page.h ? [page.w, page.h] : null;

@@ -23,6 +23,7 @@ import {
 import { clipOf } from '../core/timeline.ts';
 import { hasMediaPage } from '../core/mediasource.ts';
 import { forgetTrack } from '../core/lastseen.ts';
+import { keepLast } from '../core/listlast.ts';
 import { showExpired } from '../reader/access.ts';
 import { install as merge } from './merge.ts';
 import { arranger } from './queuesort.ts';
@@ -153,10 +154,10 @@ export function install(ctx: Ctx, S: MediaState, handoff?: PlaylistHandoff | nul
     }
     return p;
   }
-  function go(k: number, play: boolean): MediaPlayer | null {
+  function go(k: number, play: boolean, resume = false): MediaPlayer | null {
     const e = Q.items[k],
       page = e && pageOf(e);
-    return page ? playAt(e.book, page, { time: head(page), play, hop: play }) : null;
+    return page ? playAt(e.book, page, { time: resume ? S.entry(e.book, page) : head(page), play, hop: play }) : null;
   }
 
   interface Target {
@@ -360,6 +361,16 @@ export function install(ctx: Ctx, S: MediaState, handoff?: PlaylistHandoff | nul
     return !!p || had;
   }
 
+  const noteLast = (): void => {
+    const p = S.track;
+    if (p && at(p) >= 0) keepLast(fav.listId(), p.book.id, p.page.name);
+  };
+  ctx.on('media', (key) => {
+    if (key === 'track') noteLast();
+  });
+  ctx.on('queue', (key) => {
+    if (key === 'list') noteLast();
+  });
   ctx.on('removed', () => stopLost());
   ctx.on('books', () => {
     stopLost();
@@ -396,7 +407,7 @@ export function install(ctx: Ctx, S: MediaState, handoff?: PlaylistHandoff | nul
   ctx.on('synced', (book, keys) => {
     if (keys.includes('pages')) {
       stopLost(false);
-      fav.refresh();
+      remap(book.id, new Map());
     }
     if (affects(book) && keys.some((k) => k === 'bookmarks' || k === 'pages' || k === 'sources')) emit('list');
   });

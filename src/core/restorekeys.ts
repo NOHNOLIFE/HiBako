@@ -62,7 +62,6 @@ const named: Record<string, Rewrite> = {
   docLists: lists,
   shelfPresets: presets,
 };
-export const BY_ID = new Set([...Object.keys(named), ...Object.keys(histories), 'tempDocLists'].map((k) => 'mv2:' + k));
 
 const validPos = (v: unknown): v is ReadingAnchor | null => v === null || readingAnchor(v) !== null;
 export function planUserData(

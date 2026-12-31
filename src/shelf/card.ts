@@ -8,7 +8,7 @@ import { marksOf, pagesOf, ratingOf, tagsOf, rateText, rateColor, readText } fro
 import { $, say, setLabel } from '../ui/dom.ts';
 import { onNewWindow } from '../ui/newwin.ts';
 import { virtChip, bookName } from '../ui/virtmark.ts';
-import { tileRoot, slot, syncFoot, chip as tchip, nameBar, readRing, setBad, setLoad } from '../ui/tilekit.ts';
+import { layer, tileRoot, slot, syncFoot, chip as tchip, nameBar, readRing, setBad, setLoad } from '../ui/tilekit.ts';
 import { rowView } from '../core/viewmode.ts';
 import { itemRow } from '../ui/itemrow.ts';
 import { nameOf } from '../core/tilespec.ts';
@@ -76,7 +76,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
           if (b) safe(showCover)(e.target as HTMLElement, b);
         }
     },
-    { root: holder, rootMargin: '400px 0px' },
+    { root: holder, rootMargin: '400px' },
   );
   function loaded(slotEl: HTMLElement): void {
     slotEl.classList.add('ready');
@@ -84,10 +84,8 @@ export function install(ctx: Ctx, S: ShelfState): void {
   }
   function textCover(slotEl: HTMLElement, b: Book): void {
     void loadPic(slotEl, null);
-    if (slotEl.closest('.li')) return blank(slotEl, 'book');
-    const text = make('span');
-    bookName(text, ctx.title(b), ctx.virtual.is(b), { icon: false });
-    blank(slotEl, 'title', text);
+    blank(slotEl, 'book', b);
+    if (slotEl.closest('.li')) return;
     loaded(slotEl);
     const el = slotEl.parentNode as CardEl | null;
     if (el && !el._text) {
@@ -95,25 +93,14 @@ export function install(ctx: Ctx, S: ShelfState): void {
       nameCard(el, b);
     }
   }
-  function nameCard(el: CardEl, b: Book): HTMLElement | null {
+  function nameCard(el: CardEl, b: Book): void {
     const text = el._text || (!!b.fp?.text && !b.customCover),
-      label = t('bookDetail'),
-      spec = nameOf({ kind: 'book', title: text ? label : ctx.title(b) }, S.tier()),
-      nm = nameBar(
-        el,
-        spec && {
-          ...spec,
-          actionLabel: text ? '' : label,
-          onClick: (e) => {
-            e.stopPropagation();
-            const book = el.dataset.id ? books.get(el.dataset.id) : undefined;
-            if (book) S.showDetail(book);
-          },
-        },
-      );
-    el.classList.toggle('is-text', text);
-    nm?.classList.toggle('virt-name', !text && ctx.virtual.is(b));
-    return nm;
+      title = ctx.title(b),
+      spec = text || S.tier() === 's' ? null : nameOf({ kind: 'book', title }),
+      nm = nameBar(el, spec && { ...spec, tip: title });
+    if (!nm) return;
+    nm.onclick = () => el._pick.click();
+    nm.classList.toggle('virt-name', ctx.virtual.is(b));
   }
   const standIns = new WeakSet<Element>();
   async function showCover(slotEl: HTMLElement, b: Book): Promise<void> {
@@ -204,7 +191,10 @@ export function install(ctx: Ctx, S: ShelfState): void {
   }
   function put(el: CardEl, name: 'bl' | 'br', kids: HTMLElement[]): void {
     if (kids.length) slot(el, name).replaceChildren(...kids);
-    else el.querySelector(':scope > .t-' + name)?.remove();
+    else
+      layer(el)
+        .querySelector(':scope > .t-' + name)
+        ?.remove();
     syncFoot(el);
   }
   function fill(el: CardEl, b: Book): void {
@@ -239,7 +229,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
     el._pick.setAttribute('aria-label', ctx.title(b));
     const why = ex ? t('viewExpired') : lost ? fmt('partN', { n: lost }) : '';
     setBad(el, !!why, { label: why, mark: !row });
-    const warn = el.querySelector<HTMLElement>(':scope > .t-warn');
+    const warn = el.querySelector<HTMLElement>('.t-warn');
     const through = (mark: HTMLElement): void => {
       mark.setAttribute('role', 'img');
       mark.onclick = () => el._pick.click();
@@ -254,24 +244,24 @@ export function install(ctx: Ctx, S: ShelfState): void {
       through(warn);
     }
     const lock = !why && ctx.packPass.locked(b);
-    let lk = el.querySelector<HTMLElement>(':scope > .t-lock');
+    let lk = el.querySelector<HTMLElement>('.t-lock');
     if (lock && !lk) {
       lk = make('span', 't-lock');
       lk.append(icon('lock'));
       through(lk);
-      el.append(lk);
+      layer(el).append(lk);
     } else if (!lock) lk?.remove();
     if (lk && lock) {
       setLabel(lk, t('packPassLocked'));
     }
     const bl: HTMLElement[] = [];
     if (marks) {
-      const m = tchip('bookmark', String(marks), { tone: 'mark', fill: true, keep: 'text' });
+      const m = tchip('bookmark', String(marks), { tone: 'mark', fill: true, keep: 'text', hotOnly: true });
       setLabel(m, fmt('bmCount', { n: marks }));
       bl.push(m);
     }
     if (r != null) {
-      const f = tchip('star', rateText(r), { fill: true, min: row ? undefined : 'l' });
+      const f = tchip('star', rateText(r), { fill: true, min: row ? undefined : 'l', hotOnly: true });
       setLabel(f, fmt('rateSet', { n: rateText(r) }));
       (f.firstChild as SVGElement).style.color = rateColor(r);
       bl.push(f);
@@ -317,9 +307,10 @@ export function install(ctx: Ctx, S: ShelfState): void {
       act = S.actionKey(b, ex, lost);
     if (el._act === act) return;
     const tools = cardActions(b, ex, lost),
-      old = el.querySelector(':scope > .actions');
+      old = el.querySelector('.actions');
     if (old) old.replaceWith(tools);
-    else el.append(tools);
+    else layer(el).append(tools);
+    el.classList.add('t-has-keys');
     el._act = act;
   };
   ctx.on('thumbs', (keys) => {
@@ -339,7 +330,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
   S.card = card;
   S.fill = fill;
   onNewWindow((target) => {
-    if (!holder.contains(target) || target.closest('.t-tr,.t-nm')) return null;
+    if (!holder.contains(target) || target.closest('.t-tr')) return null;
     const el = target.closest<HTMLElement>('.book[data-id]');
     const x = el?.dataset.id ? books.get(el.dataset.id) : undefined;
     if (!el || !x || ctx.expired(x)) return null;

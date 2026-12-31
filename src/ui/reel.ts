@@ -9,7 +9,7 @@ import { icon, make, svg } from './dom.ts';
 import { edgeSize } from './edge.ts';
 import { sampleOf, slider } from './slide.ts';
 import type { Hold, Track } from './slide.ts';
-import { progressBar, setTier } from './tilekit.ts';
+import { setTier } from './tilekit.ts';
 
 export interface ReelSource {
   start: number;
@@ -24,8 +24,7 @@ export interface ReelSource {
   ratio?(i: number): number | undefined;
   caption?(i: number): string;
   mark?(i: number): HTMLElement;
-  note?(i: number): readonly [string, string];
-  progress?(i: number): number;
+  note?(i: number): readonly (string | HTMLElement | undefined)[];
   go(i: number): void;
 }
 
@@ -34,7 +33,7 @@ const WIDE = 300,
   COVER = 260,
   ROW = { mix: 62, text: 42 },
   GAP = { row: 3, pic: 6, disc: 28 },
-  DISC = 230,
+  DISC = 248,
   FOOT = 24,
   RIM = 20,
   STEP = 48,
@@ -82,7 +81,7 @@ export function reelDrag(source: ReelSource, side: EdgeSide): Drag {
   stack.dataset.size = 'normal';
 
   const high = top
-      ? Math.min(DISC, innerHeight * 0.32, innerWidth * 0.32)
+      ? Math.min(DISC, innerHeight * 0.345, innerWidth * 0.32)
       : flat
         ? Math.min(COVER, innerHeight * 0.3)
         : Math.min(PIC, innerHeight * 0.215),
@@ -90,6 +89,7 @@ export function reelDrag(source: ReelSource, side: EdgeSide): Drag {
     wide = Math.min(WIDE, innerWidth * 0.34),
     text = row ? ROW[row] : flat ? undefined : source.card,
     masonry = !text && source.view === 'masonry';
+  stack.classList.toggle('reel-text', !!text);
   function box(i: number): [number, number] {
     if (text) return [wide, text];
     if (!masonry) return [high * lean, high];
@@ -117,7 +117,7 @@ export function reelDrag(source: ReelSource, side: EdgeSide): Drag {
       left: (side === 'left' ? hot + half : side === 'right' ? innerWidth - hot - half : innerWidth / 2) + 'px',
       top: (side === 'bottom' ? innerHeight - FOOT - half : innerHeight / 2) + 'px',
     };
-  tips.style.setProperty('--half', half + 'px');
+  root.style.setProperty('--half', half + 'px');
   for (const el of [stack, tips, away]) Object.assign(el.style, place);
   setTier(stack, sizes[source.start][0]);
 
@@ -165,12 +165,11 @@ export function reelDrag(source: ReelSource, side: EdgeSide): Drag {
     body.inert = true;
     el.dataset.i = String(i);
     const label = source.mark ? [source.mark(i), make('span', '', name)] : [name ?? ''];
-    const [what, where] = source.note?.(i) ?? ['', i + 1 + ' / ' + count],
-      note = make('small', what && 'surf', what ? '' : where);
-    if (what) note.append(make('span', '', what), make('span', '', where));
-    cap?.append(make('b', source.mark ? 'surf' : ''), note);
+    const note = make('small');
+    for (const x of source.note?.(i) ?? []) if (x) note.append(typeof x === 'string' ? make('span', '', x) : x);
+    cap?.append(make('b'), note);
     cap?.firstElementChild!.append(...label);
-    el.append(body, ...(cap ? [cap] : []), progressBar(source.progress?.(i)), dim);
+    el.append(body, ...(cap ? [cap] : []), dim);
     const n = { el, body, cap, dim };
     size(n, i);
     stack.append(el);
@@ -212,10 +211,11 @@ export function reelDrag(source: ReelSource, side: EdgeSide): Drag {
         s = spot(u, shape);
       el.style.transform = `translate(-50%, -50%) translate(${flat ? s.at + 'px, 0' : '0, ' + s.at + 'px'}) scale(${s.scale})`;
       el.style.zIndex = String(5000 - Math.round(Math.abs(u)));
-      el.style.opacity = String(s.opacity);
+      el.style.setProperty('--o', String(s.opacity));
       dim.style.opacity = String(s.dim);
       if (!cap) continue;
-      if (top) cap.style.transform = `scale(${s.scale ** -0.6})`;
+      el.style.setProperty('--cap', String(s.caption));
+      if (top) (cap.firstElementChild as HTMLElement).style.scale = String(s.scale ** -0.45);
       const { style } = top ? (cap.lastElementChild as HTMLElement) : cap;
       style.opacity = String(s.caption);
       style.visibility = s.caption ? '' : 'hidden';
@@ -308,6 +308,7 @@ export function reelDrag(source: ReelSource, side: EdgeSide): Drag {
     };
     root.addEventListener('pointerup', up);
     root.addEventListener('pointercancel', up);
+    root.addEventListener('touchend', (e) => e.preventDefault());
     root.addEventListener(
       'wheel',
       (e) => {

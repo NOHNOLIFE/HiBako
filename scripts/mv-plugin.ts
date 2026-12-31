@@ -140,7 +140,7 @@ const skip = (p: string) => p === 'sw.js' || p.endsWith('.map') || p.endsWith('.
 const visit: Connect.NextHandleFunction = (req, res, next) =>
   req.method === 'POST' && req.url === '/visit' ? void res.writeHead(204).end() : next();
 
-export function mvPlugin(version: string): Plugin {
+export function mvPlugin(): Plugin {
   let outDir = '',
     test = false,
     lazy: string[] = [];
@@ -168,7 +168,6 @@ export function mvPlugin(version: string): Plugin {
     transformIndexHtml: {
       order: 'pre',
       handler(html, ctx) {
-        html = html.replaceAll('__MV_VERSION__', version);
         if (!ctx.server) return html;
         const off =
           'navigator.serviceWorker?.getRegistrations().then(r=>r.forEach(x=>x.unregister()));caches?.keys().then(k=>k.forEach(x=>caches.delete(x)));';

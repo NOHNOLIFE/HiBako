@@ -1,0 +1,51 @@
+HiBako Source-Available License
+Copyright (c) 2026 NOHNOLIFE. All rights reserved.
+
+HiBako is free to use, and its source code is made available for transparency
+and privacy auditing. This software is source-available, NOT open-source
+software.
+
+1. Permitted Use
+
+Subject to the restrictions below, you may:
+- Use the official version hosted at https://web.hibako.app;
+- View, download, and inspect the source code;
+- Build, modify, and run HiBako locally strictly for your own personal,
+  non-commercial use, and reverse engineer it as needed to debug such personal
+  modifications.
+
+2. Restrictions
+
+Without prior written permission from the copyright holder, you may not:
+- Redistribute, republish, sublicense, sell, or otherwise make copies of
+  HiBako or any derivative work available to others, in source or compiled
+  form;
+- Host or operate a public instance or mirror of HiBako;
+- Use HiBako or any derivative work for any commercial purpose;
+- Use the HiBako name, logo, or branding to imply endorsement or impersonate
+  the official release.
+
+Forking this repository within GitHub, as permitted by GitHub's Terms of
+Service, is not a breach of this license. Any other breach automatically
+terminates the permissions granted in section 1.
+
+3. Third-Party Components
+
+HiBako includes third-party libraries that remain under their own respective
+licenses, as listed in THIRD-PARTY-NOTICES.txt in the built output. Nothing in
+this license restricts any rights granted to you by those third-party licenses
+(including the GNU Lesser General Public License, version 2.1 or later, with
+respect to FFmpeg).
+
+4. Contributions
+
+Code contributions are not accepted. Bug reports and suggestions are welcome.
+
+5. Disclaimer
+
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

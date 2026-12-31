@@ -148,31 +148,13 @@ export interface SliderRowOptions {
   icon?: string;
   slider: SliderSpec;
   presets?: readonly SliderPreset[];
-  lead?: { icon(): string; click(): void; pressed?(): boolean; tip?: Text };
   why?: Why;
 }
 export function sliderRow(o: SliderRowOptions): Row {
   const el = make('div', 'f f-row f-slider'),
+    name = lead(o),
     s = makeSlider(o);
-  let name: { box: HTMLElement; paint(): void };
-  let head: HTMLButtonElement | null = null;
-  if (o.lead) {
-    head = make('button', 'f-label f-lead');
-    head.append(icon(o.lead.icon()), make('span', 'f-name'));
-    head.addEventListener('click', o.lead.click);
-    name = {
-      box: head,
-      paint() {
-        const n = head!.querySelector('.f-name')!,
-          s = text(o.label);
-        if (n.textContent !== s) n.textContent = s;
-        head!.querySelector('use')?.setAttribute('href', '#i-' + o.lead!.icon());
-        head!.setAttribute('aria-pressed', String(!!o.lead!.pressed?.()));
-        if (o.lead!.tip) setLabel(head!, text(o.lead!.tip));
-      },
-    };
-  } else name = lead(o);
-  el.append(name.box, s.range, s.value);
+  el.append(name.box, s.rail, s.value);
   function sync(): void {
     name.paint();
     s.sync(text(o.label));
@@ -234,8 +216,7 @@ export function iconAct(o: ActOptions): Row & { el: HTMLButtonElement } {
   return { el, sync };
 }
 
-export interface SelectOptions {
-  label: Text;
+export interface SelectOptions extends Lead {
   options(): readonly DropdownOption[];
   get(): string;
   set(v: string): void;
@@ -290,20 +271,21 @@ export interface MeterOptions {
 export function meter(o: MeterOptions): Row {
   const el = make('div', 'f f-row f-meter'),
     name = lead(o),
-    track = make('span', 'f-meter-track'),
-    fill = make('span', 'f-meter-fill'),
-    value = make('span', 'f-meter-value');
-  track.append(fill);
+    ring = make('span', 't-ring'),
+    value = make('span'),
+    side = make('span', 'f-meter-value');
+  ring.dataset.read = 'on';
+  side.append(ring, value);
   el.setAttribute('role', 'meter');
   el.setAttribute('aria-valuemin', '0');
   el.setAttribute('aria-valuemax', '100');
-  el.append(name.box, track, value);
+  el.append(name.box, side);
   function sync(): void {
     name.paint();
     el.setAttribute('aria-label', text(o.label));
     const v = o.get(),
       pct = v ? Math.round(Math.min(1, Math.max(0, v.ratio)) * 100) : 0;
-    fill.style.width = pct + '%';
+    ring.style.setProperty('--pg', String(pct / 100));
     el.dataset.level = pct >= 90 ? 'high' : '';
     value.textContent = v?.text ?? '…';
     if (v) {

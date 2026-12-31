@@ -7,6 +7,20 @@
 .collect-pop {
   max-width: var(--pop-xl);
 }
+.collect-row {
+  display: flex;
+  align-items: center;
+  padding-right: var(--sp-1);
+}
+.collect-row > .icon-btn {
+  flex: none;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+}
+.collect-row > .icon-btn .i {
+  width: var(--ico-md);
+  height: var(--ico-md);
+}
 .bm-side {
   flex: none;
   width: var(--ctl-sm);
@@ -38,7 +52,7 @@
   right: 0;
   bottom: 0;
   width: 100%;
-  height: max(var(--t-lift), 22px);
+  height: calc(var(--t-m) + var(--t-chip-h));
   min-width: 0;
   margin: 0;
   padding: 0 var(--t-m);
@@ -50,8 +64,9 @@
   color: var(--white);
   font-size: var(--fs-sm);
   user-select: text;
+  pointer-events: auto;
 }
-.bm-item.editing > .t-tr {
+.bm-item.editing :is(.t-tr, .t-nm, .t-bl, .t-br) {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;

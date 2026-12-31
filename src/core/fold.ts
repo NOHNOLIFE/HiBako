@@ -4,8 +4,7 @@ import type { PlayMode } from '../types/prefs.ts';
 export type FoldRun = [start: number, end: number];
 
 export const foldOn = (mode: PlayMode | null | undefined): boolean => (mode ?? 'mixed') !== 'mixed';
-export const keeps = (mode: PlayMode, kind: PageKind): boolean =>
-  mode === 'comic' ? kind === 'image' : mode === 'media' ? kind === 'video' || kind === 'audio' : true;
+export const keeps = (mode: PlayMode, kind: PageKind): boolean => mode !== 'comic' || kind === 'image';
 export function folded({
   kinds,
   mode = 'mixed',

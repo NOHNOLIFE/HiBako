@@ -52,15 +52,15 @@ export function ctlBar({ ids = {}, keys }: CtlBarOptions) {
     parts[id] = p;
     btns[id] = p.button;
   }
-  function key(id: string, opts: { tier?: 1 | 2; ref?: string; before?: boolean } = {}): Key {
-    const k: Key = { id, el: btns[id], pop: parts[id]?.pop, tier: opts.tier };
-    keys.add(k, opts.ref, opts.before);
+  function key(id: string, opts: { tier?: 1 | 2; mid?: boolean } = {}): Key {
+    const k: Key = { id, el: btns[id], pop: parts[id]?.pop, ...opts };
+    keys.add(k);
     return k;
   }
   function mount(main: ControlButton, ...nav: ControlButton[]): void {
     main.classList.add('cb-main');
     for (const b of nav) b.classList.add('cb-nav');
-    line.prepend(main, ...nav);
+    line.prepend(...nav, main);
   }
   function hidePops(): void {
     for (const p of Object.values(parts)) p.hide();

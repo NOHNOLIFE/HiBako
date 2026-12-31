@@ -114,7 +114,7 @@ export function motion(host: MotionHost): Motion {
 
   function limit(el: HTMLElement, d: 1 | -1, held = false): void {
     const r = el.getBoundingClientRect();
-    limitCue('y', d, r.left, r.right, 'hold:' + d, held);
+    limitCue('y', d, !atEdge(el, d > 0 ? -1 : 1), r.left, r.right, 'hold:' + d, held);
   }
   function screen(d: 1 | -1): void {
     const el = host.scroller(),

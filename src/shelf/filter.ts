@@ -10,6 +10,7 @@ import {
   same,
   KIND_LABEL,
   STATE_LABEL,
+  FLAG_LABEL,
   parts,
   filtering as isFiltering,
   compileFilter,
@@ -74,7 +75,6 @@ export function install(ctx: Ctx, S: ShelfState, from: SearchHandoff | null = nu
     },
   });
   S.tempSearch = tempSearch;
-  ctx.tempSearchBusy = () => tempSearch.busyIds();
   ctx.searchHandoff = () => ({ f: clean(S.F), temp: clean(tempSearch.get()), preset: S.presets.current() });
 
   const cold = !from && !tempSearch.recalled;
@@ -164,8 +164,8 @@ export function install(ctx: Ctx, S: ShelfState, from: SearchHandoff | null = nu
         return range(f.min, f.max, 'pagesRange', 'pagesFrom', 'pagesTo');
       case 'rate':
         return range(f.rmin, f.rmax, 'rateRange', 'rateFrom', 'rateTo');
-      case 'marked':
-        return t('hasBookmarks');
+      case 'flag':
+        return t(FLAG_LABEL[p.flag]);
       case 'kinds':
         return f.kinds.map((k) => t(KIND_LABEL[k])).join(' / ');
       case 'states':
@@ -175,7 +175,6 @@ export function install(ctx: Ctx, S: ShelfState, from: SearchHandoff | null = nu
   const describe = (f: ShelfFilter): string =>
     [f.q.trim() && '“' + f.q.trim() + '”', ...parts(f).map((p) => partText(p, f))].filter(Boolean).join(' · ');
   S.inView = inView;
-  S.storeFilter = storeFilter;
   S.flushFilter = flushFilter;
   S.filtering = filtering;
   S.extraFilters = extraFilters;

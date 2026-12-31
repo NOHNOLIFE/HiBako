@@ -95,7 +95,7 @@ export function finder(ctx: Ctx) {
       pic = o && borrow(o.book, o.page);
     if (pic?.w && pic.h) return pic.h / pic.w;
     if (o && !pic && lendable(o.book)) return coverRatio(o.book);
-    return pageKind(page) === 'audio' ? 1 : 4 / 3;
+    return hasArt(page) ? 1 : 4 / 3;
   }
   function ratio(book: Book, page?: Page | null): number {
     if (!page) return shownRatio(coverRatio(book));

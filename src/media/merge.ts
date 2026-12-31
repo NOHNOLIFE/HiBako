@@ -241,8 +241,7 @@ export function install(ctx: Ctx, S: MediaState): void {
     }
     const w = warm;
     warm = null;
-    w.el.volume = S.volume;
-    w.el.muted = S.muted;
+    S.sound(w.el);
     w.el.defaultPlaybackRate = w.el.playbackRate = ctx.transport.speed(w.kind);
     return w;
   };

@@ -9,7 +9,7 @@ import { openPopovers } from './noticelayer.ts';
 import { EDGE_PREFS, edgeDocked, edgePinned, edgesChanged, registerEdge, setEdge, sideMin } from './edgepins.ts';
 import { onNewWindow } from './newwin.ts';
 import { getLook, lookButton } from './viewmode.ts';
-import { itemList, jumped } from './itemlist.ts';
+import { itemList } from './itemlist.ts';
 import type { ItemList } from './itemlist.ts';
 import { renaming } from './rename.ts';
 import { paneReel, scopeBar, sourceOf, wireItems } from './listpane.ts';
@@ -23,11 +23,6 @@ export interface SideShellOptions {
   widthLabel: string;
   openLabel: string;
 }
-export interface SideShell {
-  el: HTMLElement;
-  pinned(): boolean;
-  show(): void;
-}
 
 type SidePage = Exclude<MainPage, 'library'>;
 const sidePage = (p: PageId): p is SidePage => p === 'reader' || p === 'player' || p === 'text';
@@ -35,7 +30,7 @@ const sidePage = (p: PageId): p is SidePage => p === 'reader' || p === 'player' 
 const PAGES: readonly SidePage[] = ['reader', 'player', 'text'],
   SIDES: readonly ListSide[] = ['left', 'right'];
 
-export function sideShell(ctx: Ctx, side: ListSide, o: SideShellOptions): SideShell {
+export function sideShell(ctx: Ctx, side: ListSide, o: SideShellOptions): void {
   const { t } = ctx,
     { dock: el, head, list: box, grip } = sideDock(side),
     bulk = bulkButton('side-bulk', 'side-bulk-pop'),
@@ -64,6 +59,7 @@ export function sideShell(ctx: Ctx, side: ListSide, o: SideShellOptions): SideSh
   );
   const look = lookButton(ctx, () => src?.look ?? (side === 'left' ? 'lookReaderL' : 'lookReaderR'), {
     cls: 'side-look',
+    sized: false,
     views: () => src?.views,
   });
   head.append(scope.el, bulk.btn, look.button, full);
@@ -147,7 +143,6 @@ export function sideShell(ctx: Ctx, side: ListSide, o: SideShellOptions): SideSh
     if (why === 'data') draw();
     else if (typeof why === 'object') list.refresh((x: ThumbedEl) => !!x._tk && why.keys.has(x._tk));
     else {
-      if (why === 'jump') jumped();
       list.setCur(list.find(src.here?.()), why === 'here');
       if (why !== 'here' && !list.browsing()) reveal();
     }
@@ -256,5 +251,4 @@ export function sideShell(ctx: Ctx, side: ListSide, o: SideShellOptions): SideSh
     else panel.pin(false);
   });
   ctx.actions[side === 'left' ? 'shelfmarks' : 'preview'] = () => setEdge(page, side, !edgePinned(page, side));
-  return { el, pinned: panel.pinned, show: () => showing(el) && show() };
 }

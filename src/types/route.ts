@@ -6,7 +6,6 @@ export type PageId = MainPage | OverviewPage;
 export interface PageLook {
   book?: Book | null;
   page?: Page | null;
-  ratio: number | null;
   name?: string;
   place?: string;
   live?: boolean;
@@ -18,15 +17,17 @@ export interface SheetPage {
   live(): boolean;
 }
 export interface RouteHost {
-  look(page: MainPage): PageLook | null;
+  look(page: PageId, base: MainPage): PageLook | null;
   cover(book: Book, page?: Page | null, signal?: AbortSignal): Promise<string | null>;
   draw(box: HTMLElement, book: Book, page?: Page | null): void;
   drop(box: Element): void;
   current(): PageId;
   go(page: PageId, base: MainPage): void;
+  uncover(): void;
   can?(page: PageId, base: MainPage): boolean;
 }
-export interface Route extends Pick<RouteHost, 'look' | 'cover' | 'draw' | 'drop'> {
+export interface Route extends Pick<RouteHost, 'cover' | 'draw' | 'drop'> {
+  look(page: PageId): PageLook | null;
   readonly pages: readonly PageId[];
   current(): PageId;
   base(): MainPage;
@@ -34,6 +35,7 @@ export interface Route extends Pick<RouteHost, 'look' | 'cover' | 'draw' | 'drop
   can(page: PageId): boolean;
   turn(overview: boolean, d: 1 | -1): void;
   back(): void;
+  restore(run: () => boolean, over: OverviewPage | null, from: MainPage | null): void;
   sync(): void;
   on(fn: (page: PageId) => void): () => void;
   touch(page?: MainPage, cover?: Book): void;

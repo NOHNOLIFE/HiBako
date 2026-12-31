@@ -84,7 +84,7 @@ export function drawer(ctx: Ctx, { doc, selecting }: DrawerHost, cmd: DrawerComm
     },
     'cb-btn more-text',
   );
-  keys.add({ id: 'collect', ...collect, tier: 2 });
+  keys.add({ id: 'collect', ...collect, mid: true });
   keys.add({ id: 'copyText', ...copy, tier: 2 });
   keys.add({ id: 'locate', ...locate, tier: 2 });
   keys.add({ id: 'leading', el: leading.button, pop: leading.pop, sync: leading.sync, tier: 2 });

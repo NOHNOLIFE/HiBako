@@ -54,10 +54,10 @@
 #scopePop {
   min-width: var(--pop-sm);
 }
-#scopePop [aria-pressed='true'] {
+:is(#scopePop, .fp-pop) [aria-pressed='true'] {
   background: var(--accent-soft);
 }
-#scopePop [aria-pressed='true'] .i {
+:is(#scopePop, .fp-pop) [aria-pressed='true'] .i {
   color: var(--accent);
 }
 #scopePop .scope-n {
@@ -175,6 +175,7 @@
   gap: var(--sp-2);
   min-width: 0;
   overflow-x: auto;
+  touch-action: pinch-zoom;
   scrollbar-width: none;
 }
 .filter-summary > * {
@@ -287,10 +288,7 @@ button.tag[aria-pressed='true'] {
   opacity: 1;
 }
 
-.rnd-pop {
-  width: var(--pop-lg);
-}
-.rnd-pop .f-seg {
+.rnd-pop > .f {
   padding: 0 var(--sp-2);
 }
 .card-head p {
@@ -361,8 +359,9 @@ button.tag[aria-pressed='true'] {
   flex: 1;
   min-height: 0;
   margin-block: var(--tpin-y) var(--cbpin);
-  padding: calc(var(--read-head) + var(--sp-2)) var(--sp-4) calc(var(--read-tail) + var(--sp-2));
+  padding: calc(var(--read-head) + var(--sp-2)) var(--sp-2) calc(var(--read-tail) + var(--sp-2));
   overflow: auto;
+  scrollbar-gutter: stable;
   overflow-anchor: none;
 }
 .book > .pick {
@@ -384,18 +383,18 @@ button.tag[aria-pressed='true'] {
 .book > .pick:not(:disabled):active {
   transform: none;
 }
-.book:not(.is-hot, .pick-last):focus-within > .t-tr {
+.book:not(.is-hot, .pick-last):focus-within .t-tr {
   opacity: 0;
   visibility: hidden;
 }
-.book > .t-tr {
-  max-width: calc(100% - var(--t-m) * 2);
+.book .t-tr {
+  max-width: calc(100% - var(--t-m) * 2 + var(--sp-2));
 }
-.book > .t-tr > * {
+.book .t-tr > * {
   flex: 0 1 var(--t-btn);
   min-width: 0;
 }
-.book > .t-tr > .slot {
+.book .t-tr > .slot {
   width: var(--t-btn);
   height: var(--t-btn);
   pointer-events: none;
@@ -414,10 +413,7 @@ button.tag[aria-pressed='true'] {
 .book.li.is-bad .li-sub > :first-child {
   color: var(--warn);
 }
-.book.expired > .t-warn {
-  border-color: var(--danger-line);
-}
-.book.expired > .t-warn,
+.book.expired .t-warn,
 .book.li.expired .li-sub > :first-child {
   color: var(--danger);
 }
@@ -446,19 +442,8 @@ button.tag[aria-pressed='true'] {
   align-items: center;
   gap: var(--sp-2);
 }
-.bk-facts > :is(.t-chip, .t-lock) {
+.bk-facts > .t-lock {
   position: static;
-  padding: 0;
-  border: 0;
-  background: none;
-}
-.book.li-mix > .bk-facts {
-  margin-inline-end: calc(4 * var(--t-btn) + var(--sp-2));
-}
-@media (min-width: 561px) {
-  .book.li-text > .li-sub {
-    margin-inline-end: calc(4 * var(--t-btn) + var(--sp-2));
-  }
 }
 .bk-facts > .t-kinds,
 .bk-pages {
@@ -468,9 +453,10 @@ button.tag[aria-pressed='true'] {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  width: calc(var(--pop-md) - 2 * var(--sp-3));
+  min-width: calc(var(--pop-sm) - 2 * var(--sp-3));
   padding-top: var(--sp-1);
   font-weight: 600;
+  white-space: nowrap;
 }
 .kt-go > .i {
   width: var(--ico-md);
@@ -485,7 +471,7 @@ button.tag[aria-pressed='true'] {
   overflow: hidden;
 }
 .kt-bar > i {
-  min-width: var(--sp-0);
+  min-width: var(--sp-2);
 }
 .kt-list {
   display: grid;
@@ -567,9 +553,6 @@ button.tag[aria-pressed='true'] {
 }
 
 @media (max-width: 560px) {
-  #books {
-    padding-inline: var(--sp-2);
-  }
   .tag-search {
     width: 7.5rem;
   }
@@ -584,34 +567,6 @@ button.tag[aria-pressed='true'] {
 #books .book :is(.t-warn, .t-lock, .t-pages, .bk-pages) {
   pointer-events: auto;
   cursor: pointer;
-}
-.t-bk[data-ph='title'] > .pic-ph {
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  place-items: center;
-  padding: var(--sp-4) var(--sp-3) var(--sp-6);
-  background: var(--surf-raised);
-}
-[data-ph='title'] > .pic-ph > span {
-  display: -webkit-box;
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--ink-1);
-  font-size: var(--fs-lg);
-  font-weight: 700;
-  line-height: 1.35;
-  text-align: center;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6;
-}
-[data-tier='m'] [data-ph='title'] > .pic-ph > span {
-  font-size: var(--fs-md);
-  -webkit-line-clamp: 4;
-}
-
-.book.on-shelf:not(.is-bad, .li) {
-  background: var(--black);
 }
 .book.on-shelf.li:not(.is-bad) > :not(.t-tr, .t-tick, .pick) {
   opacity: var(--t-dim);
@@ -677,14 +632,15 @@ button.tag[aria-pressed='true'] {
   flex: 1;
   height: var(--track);
   border-radius: var(--r-inset);
-  background: var(--press);
+  background: var(--track-bg);
   overflow: hidden;
 }
 .bd-fill {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--t-pg-fill);
+  background: var(--ink-2);
+  mask: var(--trail);
 }
 .bd-facts {
   display: flex;

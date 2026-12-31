@@ -27,6 +27,7 @@ import { install as readfocus } from './readfocus.ts';
 import { install as autoplay } from './autoplay.ts';
 import { install as keys } from './keys.ts';
 import { install as surface } from './surface.ts';
+import { install as videobar } from './videobar.ts';
 import { install as driver } from './driver.ts';
 import { install as queue } from './queue.ts';
 import type { PlaylistHandoff } from './queuefav.ts';
@@ -68,7 +69,7 @@ export function install(ctx: Ctx, handoff?: PlaylistHandoff | null): MediaApi {
       else void background([p.book], ['pages']);
     },
     silent: (p) => S.lack(p, 'sound'),
-    gain: () => (S.muted ? 0 : S.volume),
+    gain: () => (S.muted ? 0 : S.volume * S.gain),
     muted: () => S.muted,
   });
   ctx.on('media', (key) => {
@@ -125,11 +126,12 @@ export function install(ctx: Ctx, handoff?: PlaylistHandoff | null): MediaApi {
   } as MediaApi;
   keys(ctx, S);
   surface(ctx, S);
+  videobar(ctx, S);
   ctx.player = {
     add: (c) => void controls.push(c),
     controls: () => controls,
     seekBar: (get) => S.makeBar(get),
-    timeBox: (get, cls, hud) => S.makeTime(get, cls, hud),
+    timeBox: (get, hud) => S.makeTime(get, hud),
     paintBar: (parts, p, at) => S.paintBar(parts, p, at),
     paintLine: (parts, tl, book, page, t) => S.paintLine(parts, tl, book, page, t),
     decorate(fn) {

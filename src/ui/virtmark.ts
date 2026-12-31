@@ -20,7 +20,7 @@ export function bookName(
 }
 export function virtMark(cls = ''): HTMLElement {
   const el = make('i', 'virt-mark' + (cls ? ' ' + cls : ''));
-  el.append(icon('book-virtual'));
+  el.append(icon('folder-heart'));
   return el;
 }
 export const virtChip = (): HTMLElement => virtMark('t-chip t-ico t-tone-virt');

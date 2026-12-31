@@ -2,6 +2,8 @@ import type { Ctx } from '../types/ctx.ts';
 import { keyRow } from '../ui/keyrow.ts';
 import { scrollEnds } from '../ui/gesture.ts';
 
+const MID = ['sortBtn', 'bulkBtn', 'layoutBtn'];
+
 export function libraryBar(ctx: Ctx, books: HTMLElement) {
   const form = document.getElementById('filters') as HTMLFormElement,
     tools = document.getElementById('libraryKeys')!;
@@ -9,6 +11,7 @@ export function libraryBar(ctx: Ctx, books: HTMLElement) {
     [...tools.querySelectorAll('button')].map((el) => ({
       id: el.id,
       el,
+      mid: MID.includes(el.id),
       ...(el.id === 'libraryMarks' && { label: () => ctx.t('bookmarks') }),
     })),
     {
@@ -17,13 +20,13 @@ export function libraryBar(ctx: Ctx, books: HTMLElement) {
       cls: 'library-keys',
       groups: [
         ['importFolder', 'importFiles', 'importRefresh'],
-        ['titlesRow', 'progressRow', 'layoutBtn', 'bulkBtn', 'sortBtn', 'presetBtn', 'random', 'libraryMarks'],
+        ['titlesRow', 'progressRow', 'presetBtn', 'random', 'libraryMarks', ...MID],
         ['cacheRow', 'backupNow', 'restoreRow'],
       ],
       collapse: ['libraryMarks', 'random', 'presetBtn', 'sortBtn', 'bulkBtn', 'layoutBtn'],
     },
   );
-  keys.arrange(['layoutBtn', 'bulkBtn', '|', 'sortBtn', 'presetBtn', 'random', 'libraryMarks']);
+  keys.arrange(['presetBtn', 'random', 'libraryMarks', ...MID]);
   const labels = () => {
     document.getElementById('shelfCount')!.dataset.unit = ctx.fmt('setBooks', { n: '' }).trim();
   };

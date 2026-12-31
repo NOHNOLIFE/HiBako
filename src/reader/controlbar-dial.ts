@@ -11,6 +11,7 @@ export function scrollSlider(ctx: Pick<Ctx, 'transport'>): { slider: SliderSpec;
       min: RATES.scroll.min,
       max: RATES.scroll.max,
       step: RATE_STEP,
+      def: 1,
       get: () => T().scrollRate,
       set: (v) => T().setScrollRate(rateOf(v, 'scroll')),
       text: rateLabel,

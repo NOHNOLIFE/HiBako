@@ -23,6 +23,7 @@ export interface Key {
   pop?: HTMLElement;
   tier?: 1 | 2;
   wide?: boolean;
+  mid?: boolean;
   sync?(): void;
   label?(): string;
   lead?: boolean;
@@ -81,7 +82,7 @@ function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void {
   for (const x of [...parent.children]) if (!nodes.includes(x as HTMLElement)) x.remove();
   nodes.forEach((x, i) => parent.children[i] !== x && parent.insertBefore(x, parent.children[i] ?? null));
 }
-export const keySep = (): KeySep => ({ sep: true });
+const keySep = (): KeySep => ({ sep: true });
 
 export function keyRow(
   items: readonly KeyItem[],
@@ -119,7 +120,7 @@ export function keyRow(
   function fit(): void {
     const box = pop.querySelector<HTMLElement>('.keys-rows');
     if (!box?.clientWidth) return;
-    for (const level of ['', 'slim', 'lean', 'bare']) {
+    for (const level of ['', 'lean', 'bare']) {
       box.dataset.fit = level;
       if (box.lastElementChild!.getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5) break;
     }
@@ -194,7 +195,7 @@ export function keyRow(
         open = false;
       for (const x of flow) {
         if (!isKey(x)) open = false;
-        else if (!x.el.hidden && x.tier !== 2 && !out.has(fixed.indexOf(x)) && !open) ((open = true), g++);
+        else if (!x.mid && !x.el.hidden && x.tier !== 2 && !out.has(fixed.indexOf(x)) && !open) ((open = true), g++);
       }
       return Math.max(0, g - 1);
     };
@@ -217,17 +218,22 @@ export function keyRow(
     if (sig === placed) return paintMore();
     placed = sig;
     const row: HTMLElement[] = [];
-    let pendingSep: KeySep | null = null;
+    let pendingSep: KeySep | null = null,
+      mid: Key | undefined,
+      lead = 0;
     for (const x of flow) {
       if (!isKey(x)) {
         if (row.length) pendingSep = x;
         sepOf(x).hidden = true;
       } else if (!x.el.hidden && !folded(x)) {
-        if (pendingSep) {
+        if (pendingSep && !x.mid) {
           sepOf(pendingSep).hidden = false;
           row.push(sepOf(pendingSep));
-          pendingSep = null;
+          lead += SEP_W;
         }
+        pendingSep = null;
+        if (x.mid) mid ??= x;
+        else lead += widths[fixed.indexOf(x)] + GAP;
         row.push(...nodes0(x));
       }
     }
@@ -239,6 +245,9 @@ export function keyRow(
     const reopen = handle.open();
     for (const k of flow) if (isKey(k)) groups.length && inside.includes(k) ? rowOn(k, made) : rowOff(k.el, made);
     place(inner, [...row, ...end]);
+    for (const k of flow) if (isKey(k)) k.el.classList.toggle('keys-mid', k === mid);
+    inner.style.setProperty('--mid-pad', Math.abs(endWidth - lead) + 'px');
+    inner.style.setProperty('--mid-at', lead < endWidth ? '0' : '1');
     spare.replaceChildren(...flow.filter((x): x is Key => isKey(x) && !!x.el.hidden).flatMap(nodes0));
     pop.replaceChildren(...drawer(inside), spare);
     paintMore();

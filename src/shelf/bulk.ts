@@ -85,7 +85,9 @@ export function install(ctx: Ctx, S: ShelfState): void {
         bottom,
         S.view === 'shelf'
           ? item('unshelve', 'shelf-off', 'offShelf', list, () => S.unshelve(list).then(S.clearPicks))
-          : item('shelve', 'library', 'toShelf', list, () => S.shelve(list)),
+          : list.every((b) => ctx.shelves.has(b.id))
+            ? { ...item('unshelve', 'library', 'offShelf', list, () => S.unshelve(list)), pressed: true }
+            : item('shelve', 'library', 'toShelf', list, () => S.shelve(list)),
         plain.length
           ? item('archive', 'archive', 'bulkArchive', plain, () => S.archive(plain, true))
           : item('unarchive', 'unarchive', 'bulkUnarchive', list, () => S.archive(list, false)),

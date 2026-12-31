@@ -48,8 +48,9 @@
   aspect-ratio: var(--box-ar, 0.75);
   border: 0;
 }
+.cp-item,
 .cp-item:not(:disabled):hover {
-  background: var(--t-bk);
+  background: none;
 }
 .cp-foot {
   display: flex;

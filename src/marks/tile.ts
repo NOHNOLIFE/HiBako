@@ -31,7 +31,8 @@ export function install(ctx: Ctx, S: MarksShared): void {
   const { t, make } = ctx;
   const inside = (book: Book, x: MarkItem): number => rawMarks(book).docMarks(x.bm.page).length,
     count = (book: Book, x: MarkItem): string => ctx.fmt('bmCount', { n: inside(book, x) }),
-    countChip = (book: Book, x: MarkItem): HTMLElement => chip('bookmark', inside(book, x), { keep: 'text' });
+    countChip = (book: Book, x: MarkItem): HTMLElement =>
+      chip('bookmark', inside(book, x), { keep: 'text', hotOnly: true });
   function face(tile: HTMLElement, book: Book, x: MarkItem, profile: 'lite' | 'full' = 'full', sized?: Settled): void {
     const page = x.i >= 0 ? book.pages[x.i] : null,
       media = isMedia(x.bm),
@@ -51,16 +52,13 @@ export function install(ctx: Ctx, S: MarksShared): void {
   function named(tile: MarkTileEl, book: Book, bm: Bookmark): void {
     const media = isMedia(bm),
       page = book.pages[pageNumber(book, bm.page)],
-      spec = barText(
-        {
-          kind: 'mark',
-          av: avOf(page, bm),
-          named: !!listName(bm) && (!!bm.named || (media && !!bm.pbfName)),
-          name: listName(bm),
-          file: (tile._inFile && listName(bm)) || stem(page ? shownName(page) : bm.page),
-        },
-        'm',
-      );
+      spec = barText({
+        kind: 'mark',
+        av: avOf(page, bm),
+        named: !!listName(bm) && (!!bm.named || (media && !!bm.pbfName)),
+        name: listName(bm),
+        file: (tile._inFile && listName(bm)) || stem(page ? shownName(page) : bm.page),
+      });
     nameBar(tile, spec);
   }
   function tile(
@@ -123,7 +121,10 @@ export function install(ctx: Ctx, S: MarksShared): void {
     }
     item._text = text;
     item.setAttribute('aria-label', label);
-    if (name && !isMedia(x.bm) && !item.matches('.li')) item.dataset.tip = name;
+    const tip = item.matches('.li')
+      ? ''
+      : [!isMedia(x.bm) && name, withBook && ctx.title(book)].filter(Boolean).join(' · ');
+    if (tip) item.dataset.tip = tip;
     else delete item.dataset.tip;
   }
   const tileSig = (book: Book, x: MarkItem): string => {

@@ -83,6 +83,15 @@
   margin-left: auto;
   background: var(--inlay);
 }
+@media (max-width: 480px) {
+  .set-panel > header {
+    flex-wrap: wrap;
+  }
+  .set-entries {
+    order: 1;
+    margin-inline: auto;
+  }
+}
 .set-row {
   display: flex;
   align-items: center;

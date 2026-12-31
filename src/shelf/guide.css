@@ -26,23 +26,9 @@
   overflow: clip;
 }
 .g-zone {
-  display: grid;
-  justify-items: center;
-  gap: calc(16 * var(--u));
-  padding: calc(18 * var(--u)) calc(34 * var(--u)) calc(16 * var(--u));
+  padding: calc(28 * var(--u)) calc(34 * var(--u)) calc(20 * var(--u));
   border: 1.5px dashed var(--line3);
   border-radius: calc(18 * var(--u));
-}
-.g-how {
-  width: 0;
-  min-width: calc(100% + 48 * var(--u));
-  margin: 0 calc(-24 * var(--u));
-  color: var(--ink-muted);
-  font-size: clamp(12px, 13 * var(--u), 18px);
-  line-height: 1.4;
-  text-align: center;
-  text-wrap: balance;
-  word-break: auto-phrase;
 }
 .g-slots {
   display: flex;
@@ -239,6 +225,16 @@
   vertical-align: -0.15em;
   color: var(--accent);
 }
+.g-how {
+  margin: calc(-14 * var(--u)) 0 0;
+  padding: 0 var(--sp-3);
+  color: var(--ink-muted);
+  font-size: clamp(12px, 14 * var(--u), 20px);
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
 #needChrome {
   max-width: 34rem;
   margin: calc(-14 * var(--u)) 0 0;
@@ -281,7 +277,7 @@
   gap: var(--sp-3);
   height: auto;
   padding: var(--sp-1) var(--sp-4) var(--sp-1) var(--sp-3);
-  border-radius: 12px;
+  border-radius: var(--r-panel);
   background: var(--install);
   color: var(--white);
   transform: none;
@@ -349,7 +345,7 @@
   margin: 0;
   padding: var(--sp-3) var(--sp-4);
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--r-panel);
   background: var(--install);
   color: var(--white);
   font-weight: 600;
@@ -362,7 +358,7 @@
 }
 @container (max-height: 330px) and (min-width: 640px) {
   .g-body {
-    --u: clamp(0.62px, min(52cqw / 440, 92cqh / 262), 1.5px);
+    --u: clamp(0.62px, min(52cqw / 440, 92cqh / 244), 1.5px);
     flex-direction: row;
     gap: var(--sp-5);
   }

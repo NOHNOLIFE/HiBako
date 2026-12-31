@@ -72,7 +72,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
         make('span', '', percent(n[k], all)),
       );
     }
-    return [go, bar, list];
+    return kinds.length > 1 ? [go, bar, list] : [go, list];
   }
   function point(el: HTMLElement, kind: string | undefined): void {
     el.dataset.place = placeOf(kind);

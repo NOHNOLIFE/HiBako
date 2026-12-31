@@ -1,10 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2.5 0 105 140" width="420" height="560">
-<path fill="#3f464e" d="M-3 0h106v140H-3z"/>
-<path fill="#cdd5dd" d="M23 27h41l16 16v67a3 3 0 0 1-3 3H23a3 3 0 0 1-3-3V30a3 3 0 0 1 3-3z"/>
-<path fill="#8fa3b7" d="M64 27l16 16H67a3 3 0 0 1-3-3z"/>
-<path fill="none" stroke="#4f6982" stroke-width="2.4" stroke-linecap="round" d="M31.4 37l-2 11M37 37l-2 11M28.8 40.4h11M28 44.6h11"/>
-<path fill="none" stroke="#7c90a5" stroke-width="3.4" stroke-linecap="round" d="M29.7 58h40.6M29.7 66h32M29.7 74h38"/>
-<path fill="none" stroke="#4f6982" stroke-width="4.6" stroke-linecap="round" d="M46 42.5h12"/>
-<rect x="12" y="83" width="34" height="19" rx="4" fill="#273341"/>
-<text x="29" y="97.2" fill="#9fb8d2" font-family="'Segoe UI',system-ui,sans-serif" font-size="13" font-weight="700" text-anchor="middle" letter-spacing=".5">MD</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 320" width="480" height="640">
+<rect width="240" height="320" fill="#40474f"/>
+<path d="M60 62h92l38 38v158a7 7 0 0 1-7 7H60a7 7 0 0 1-7-7V69a7 7 0 0 1 7-7z" fill="#d3dae1"/>
+<path d="M152 62l38 38h-31a7 7 0 0 1-7-7z" fill="#8fa4b8"/>
+<path fill="none" stroke="#48617a" stroke-width="5.5" stroke-linecap="round" d="M81 84l-5 26M95 84l-5 26M73 92h27M71 102h27"/>
+<rect x="108" y="92" width="36" height="11" rx="5.5" fill="#48617a"/>
+<rect x="72" y="129" width="98" height="8" rx="4" fill="#7c91a7"/>
+<rect x="72" y="148" width="80" height="8" rx="4" fill="#7c91a7"/>
+<rect x="72" y="167" width="94" height="8" rx="4" fill="#7c91a7"/>
+<rect x="35" y="190" width="76" height="44" rx="8" fill="#26313e"/>
+<text x="73" y="222" fill="#a9c4e0" font-family="Segoe UI,system-ui,sans-serif" font-size="29" font-weight="700" text-anchor="middle" letter-spacing="1">MD</text>
 </svg>

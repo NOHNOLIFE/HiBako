@@ -135,23 +135,6 @@
 .f-slider > .f-label {
   flex: none;
 }
-.f-lead {
-  height: var(--ctl);
-  margin-left: calc(-1 * var(--sp-2));
-  padding: 0 var(--sp-2);
-  border: 0;
-  background: none;
-  color: var(--ink-2);
-  font-size: var(--fs-sm);
-  justify-content: flex-start;
-}
-.f-lead[aria-pressed='true'] {
-  color: var(--ink-muted);
-}
-.f-lead:not(:disabled):hover {
-  background: var(--fill);
-  color: var(--text);
-}
 
 .keys-drawer .f {
   padding: 0 var(--inset);
@@ -252,29 +235,16 @@
   font-size: var(--fs-sm);
 }
 
-.f-meter > .f-label {
-  flex: none;
-}
-.f-meter-track {
-  flex: 1;
-  min-width: 48px;
-  height: var(--track);
-  overflow: hidden;
-  border-radius: var(--r-pill);
-  background: var(--line2);
-}
-.f-meter-fill {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-}
-.f-meter[data-level='high'] .f-meter-fill {
-  background: var(--warn);
-}
 .f-meter-value {
-  margin-left: auto;
+  --t-icon: var(--ico-sm);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.f-meter[data-level='high'] {
+  --accent-hi: var(--warn);
 }

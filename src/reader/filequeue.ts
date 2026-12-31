@@ -1,6 +1,6 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { Book, PlaylistRun } from '../types/model.ts';
-import type { ActionAt, ListGroup, ListRef, ListSource } from '../types/panes.ts';
+import type { ActionAt, GroupLead, ListGroup, ListRef, ListSource } from '../types/panes.ts';
 import type { ListEdge, ListSwitchApi } from '../types/lists.ts';
 import type { FileItem } from './fileitem.ts';
 import { pageKind } from '../core/model.ts';
@@ -152,7 +152,7 @@ export function fileQueue<T extends FileItem>(ctx: Ctx, o: FileQueueOptions<T>) 
         if (!chosen.length) return [];
         return [
           [
-            { id: 'add', icon: 'book-virtual', label: t('pickAdd'), run: () => addVirtual(chosen, exit) },
+            { id: 'add', icon: 'folder-heart', label: t('pickAdd'), run: () => addVirtual(chosen, exit) },
             { id: 'list', icon: o.icon, label: t('addList'), run: (at) => addToList(chosen, at), stay: true },
             {
               id: 'copy',
@@ -173,6 +173,40 @@ export function fileQueue<T extends FileItem>(ctx: Ctx, o: FileQueueOptions<T>) 
       },
     },
   } satisfies Partial<ListSource<T, FileRun<T>>>;
+}
+export function fileLead<T extends FileItem, G extends FileItem & ListGroup<unknown>>(
+  ctx: Ctx,
+  o: {
+    icon: string;
+    open(g: G): void;
+    items(): readonly T[];
+    grouped(): boolean;
+    move(list: T[], to: ListEdge | number): unknown;
+  },
+): GroupLead<G> {
+  const index = (g: G | null): number => (g ? o.items().findIndex((x) => keyOf(x) === keyOf(g)) : o.items().length);
+  const own = (g: G): T[] => o.items().slice(index(g), index(g) + 1);
+  function open(g: G): void {
+    if (ctx.route.current() !== ctx.route.base()) ctx.route.back();
+    o.open(g);
+  }
+  return {
+    menu: (g) => [
+      [{ id: 'open', icon: o.icon, label: t('groupOpen'), run: () => open(g) }],
+      index(g) < 0
+        ? []
+        : [
+            { id: 'top', icon: 'to-top', label: t('bulkTop'), run: () => o.move(own(g), 'top') },
+            { id: 'bottom', icon: 'to-end', label: t('bulkBottom'), run: () => o.move(own(g), 'bottom') },
+          ],
+    ],
+    fits(g, before) {
+      const items = o.items(),
+        [from, to] = [index(g), index(before)];
+      return from >= 0 && to >= 0 && dropIndex(items, new Set([items[from]]), to, o.grouped()) === to;
+    },
+    drop: (g, before) => void o.move(own(g), index(before)),
+  };
 }
 export const queueInfo = (items: readonly FileItem[]): { n: number; books: number } => ({
   n: items.length,

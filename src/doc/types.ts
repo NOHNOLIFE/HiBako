@@ -4,6 +4,7 @@ import type { BookArrange, FileArrange, ListEdge, ListSwitchApi } from '../types
 
 export interface DocFacts {
   text: string;
+  left: string;
   ratio: number;
   count?: number;
   size?: number;
@@ -57,7 +58,6 @@ export interface DocListApi extends ListSwitchApi {
   move(list: readonly DocItem[], to: ListEdge | number): void;
   arrangeBooks(kind: BookArrange, picked?: readonly DocItem[]): Promise<unknown>;
   arrangeFiles(kind: FileArrange, picked?: readonly DocItem[]): Promise<unknown>;
-  remap(book: BookId, map: ReadonlyMap<PageName, PageName | null>): void;
 }
 
 export interface DocBoot extends DocIntent {
@@ -70,7 +70,7 @@ export interface DocApi {
   readonly on: boolean;
   stop(): void;
   readonly current: DocBoot | null;
-  readonly position: { book: BookId; page: PageName; text: string; ratio: number } | null;
+  readonly position: { book: BookId; page: PageName; text: string } | null;
   restore(target: DocBoot): void;
   exit(): void;
   boot(target: DocBoot, opened: boolean): void;

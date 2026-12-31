@@ -1,3 +1,5 @@
+import type { TileLayout } from '../core/tilegrid.ts';
+import { cell } from '../core/tilegrid.ts';
 import { extend } from '../core/lang.ts';
 import { strays } from '../core/press.ts';
 import { settle } from './dragscroll.ts';
@@ -17,6 +19,21 @@ export interface DropAim<V> {
   line: { x: number; y: number; w: number; h: number };
   value: V;
 }
+export function dropLine(
+  L: TileLayout,
+  k: number,
+  end: boolean,
+  flat: boolean,
+  top?: number,
+): DropAim<unknown>['line'] {
+  const c = cell(L, k),
+    y = Math.min(top ?? c.top, c.top);
+  if (flat) return { x: c.x + 6, y: Math.max(0, (end ? c.top + c.h : y) - 1), w: c.w - 12, h: 2 };
+  const out = L.gap && L.gap / 2 + 2,
+    x = end ? c.x + c.w + L.gap / 2 - 2 : c.x - L.gap / 2 - 2,
+    right = L.left + L.n * (L.w + L.gap) - L.gap;
+  return { x: Math.max(-out, Math.min(right - 4 + out, x)), y, w: 4, h: c.top + c.h - y };
+}
 export interface DragSortOptions<V> {
   area: HTMLElement;
   scroller: HTMLElement;
@@ -26,8 +43,10 @@ export interface DragSortOptions<V> {
   count(): number;
   why?(): string;
   start?(): void;
+  across?(): boolean;
   aim(x: number, y: number): DropAim<V> | null;
   drop(value: V): void;
+  end?(): void;
 }
 export interface DragSortHandle {
   cancel(): boolean;
@@ -72,8 +91,7 @@ export function dragSort<V>(o: DragSortOptions<V>): DragSortHandle {
       if (!drag?.active) return;
       const r = scroller.getBoundingClientRect(),
         edge = Math.min(EDGE, r.height / 4),
-        up = drag.cy - r.top,
-        down = r.bottom - drag.cy;
+        [up, down] = o.across?.() ? [drag.cx - r.left, r.right - drag.cx] : [drag.cy - r.top, r.bottom - drag.cy];
       const dy = !drag.moved
         ? 0
         : up < edge
@@ -103,7 +121,8 @@ export function dragSort<V>(o: DragSortOptions<V>): DragSortHandle {
     line.remove();
     line.hidden = true;
     ghost.remove();
-    area.classList.remove('drag-sorting');
+    if (d.active) area.classList.remove('drag-sorting');
+    o.end?.();
   }
   const block = (e: TouchEvent): void => {
     if (drag?.held) e.preventDefault();
@@ -127,9 +146,9 @@ export function dragSort<V>(o: DragSortOptions<V>): DragSortHandle {
   }
   area.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || !e.isPrimary || !(e.target instanceof Element)) return;
+    stop();
     const touch = e.pointerType === 'touch',
       held = !touch && o.grab(e.target);
-    stop();
     drag = {
       ...{ down: e, held, touch, cx: e.clientX, cy: e.clientY },
       ...{ active: false, moved: false, noted: false, aim: null, frame: 0 },

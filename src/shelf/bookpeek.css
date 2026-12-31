@@ -51,16 +51,17 @@
 }
 .bp-bar {
   flex: 1;
-  height: var(--sp-1);
+  height: var(--track);
   overflow: hidden;
   border-radius: var(--r-inset);
-  background: var(--hover);
+  background: var(--track-bg);
 }
 .bp-fill {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--t-pg-fill);
+  background: var(--ink-2);
+  mask: var(--trail);
 }
 .bp-pct {
   min-width: 3ch;

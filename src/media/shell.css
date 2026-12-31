@@ -1,7 +1,6 @@
 .page:is(.media, .doc) {
   --pad: var(--sp-4);
   --rim: (100vw - var(--dock) - var(--dockL) - 100%) / 2;
-  --safe-l: calc(var(--edge-hot) - var(--dockL) - var(--rim));
   --safe-r: calc(var(--edge-hot) - var(--dock) - var(--rim));
   padding: var(--pad);
   background: transparent;
@@ -29,6 +28,7 @@
   border: solid transparent;
   border-width: var(--pad);
   background: var(--page-bg);
+  overflow: clip;
   clip-path: inset(var(--pad) round var(--r-grp));
   cursor: pointer;
 }
@@ -149,6 +149,11 @@
   touch-action: none;
   outline-offset: -2px;
 }
+.mv-bar:active,
+:root:not([data-touch]) .mv-bar:hover,
+:is(.mv-foot, .cb-line):has(.mv-step:active) .mv-bar {
+  --on: 1;
+}
 .mv-track {
   position: absolute;
   left: 0;
@@ -157,35 +162,39 @@
   height: var(--track);
   margin-top: calc(var(--track) / -2);
   border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--white) 26%, transparent);
+  background: var(--track-bg);
   overflow: hidden;
-  transition: transform var(--dur) var(--ease);
-}
-.mv-bar:hover .mv-track {
-  transform: scaleY(1.6);
+  transform: scaleY(calc(1 + (var(--track-on) - 1) * var(--on, 0)));
+  transform-origin: top;
+  transition: transform var(--dur-fast);
 }
 .mv-fill {
   position: absolute;
   inset: 0;
-  background: var(--accent-grad);
+  background: var(--ink-2);
+  mask: var(--trail);
   transform: scaleX(0);
   transform-origin: left;
+}
+.mv-fill::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--accent-hi);
+  opacity: var(--on, 0);
+  transition: opacity var(--dur-fast);
 }
 .mv-knob {
   position: absolute;
   top: 50%;
   width: var(--knob);
-  height: var(--knob);
-  margin: calc(var(--knob) / -2) 0 0 calc(var(--knob) / -2);
-  border-radius: 50%;
+  height: var(--knob-h);
+  margin: calc(var(--knob-h) / -2) 0 0 calc(var(--knob) / -2);
+  border-radius: var(--r-pill);
   background: var(--white);
-  border: 1px solid var(--accent);
-  opacity: 0;
-  transition: opacity var(--dur);
+  opacity: var(--on, 0);
+  transition: opacity var(--dur-fast);
   pointer-events: none;
-}
-.mv-bar:hover .mv-knob {
-  opacity: 1;
 }
 :root[data-touch] .mv-knob {
   opacity: 1;
@@ -253,16 +262,21 @@
   left: 6%;
   right: 6%;
   top: 0;
-  bottom: max(16px, 5%, (var(--panel-h) + 20px) * var(--info, 0));
+  bottom: max(16px, 5%);
   overflow: clip;
-  transition: bottom var(--dur);
   font-size: clamp(19px, 3.1vw, 36px);
   line-height: 1.35;
 }
 .page.media.video .mv-cue {
   position: sticky;
-  bottom: max(16px, (var(--clear) + var(--panel-h) + 8px) * var(--info, 0));
+  bottom: calc(var(--lift-bar, 0px) + var(--lift-row, 0px) + var(--sp-4));
   transition: bottom var(--dur);
+}
+.bottom-open #reader {
+  --lift-bar: var(--bar-h);
+}
+#reader.video-row {
+  --lift-row: calc(var(--bar-line) + var(--edge-gap));
 }
 .media.video .mv-subs:empty {
   display: none;
@@ -418,11 +432,10 @@
 .mv-ext,
 .t-chip.t-type {
   --kind: var(--kind-doc);
-  background: color-mix(in srgb, color-mix(in srgb, var(--kind) 18%, #12151a) var(--chip-a, 90%), transparent);
   color: color-mix(in srgb, var(--kind) 75%, var(--text));
 }
 .mv-ext {
-  --chip-a: 60%;
+  background: color-mix(in srgb, color-mix(in srgb, var(--kind) 18%, #12151a) var(--chip-a, 60%), transparent);
   flex: none;
   padding: 0 var(--sp-1);
   border-radius: var(--r-btn);
@@ -465,7 +478,7 @@
 .mv-card > .mv-subs {
   position: relative;
   justify-content: center;
-  margin-right: calc(56px + clamp(4px, 1.2vw, var(--sp-3)));
+  margin-right: calc(var(--time-w) + clamp(4px, 1.2vw, var(--sp-3)));
   color: color-mix(in srgb, var(--accent-hi) 72%, var(--white));
   font-size: 15px;
   line-height: 24px;
@@ -480,7 +493,7 @@
   inset: 0;
   display: block;
   border: 0 solid rgb(255 255 255 / 36%);
-  color: var(--accent-hi);
+  color: var(--ink-1);
   opacity: 0;
   transition: opacity var(--dur);
 }
@@ -492,98 +505,29 @@
   width: 100%;
   height: 100%;
 }
-.mv-go,
-.tb-play {
-  border-radius: 50%;
+.mv-play > .i {
+  fill: currentColor;
 }
-.mv-go {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--ctl);
-  height: var(--ctl);
-  background: var(--primary);
-  color: var(--accent-ink);
-  cursor: pointer;
-  transition: background-color var(--dur-fast);
-}
-.mv-card:not(:has(> .mv-stage)) .mv-go {
-  display: none;
-}
-.mv-go:hover {
-  background: var(--accent-hi);
-}
-:is(.mv-go, .mv-mask) > .i {
+.mv-mask > .i {
   grid-area: 1 / 1;
-  width: var(--ico);
-  height: var(--ico);
   fill: currentColor;
 }
 .mv-mask > .i {
   width: clamp(30px, 24%, 64px);
   height: auto;
 }
-.playing :is(.mv-go, .mv-mask) > :first-child,
-:is(.page, .deck-cover):not(.playing) :is(.mv-go, .mv-mask) > :nth-child(2) {
+.playing .mv-mask > :first-child,
+:is(.page, .deck-cover):not(.playing) .mv-mask > :nth-child(2) {
   visibility: hidden;
 }
 .doc .mv-mask > .i {
   fill: none;
 }
-.page:not(.playing) > .mv-card .mv-fill {
-  background: var(--ink-2);
-}
 .mv-time {
-  width: 56px;
+  width: var(--time-w);
 }
 .mv-card .mv-time {
-  place-items: center end;
   color: var(--ink-2);
-}
-
-.page.media.video {
-  --clear: calc(max(var(--bar-h), var(--edge-hot-b)) - var(--cbpin) + var(--sp-2));
-  --panel-h: calc(var(--ctl) + 48px);
-  overflow: clip;
-}
-.mv-rail {
-  position: absolute;
-  z-index: 2;
-  inset: 50% 0 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding-bottom: var(--sp-3);
-  pointer-events: none;
-}
-.mv-panel {
-  position: sticky;
-  bottom: var(--clear);
-  width: min(
-    100% - 2 * max(var(--sp-3), var(--safe-l), var(--safe-r)),
-    max(560px, min(80vh - 0.8 * (var(--tpin-y) + var(--cbpin)), 1016px))
-  );
-  height: var(--panel-h);
-  padding: var(--sp-2) var(--sp-4);
-  border-color: var(--line3);
-  opacity: var(--info, 0);
-  transition: opacity var(--dur-fast);
-}
-.mv-panel > .mv-head {
-  justify-content: center;
-  margin-bottom: var(--sp-1);
-}
-.mv-panel .mv-time {
-  color: var(--text);
-}
-.page.media.video.mv-awake {
-  --info: 1;
-}
-.mv-awake .mv-panel {
-  pointer-events: auto;
-}
-.page.media:is(.mv-failed, .mv-out) > .mv-rail {
-  display: none;
 }
 
 #reader.single-file .page.audio {
@@ -592,10 +536,14 @@
 #reader.single-file .audio > .mv-card {
   display: flex;
   flex-direction: column;
-  width: min(100% + 32px - 2 * var(--edge-hot), 880px);
-  height: min(100%, max(300px, 54%));
+  width: min(100% + 32px - 2 * var(--edge-hot), var(--card-w, 560px));
+  height: min(100%, var(--card-h, clamp(300px, 44%, 420px)));
   padding: 0;
   overflow: hidden;
+}
+#reader.single-file .audio > .mv-card:has(.has-subs) {
+  --card-w: 880px;
+  --card-h: max(300px, 54%);
 }
 #reader.single-file .audio > .mv-card > .mv-glass {
   --fog-h: 100%;
@@ -606,7 +554,11 @@
 #reader.single-file .audio > .mv-card > .mv-foot {
   align-self: stretch;
   height: auto;
-  margin: auto var(--sp-4) var(--sp-4);
+  margin: auto var(--sp-4) var(--sp-3);
+}
+.mv-foot > .icon-btn {
+  width: var(--ctl-xs);
+  height: var(--ctl-xs);
 }
 .mv-stage {
   flex: 1;

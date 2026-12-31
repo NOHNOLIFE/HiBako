@@ -1,18 +1,23 @@
-import type { BulkHandle, ItemSource, ListGroup, ListRef } from '../types/panes.ts';
-import type { Density, ListLook, RowView, ViewSize } from '../types/prefs.ts';
+import type { BulkHandle, GroupLead, ItemSource, ListGroup, ListRef } from '../types/panes.ts';
+import type { Density, FocusLook, ListLook, RowView } from '../types/prefs.ts';
 import type { PageKind } from '../types/model.ts';
 import type { SheetMoveAction } from './sheet.ts';
-import { rowView } from '../core/viewmode.ts';
-import { layout, cell, range, near, CELL_MIN } from '../core/tilegrid.ts';
+import { focusOf, rowView } from '../core/viewmode.ts';
+import { layout, cell, grow, hit, range, near, CARD, CELL_MIN } from '../core/tilegrid.ts';
+import { lens, lensRows } from '../core/lens.ts';
 import { norm } from '../core/match.ts';
+import { t } from '../core/locale.ts';
 import { make } from './dom.ts';
-import { fullName, setName } from './names.ts';
+import { dragging, onScrollbar, pressing, sideways, track } from './dragscroll.ts';
+import { edgeRefresh } from './gesture.ts';
 import { inUse } from './inuse.ts';
 import { vgrid } from './vgrid.ts';
 import type { VGridOptions } from './vgrid.ts';
-import { virtMark } from './virtmark.ts';
-import { hotTracker, setCur, setTier, tickCheck } from './tilekit.ts';
+import { hotTracker, setCur, setTier } from './tilekit.ts';
+import { groupStar } from './groupstar.ts';
+import type { GroupStar } from './groupstar.ts';
 import { listPick } from './listpick.ts';
+import { pad } from './pic.ts';
 import { renaming, afterRename } from './rename.ts';
 
 export interface ListFilter {
@@ -22,9 +27,9 @@ export interface ListFilter {
 export interface ItemListOptions<T, G extends ListGroup<T>> extends ItemSource<T, G> {
   scroller: HTMLElement;
   into?: HTMLElement;
-  look(): ListLook;
+  look(): Pick<ListLook, 'view'> & Partial<ListLook>;
   roomy?: boolean;
-  grid?: (width: number, size: ViewSize) => { cols: number; gap: number };
+  grid?: { cols: number; gap: number };
   mount?: Pick<VGridOptions, 'margin' | 'all'>;
   pin?(el: HTMLElement): boolean;
   select?(k: number, byKey: boolean): void;
@@ -66,22 +71,20 @@ export interface ItemList<T, G extends ListGroup<T>> {
   readonly sel: number;
 }
 
-const COMPACT = 76,
-  ROOMY_MIN = 156,
-  ROOMY_GAP = 12,
-  HEAD = 32,
-  ROOMY_HEAD = 52,
+const HEAD = { normal: 32, roomy: 52 },
+  EDGE = 8,
   ROW: NonNullable<ItemSource<unknown, ListGroup<unknown>>['rows']> = {
     mix: { normal: 52, roomy: 68, min: 320 },
     text: { normal: 34, roomy: 44, min: 280 },
   },
+  LOW = { l: 84, m: 68 },
   MARGIN = 14,
   BROWSE = 1500,
-  FLASH = 1500;
-let jumpAt = -Infinity;
-export const jumped = (): void => {
-  jumpAt = performance.now();
-};
+  NOTCH = 50,
+  REST = 160,
+  CHASE = 90,
+  LAG = 0.35;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 type ItemEl = HTMLElement & { _cur?: boolean; _at?: number };
 
 export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): ItemList<T, G> {
@@ -99,6 +102,10 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     filter: ListFilter | null = null,
     words: string[] = [],
     row: RowView | null = null,
+    named = false,
+    tall = 0,
+    stars: GroupStar | null = null,
+    shade: HTMLElement | null = null,
     hays = new Map<string, string>();
   (o.into ?? scroller).append(space);
   if (!o.grid && !o.roomy) space.classList.add('tile-inset');
@@ -140,6 +147,8 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
   }
   function read(): void {
     groups = o.groups();
+    named = groups.length > 1 && groups.some((g) => g.name);
+    if (named) stars ??= groupStar<G>(starHost);
     if (words.length || filter?.kinds.size)
       groups = groups
         .map((g) => {
@@ -170,28 +179,11 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     sized: true,
     ...o.mount,
     head: {
-      key: (g) => groups[g].key,
-      build() {
-        const el = make('div', 'il-head');
-        el.append(virtMark(), make('strong'), make('small', 'count'));
-        if (picks) el.append(tickCheck());
-        return el;
-      },
-      place(el, i) {
-        const g = groups[i],
-          [mark, name, count] = el.children as unknown as HTMLElement[],
-          title = g.name?.() ?? '',
-          text = fullName(title);
-        mark.hidden = !g.virt;
-        name.classList.toggle('virt-name', !!g.virt);
-        el.classList.toggle('current', !!g.now);
-        el.dataset.group = g.key;
-        if (name.dataset.tip !== text) {
-          name.dataset.tip = text;
-          setName(name, title);
-        }
-        if (count.textContent !== String(g.n)) count.textContent = String(g.n);
-        picks?.paintHead(el, i);
+      key: (g) => (row ? '=' : '+') + groups[g].key,
+      build: () => stars!.build(),
+      place(el, g) {
+        stars!.place(el, g);
+        picks?.paintHead(el, g);
       },
     },
     ikey(k) {
@@ -213,6 +205,12 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
       if (el._at !== stamp) {
         const it = at(k)!;
         o.sync?.(el, it.item, it.g);
+        const { w, h } = cell(vg.layout!, k),
+          round = vg.layout!.round?.[k],
+          tall = vg.lens ? w : h;
+        if (vg.lens) el.style.setProperty('--lens-w', h + 'px');
+        el.classList.toggle('t-low', !row && tall < (space.dataset.tier === 'l' ? LOW.l : LOW.m));
+        el.style.borderRadius = round ? [1, 2, 4, 8].map((b) => (round & b ? 'var(--star-r)' : '0')).join(' ') : '';
         el._at = stamp;
       }
       picks?.paint(el, k);
@@ -220,7 +218,7 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
         const it = at(k)!;
         o.load(el, it.item, it.g, away, resized);
       }
-      mark(el, k === cur, performance.now() - jumpAt < FLASH);
+      mark(el, k === cur);
       if (o.select) {
         if (!o.pin) el.setAttribute('aria-selected', String(k === sel));
         if (k === sel && hot.hot !== el && (held || !o.pin)) force(el);
@@ -228,6 +226,11 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     },
     keep: () => [cur, sel],
     drop: (el) => o.drop?.(el),
+    painted() {
+      if (!vg.lens) return;
+      shade!.style.transform = 'translateX(' + Math.round(vg.lens.focus - vg.width) + 'px)';
+      stars?.sync();
+    },
   });
   const picks =
     o.edit && o.bulk
@@ -240,7 +243,7 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
           keys: () => all().keys,
           items: () => all().items,
           start: (g) => starts[g],
-          layout: () => vg.layout,
+          grid: vg,
           rows: () => !!row,
           filtered: () => words.length > 0 || !!filter?.kinds.size,
           repaint: () => vg.paint(),
@@ -248,9 +251,40 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
           unpin,
         })
       : null;
-  function mark(el: ItemEl | undefined, on: boolean, flash = false): void {
+  const edit = o.edit,
+    starHost = {
+      scroller,
+      space,
+      groups: () => groups,
+      start: (g: number) => starts[g],
+      grid: vg,
+      rows: () => !!row,
+      dragStart: () => o.dragStart?.(),
+      lead: wholeLead(),
+    };
+  function wholeLead(): GroupLead<G> | undefined {
+    const lead: GroupLead<G> | undefined =
+      o.lead ??
+      (edit && {
+        menu: (g) => [
+          [{ id: 'group', icon: 'select-all', label: t('groupPick'), run: () => picks?.pickGroup(groups.indexOf(g)) }],
+          ...edit.menu([...g.items()], () => {}),
+        ],
+        ...(edit.sorts?.() && {
+          drop: (g: G, before: G | null) =>
+            edit.drop?.([...g.items()], before ? starts[groups.indexOf(before)] : total),
+        }),
+      });
+    return (
+      lead && {
+        ...lead,
+        why: () => (words.length || filter?.kinds.size ? t('dragFiltered') : (lead.why?.() ?? '')),
+      }
+    );
+  }
+  function mark(el: ItemEl | undefined, on: boolean): void {
     if (!el || el._cur === on) return;
-    setCur(el, on, { aria: 'location', flash: on && flash && el._cur !== undefined });
+    setCur(el, on, 'location');
     el._cur = on;
   }
 
@@ -278,6 +312,7 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     pin: (el) =>
       el.matches('.editing,.menu-open') || !!o.pin?.(el) || (!!o.select && !forcing && (held || (!o.pin && !inside))),
     onHot(el) {
+      stars?.near(el ? groupAt(+el.dataset.k!) : -1);
       if (!el || !o.select || forcing) return;
       setSel(+el.dataset.k!);
       o.select(sel, false);
@@ -324,16 +359,59 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
   }
 
   function lay(): void {
-    const { view, size = 'normal' } = o.look(),
+    const look = o.look(),
+      { view, size = 'normal' } = look,
       dens: Density = o.roomy || o.grid ? 'roomy' : 'normal',
       shape = o.shape?.() ?? 4 / 3,
-      heads = groups.some((g) => g.name),
-      rows = o.rows ?? ROW;
+      rows = o.rows ?? ROW,
+      base = o.roomy && !o.card ? CARD[size] : null;
     row = rowView(view);
+    const zoom = look.focus && !row && base && total ? lensFit(base, shape, focusOf(look)) : null;
+    if (!zoom) lensOn(false);
+    const seam = named && !row,
+      inset = !o.roomy && !o.grid,
+      side = seam && inset;
+    space.classList.toggle('il-seam', seam);
+    scroller.classList.toggle('bleed', side || (inset && !!row));
     space.dataset.view = view;
     space.dataset.size = dens;
     space.style.setProperty('--box-ar', String(1 / shape));
+    for (const el of space.querySelectorAll<HTMLElement>('.t-bk.has-pic')) pad(el);
     if (!total) return vg.clear();
+    const ratio =
+      view === 'masonry' && !o.card
+        ? (k: number) => {
+            const it = at(k)!;
+            return o.ratio?.(it.item, it.g);
+          }
+        : undefined;
+    if (zoom) {
+      const { top, height } = zoom;
+      vg.lay(
+        () =>
+          layout(
+            groups.map((g) => g.n),
+            {
+              width: top + height,
+              pad: [0, 0, 0, top],
+              ratio: 1 / shape,
+              gap: base!.gap,
+              cols: zoom.rows,
+              flow: true,
+              ...(named && { head: 0 }),
+              masonry: ratio && ((k) => 1 / Math.max(0.4, Math.min(2, ratio(k) || shape))),
+            },
+          ),
+        (L) =>
+          lens(L, {
+            view: space.clientWidth,
+            bend: zoom.bend,
+            scale: zoom.edge === 'scale',
+            mid: top + height / 2,
+          }),
+      );
+      return laid(CARD[size].min);
+    }
     vg.lay((width) =>
       layout(
         groups.map((g) => g.n),
@@ -341,49 +419,156 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
           width,
           ratio: shape,
           gap: 0,
-          head: heads ? (o.roomy ? ROOMY_HEAD : HEAD) : 0,
           ...(row
-            ? {
-                min: rows[row].min,
-                h: rows[row][dens] ?? rows[row].normal,
-                space: heads ? (dens === 'roomy' ? 28 : 10) : 0,
-              }
-            : o.roomy
-              ? {
-                  min: o.card ? Math.round(o.card.min * 1.2) : ROOMY_MIN,
-                  h: o.card?.h.roomy,
-                  gap: ROOMY_GAP,
-                  space: heads ? 28 : 0,
-                }
-              : o.card
-                ? { min: o.card.min, h: o.card.h.normal, flow: true }
-                : { min: size === 'compact' ? COMPACT : CELL_MIN, flow: true }),
-          ...(!row && o.grid?.(width, size)),
-          masonry:
-            view === 'masonry' && !o.card
-              ? (k) => {
-                  const it = at(k)!;
-                  return o.ratio?.(it.item, it.g);
-                }
-              : undefined,
+            ? { min: rows[row].min, h: rows[row][dens] ?? rows[row].normal }
+            : base
+              ? { min: base.min * grow(width), gap: base.gap }
+              : !o.card
+                ? { min: CELL_MIN }
+                : o.roomy && size === 'normal'
+                  ? { gap: CARD[size].gap, min: o.card.min * 1.2, h: o.card.h.roomy }
+                  : { ...(o.roomy && { gap: CARD[size].gap }), min: o.card.min, h: o.card.h.normal }),
+          ...(!row && o.grid),
+          ...(side && { pad: [EDGE, 0, 0, 0] as const }),
+          ...(named && { head: row ? HEAD[o.roomy ? 'roomy' : 'normal'] : 0 }),
+          masonry: ratio,
         },
       ),
     );
-    setTier(space, row ? CELL_MIN : vg.layout!.w);
+    laid(row ? CELL_MIN : (base?.min ?? vg.layout!.w));
+  }
+  function laid(tier: number): void {
+    setTier(space, tier);
+    space.style.setProperty('--seam', vg.layout!.gap + 'px');
+    tall = scroller.clientHeight;
     stamp++;
+  }
+  function lensOn(on: boolean): void {
+    if (on === scroller.classList.contains('is-lens')) return;
+    scroller.classList.toggle('is-lens', on);
+    if (on) {
+      shade ??= make('div', 'il-shade');
+      space.append(shade);
+      scroller.addEventListener('wheel', wheel, { passive: false });
+    } else {
+      shade?.remove();
+      scroller.removeEventListener('wheel', wheel);
+    }
+    queueMicrotask(edgeRefresh);
+  }
+  function lensFit(card: { min: number; gap: number }, shape: number, look: FocusLook) {
+    lensOn(true);
+    space.dataset.edge = look.edge;
+    shade!.style.setProperty('--dim', look.dim + '%');
+    const css = getComputedStyle(space),
+      top = parseFloat(css.paddingTop),
+      height = scroller.clientHeight - top - parseFloat(css.paddingBottom),
+      rows = lensRows({ width: space.clientWidth, height }, card, shape);
+    return height > 0 ? { ...look, rows, top, height } : null;
+  }
+  const roll = track(scroller, 'scrollTop');
+  let goal = 0,
+    spot = 0,
+    chasing = 0,
+    chasedAt = 0,
+    wheelAt = -Infinity,
+    fine = false,
+    resting = 0;
+  function halt(): void {
+    cancelAnimationFrame(chasing);
+    chasing = 0;
+  }
+  function glideTo(to: number, smooth: boolean): void {
+    goal = to;
+    if (!smooth || calm.matches) {
+      halt();
+      scroller.scrollTop = to;
+    } else if (!chasing && Math.abs(to - scroller.scrollTop) >= 1) {
+      spot = scroller.scrollTop;
+      chasedAt = performance.now();
+      chasing = requestAnimationFrame(chase);
+    }
+  }
+  function chase(now: number): void {
+    chasing = 0;
+    if (!vg.lens || Math.abs(scroller.scrollTop - spot) > 2) return;
+    const d = goal - spot,
+      left = d * Math.exp((-Math.max(0, now - chasedAt) / CHASE) * (1 + (d / (LAG * vg.width)) ** 2));
+    chasedAt = now;
+    spot = Math.abs(left) < 0.5 ? goal : goal - left;
+    scroller.scrollTop = spot;
+    if (spot !== goal) chasing = requestAnimationFrame(chase);
+  }
+  function wheel(e: WheelEvent): void {
+    const Z = vg.lens,
+      d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY,
+      now = performance.now();
+    if (!Z || e.ctrlKey || !d) return;
+    e.preventDefault();
+    fine = !e.deltaMode && (Math.abs(d) < NOTCH || (fine && now - wheelAt < REST));
+    wheelAt = now;
+    if (fine) {
+      halt();
+      return void roll.by(d);
+    }
+    const from = chasing ? goal : scroller.scrollTop;
+    glideTo(Math.max(0, Math.min(Z.len, from + Math.sign(d) * (Z.step || vg.layout!.h))), true);
+  }
+  function rest(): void {
+    clearTimeout(resting);
+    if (!vg.lens?.step) return;
+    resting = setTimeout(() => {
+      if (!vg.lens || !scroller.clientHeight || chasing) return;
+      if (dragging() || pressing()) return rest();
+      glideTo(vg.lens.to(scroller.scrollTop + vg.layout!.h / 2), true);
+    }, REST);
+  }
+  if (o.roomy) {
+    scroller.addEventListener('scroll', rest, { passive: true, signal });
+    scroller.addEventListener('pointerdown', halt, { capture: true, signal });
+    const still = (): void => {};
+    sideways(
+      {
+        grab: (e) =>
+          !vg.lens || e.button || !scroller.contains(e.target as Node) || onScrollbar(scroller, e.clientX, e.clientY)
+            ? null
+            : {
+                el: scroller,
+                track: {
+                  ...roll,
+                  land(d) {
+                    const at = scroller.scrollTop;
+                    return vg.lens?.step ? vg.lens.to(at + d + vg.layout!.h / 2) - at : d;
+                  },
+                },
+                move: still,
+                end: still,
+                cancel: still,
+              },
+      },
+      signal,
+    );
   }
   function steady(fn: () => void): void {
     const L = vg.layout,
+      Z = vg.lens,
       top = scroller.scrollTop - vg.offset;
     let k = -1,
       off = 0;
     if (L && top > 0) {
-      const inView = (q: number): boolean => {
-        if (q < 0 || q >= L.total) return false;
-        const c = cell(L, q);
-        return c.top + c.h > top && c.top < top + scroller.clientHeight;
-      };
-      k = inView(sel) ? sel : inView(cur) ? cur : (range(L, top, top + scroller.clientHeight).items[0] ?? -1);
+      const [lo, hi] = vg.span(),
+        inView = (q: number): boolean => {
+          if (q < 0 || q >= L.total) return false;
+          const c = cell(L, q);
+          return c.top + c.h > lo && c.top < hi;
+        };
+      k = inView(sel)
+        ? sel
+        : inView(cur)
+          ? cur
+          : Z
+            ? hit(L, 0, top + L.h / 2, hi - lo)
+            : (range(L, lo, hi).items[0] ?? -1);
       if (k >= 0) off = cell(L, k).top - top;
     }
     const anchor = refAt(k),
@@ -396,7 +581,9 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
       sel = total ? (to >= 0 ? to : Math.min(sel, total - 1)) : -1;
     }
     const to = find(anchor);
-    if (to >= 0 && vg.layout) scroller.scrollTop = cell(vg.layout, to).top + vg.offset - off;
+    if (to < 0 || !vg.layout) return;
+    if (!vg.lens !== !Z) reveal(to, 'center');
+    else scroller.scrollTop = cell(vg.layout, to).top + vg.offset - off;
   }
   function update(next?: ListFilter): void {
     if (next) {
@@ -410,12 +597,14 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
       lay();
     });
     vg.soon();
+    stars?.sync();
   }
   const update_ = (): void => update();
   function relayout(): void {
     if (!total) return;
     steady(lay);
     vg.paint();
+    stars?.sync();
   }
   function resized(): void {
     if (o.look().view !== 'masonry') return;
@@ -426,16 +615,18 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
   }
   function seen(k: number): boolean {
     const { top, h } = cell(vg.layout!, k),
-      y = top + vg.offset;
-    return y >= scroller.scrollTop && y + h <= scroller.scrollTop + scroller.clientHeight;
+      [lo, hi] = vg.span();
+    return top >= lo && top + h <= hi;
   }
-  function reveal(k: number, how: 'center' | 'nearest' | 'seen'): void {
+  function reveal(k: number, how: 'center' | 'nearest' | 'seen', smooth = false): void {
     const L = vg.layout;
-    if (L && k >= 0 && k < total && !(how === 'seen' && seen(k))) {
+    const keep = how === 'seen' || (how === 'nearest' && !!vg.lens && !smooth);
+    if (L && k >= 0 && k < total && !(keep && seen(k))) {
       const c = cell(L, k),
         y = c.top + vg.offset,
         H = scroller.clientHeight;
-      if (how !== 'nearest') scroller.scrollTop = y - Math.max(0, (H - c.h) / 2);
+      if (vg.lens) glideTo(vg.lens.to(c.top + c.h / 2), smooth);
+      else if (how !== 'nearest') scroller.scrollTop = y - Math.max(0, (H - c.h) / 2);
       else if (y - MARGIN < scroller.scrollTop) scroller.scrollTop = y - MARGIN;
       else if (y + c.h + MARGIN > scroller.scrollTop + H) scroller.scrollTop = y + c.h + MARGIN - H;
     }
@@ -447,13 +638,13 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     if (k === cur) return;
     mark(vg.node(cur), false);
     cur = k;
-    mark(vg.node(k), true, performance.now() - jumpAt < FLASH);
+    mark(vg.node(k), true);
     if (follow && k >= 0 && vg.layout && !browsing()) reveal(k, 'seen');
     else vg.soon();
   }
   const sizes = new ResizeObserver(() => {
     if (!vg.layout || !scroller.clientHeight) return;
-    if (space.clientWidth !== vg.width) relayout();
+    if (space.clientWidth !== vg.width || (o.roomy && o.look().focus && scroller.clientHeight !== tall)) relayout();
     else vg.paint();
   });
   sizes.observe(scroller);
@@ -472,24 +663,26 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     setCur: setCurrent,
     select,
     move(act) {
-      const L = vg.layout,
-        H = scroller.clientHeight;
+      const L = vg.layout;
       if (!L) return;
+      const [lo, hi] = vg.span(),
+        line = (d: number, far = false): number => near(L, sel, d, far, hi - lo),
+        across = !!vg.lens;
       select(
         {
-          left: sel - 1,
-          right: sel + 1,
+          left: across ? line(-1) : sel - 1,
+          right: across ? line(1) : sel + 1,
           home: 0,
           end: total - 1,
-          up: near(L, sel, -1, false, H),
-          down: near(L, sel, 1, false, H),
-          pageUp: near(L, sel, -1, true, H),
-          pageDown: near(L, sel, 1, true, H),
+          up: across ? sel - 1 : line(-1),
+          down: across ? sel + 1 : line(1),
+          pageUp: line(-1, true),
+          pageDown: line(1, true),
         }[act],
       );
-      reveal(sel, 'nearest');
+      reveal(sel, 'nearest', true);
     },
-    reveal,
+    reveal: (k, how) => reveal(k, how),
     revealGroup() {
       const g = groups.findIndex((x) => x.now);
       reveal(g < 0 ? -1 : starts[g], 'seen');
@@ -504,11 +697,12 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     node: (k) => vg.node(k),
     refresh: (test) => vg.refresh(test),
     picked: () => picks?.picked() ?? [],
-    dragging: () => !!picks?.dragging(),
+    dragging: () => space.classList.contains('drag-sorting'),
     multi: () => !!picks?.multi(),
     tap: (k) => !!picks?.tap(k),
-    escape: () => !!picks?.escape(),
+    escape: () => !!stars?.escape() || !!picks?.escape(),
     clear() {
+      lensOn(false);
       vg.clear();
       groups = [];
       starts = [];
@@ -518,8 +712,13 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     destroy() {
       ctl.abort();
       cancelAnimationFrame(frame);
+      clearTimeout(resting);
+      halt();
       sizes.disconnect();
+      lensOn(false);
       picks?.destroy();
+      stars?.destroy();
+      scroller.classList.remove('bleed');
       hot.destroy();
       vg.destroy();
       space.remove();

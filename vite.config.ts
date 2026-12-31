@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: './',
     publicDir: 'public',
-    plugins: [mvPlugin(version)],
+    plugins: [mvPlugin()],
     define: { __MV_VERSION__: JSON.stringify(version) },
     server: { host: '127.0.0.1', port: 4175, strictPort: true, open: !process.env.MV_NO_BROWSER },
     preview: { host: '127.0.0.1', port: 4173, strictPort: true, open: false },

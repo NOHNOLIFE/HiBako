@@ -1,5 +1,6 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { Book, Page } from '../types/model.ts';
+import type { MediaPlayer } from '../media/types.ts';
 import { t, fmt } from '../core/locale.ts';
 import { extend } from '../core/lang.ts';
 import { COPY_MAX_BYTES, copyBlock, copyFailKey, copyTooBig } from '../core/copyfile.ts';
@@ -7,7 +8,10 @@ import { sizeText } from '../core/exportplan.ts';
 import { make, say } from '../ui/dom.ts';
 import { raiseNotices, noticeHost } from '../ui/noticelayer.ts';
 import { spinner } from '../ui/spinner.ts';
+import { withMedia } from '../core/medialease.ts';
+import { embeddedPicture } from '../media/audioprobe.ts';
 import { convertImage, imageBlob } from './shrink.ts';
+import { limits } from './limits.ts';
 
 extend({
   cfNone: ['No current file', '没有当前文件', '現在のファイルがありません', '현재 파일이 없습니다'],
@@ -75,17 +79,33 @@ class Refused extends Error {
   }
 }
 
+const clipboard = (): boolean =>
+  typeof ClipboardItem !== 'undefined' && !!navigator.clipboard && typeof navigator.clipboard.write === 'function';
 export function canCopyFile(ctx: Pick<Ctx, 'media'>): string | null {
-  const clipboard =
-    typeof ClipboardItem !== 'undefined' && !!navigator.clipboard && typeof navigator.clipboard.write === 'function';
-  const why = copyBlock({ kind: ctx.media.focus()?.kind, clipboard });
+  const why = copyBlock({ kind: ctx.media.focus()?.kind, clipboard: clipboard() });
   return why && t(why);
 }
 
-export async function copyFile(ctx: Pick<Ctx, 'media' | 'resolver' | 'canCopyFile'>): Promise<void> {
+async function framePng(el: HTMLVideoElement) {
+  const w = el.videoWidth,
+    h = el.videoHeight;
+  if (!w || !h || el.readyState < 2) throw new Refused('cfDecode');
+  const canvas = new OffscreenCanvas(w, h);
+  canvas.getContext('2d')!.drawImage(el, 0, 0);
+  return { blob: await canvas.convertToBlob(), w, h, scaled: false };
+}
+
+export async function copyFile(
+  ctx: Pick<Ctx, 'media' | 'resolver' | 'canCopyFile'>,
+  player?: MediaPlayer,
+): Promise<void> {
   async function png(book: Book, page: Page) {
-    const res = await ctx.resolver.openImage(book, page);
-    const src = await imageBlob(res);
+    if (player?.kind === 'video') return framePng(player.el as HTMLVideoElement);
+    const res = player ? undefined : await ctx.resolver.openImage(book, page);
+    const src = res
+      ? await imageBlob(res)
+      : await withMedia(ctx.resolver, { book, page }, { purpose: 'art', timeout: limits.read }, embeddedPicture);
+    if (!src) throw new Refused('cfDecode');
     const big = copyTooBig(src.size, page.w, page.h);
     if (big) throw new Refused(big, { size: sizeText(COPY_MAX_BYTES) });
     const out = await convertImage(src, { kind: 'copy' }, res);
@@ -114,8 +134,8 @@ export async function copyFile(ctx: Pick<Ctx, 'media' | 'resolver' | 'canCopyFil
     return key ? t(key) : String((e as { message?: string } | null)?.message || name || '');
   }
 
-  const blocked = ctx.canCopyFile(),
-    tg = ctx.media.focus();
+  const blocked = player ? (clipboard() ? null : t('cfClip')) : ctx.canCopyFile(),
+    tg = player ?? ctx.media.focus();
   if (blocked || !tg) return say(blocked ?? t('cfNone'));
   let failure: unknown = null;
   const result = png(tg.book, tg.page);

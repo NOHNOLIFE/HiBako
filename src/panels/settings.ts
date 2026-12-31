@@ -122,6 +122,7 @@ export function createPanel(ctx: Ctx, spec: PanelSpec) {
   if (spec.entries) {
     const box = make('div', 'set-entries btn-group');
     for (const e of spec.entries) {
+      if (e.href && box.lastElementChild?.matches('button')) box.append(make('span', 'sep'));
       const b = make(e.href ? 'a' : 'button', 'icon-btn');
       if (e.href) Object.assign(b, { href: e.href, target: '_blank', rel: 'noopener noreferrer' });
       if (e.act) b.dataset.act = e.act;
@@ -325,8 +326,10 @@ export function install(ctx: Ctx): void {
     ],
     foot,
     entries: [
-      { icon: 'keyboard', label: 'help', act: 'help' },
       { icon: 'news', label: 'news', act: 'news' },
+      { icon: 'help', label: 'help', act: 'help' },
+      { icon: 'discord', label: 'discord', href: 'https://discord.gg/kfCtHuX8Bm' },
+      { icon: 'x', label: 'xAccount', href: 'https://x.com/HiBako_X' },
       { icon: 'github', label: 'github', href: 'https://github.com/NOHNOLIFE/HiBako' },
       { icon: 'license', label: 'licenses', href: 'THIRD-PARTY-NOTICES.txt' },
     ],

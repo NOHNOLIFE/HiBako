@@ -1,7 +1,7 @@
 import type { Book, DirRef, Source } from '../types/model.ts';
 import type { Grade, GradeBook } from './match.ts';
 import type { ScanGroup } from '../types/provider.ts';
-import { norm, grade } from './match.ts';
+import { byFit, norm, grade } from './match.ts';
 export interface Candidate extends ScanGroup {
   names: string[];
   hash?: string | null;
@@ -19,6 +19,7 @@ export interface MatchPair extends Grade {
   source: Source;
   merged: boolean;
   cand: Candidate;
+  near?: number;
 }
 
 export interface RestoreCandView {
@@ -71,10 +72,10 @@ export function planRestore({
   if (!cands.length) return { kind: 'none', note: 'noImages' };
   if (!mine.length) return { kind: 'none', note: 'noMatch' };
   if (!mine[0].merged) {
-    const ps = [...graded].sort((p, q) => q.score - p.score),
+    const ps = [...graded].sort(byFit),
       best = ps[0]?.level ? ps[0] : (ps.find((p) => p.cand.dir === dir) ?? (ps.length === 1 ? ps[0] : null));
     if (!best) return { kind: 'none', note: 'noMatch' };
-    return { kind: best.level === 2 ? 'sure' : 'force', best };
+    return { kind: best.level === 2 && !(ps[1] && byFit(best, ps[1]) === 0) ? 'sure' : 'force', best };
   }
   if (matched.length)
     return {

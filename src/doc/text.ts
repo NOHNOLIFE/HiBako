@@ -45,6 +45,7 @@ function view(bytes: Uint8Array, mount: DocMount, ext: 'md' | 'txt'): DocHandle 
   const root = div('doc-text'),
     head = div('doc-space'),
     tail = div('doc-space');
+  head.append(div('doc-paper'));
   root.append(head, tail);
   const anchoring = scroller.style.overflowAnchor;
   scroller.style.overflowAnchor = 'none';

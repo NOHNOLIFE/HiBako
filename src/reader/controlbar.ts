@@ -1,7 +1,7 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { PlayMode } from '../types/prefs.ts';
 import { extend } from '../core/lang.ts';
-import { disabledControls, autoplayOk, MODES, LOOPS } from '../core/control.ts';
+import { autoplayOk, MODES, LOOPS } from '../core/control.ts';
 import { setIcon, setLabel, showing as isShowing } from '../ui/dom.ts';
 import { isVirtual } from '../core/virtual.ts';
 import { onNewWindow } from '../ui/newwin.ts';
@@ -11,7 +11,7 @@ import type { KeyRow } from '../ui/keyrow.ts';
 import { readBar } from './readbar.ts';
 import { cycle } from '../ui/cycle.ts';
 import { scrollDial } from './controlbar-dial.ts';
-import { rateDial, volume } from '../media/rows.ts';
+import { volumeDial } from '../media/rows.ts';
 import type { MediaApi } from '../media/types.ts';
 import { t, fmt } from '../core/locale.ts';
 import { neighbor } from './session.ts';
@@ -37,7 +37,7 @@ extend({
   cbMode: ['Scroll mode', '滚动模式', 'スクロールモード', '스크롤 모드'],
   cbComic: ['Image', '图片', '画像', '이미지'],
   cbMixed: ['Mixed', '混合', 'ミックス', '혼합'],
-  cbMedia: ['Media', '影音', 'メディア', '미디어'],
+  cbRefresh: ['Refresh book', '刷新本书', 'この本を更新', '이 책 새로고침'],
   cbAutoScroll: ['Auto-scroll', '自动滚动', '自動スクロール', '자동 스크롤'],
   cbAutoScrollStop: ['Stop auto-scroll', '停止自动滚动', '自動スクロールを停止', '자동 스크롤 중지'],
   cbCopy: ['Copy', '复制', 'コピー', '복사'],
@@ -48,12 +48,13 @@ extend({
 });
 
 const ORDER = [
-  ...['scrollRate', 'rate', 'bookmark', '|', 'mode', 'layout', 'fit', 'loop', '|', 'volume'],
-  ...['|', 'section', 'cover', 'copy', 'origin', '|', 'autoplay', 'rtl', '|', 'refresh'],
+  ...['scrollRate', 'loop', 'mode', '|', 'volume'],
+  ...['layout', 'section', 'bookmark'],
+  ...['|', 'cover', 'copy', 'origin', '|', 'rtl', 'autoplay', 'fit', '|', 'refresh'],
 ];
-const COLLAPSE = ['loop', 'fit', 'layout', 'mode', 'volume', 'bookmark', 'rate', 'scrollRate'];
-const MODE_ICON: Record<PlayMode, string> = { comic: 'mode-comic', mixed: 'mode-mixed', media: 'mode-media' },
-  MODE_LABEL: Record<PlayMode, string> = { comic: 'cbComic', mixed: 'cbMixed', media: 'cbMedia' },
+const COLLAPSE = ['loop', 'layout', 'mode', 'volume', 'section', 'bookmark', 'scrollRate'];
+const MODE_ICON: Record<PlayMode, string> = { comic: 'mode-comic', mixed: 'mode-mixed' },
+  MODE_LABEL: Record<PlayMode, string> = { comic: 'cbComic', mixed: 'cbMixed' },
   FIT = {
     auto: { icon: 'fit-auto', label: 'cbAutoFit' },
     width: { icon: 'fit', label: 'cbFitShort' },
@@ -83,8 +84,6 @@ export function install(ctx: Ctx, keys: KeyRow) {
   });
   const speed = scrollDial(ctx);
   shell.part('scrollRate', speed);
-  const rate = rateDial(ctx);
-  shell.part('rate', rate);
   const modeCycle = cycle({
     id: 'mode',
     states: MODES.map((m) => ({ value: m, icon: MODE_ICON[m] })),
@@ -124,7 +123,7 @@ export function install(ctx: Ctx, keys: KeyRow) {
     popCls: 'cb-pop',
   });
   shell.part('loop', loop);
-  const play = btn('play', 'scroll-down', 'cbAutoScroll', () => T().toggle(), 'cb-round run');
+  const play = btn('play', 'scroll-down', 'cbAutoScroll', () => T().toggle(), 'cb-round');
 
   shell.mount(play, prevBook, nextBook);
 
@@ -146,8 +145,8 @@ export function install(ctx: Ctx, keys: KeyRow) {
     },
     keep: true,
   });
-  const refresh = form.iconAct({ icon: 'refresh', label: () => t('refresh'), click: () => {} });
-  refresh.el.dataset.act = 'refresh';
+  const refresh = form.iconAct({ icon: 'refresh', label: () => t('cbRefresh'), click: () => {} });
+  refresh.el.dataset.act = 'refreshBook';
   keys.add({ id: 'autoplay', ...autoplay, tier: 2 });
   keys.add({ id: 'rtl', ...rtl, tier: 2 });
   keys.add({ id: 'refresh', ...refresh, tier: 2 });
@@ -160,7 +159,8 @@ export function install(ctx: Ctx, keys: KeyRow) {
     if (T().single) pressed(b, ctx.view.multiImage);
     else b.removeAttribute('aria-pressed');
   };
-  for (const id of ['scrollRate', 'rate', 'mode', 'layout', 'loop']) shell.key(id);
+  for (const id of ['scrollRate', 'loop', 'mode']) shell.key(id);
+  shell.key('layout', { mid: true });
   keys.arrange(ORDER);
   keys.setCollapse(COLLAPSE);
   syncFit();
@@ -180,7 +180,6 @@ export function install(ctx: Ctx, keys: KeyRow) {
       scoped = !!ctx.filtering();
     for (const b of [prevBook, nextBook]) {
       b.disabled = !o;
-      b.classList.toggle('scoped', scoped);
       delete b.dataset.tip;
       b.setAttribute('aria-label', labelOf(b) + (scoped ? ' · ' + t('cbScoped') : ''));
     }
@@ -197,20 +196,16 @@ export function install(ctx: Ctx, keys: KeyRow) {
     });
   }
   function syncTransport() {
-    const tr = T(),
-      off = disabledControls({ mode: tr.mode });
+    const tr = T();
     setIcon(play, tr.running ? 'pause' : 'scroll-down');
     play.label = tr.running ? 'cbAutoScrollStop' : 'cbAutoScroll';
     setLabel(play, t(play.label));
     pressed(play, tr.running);
-    speed.button.hidden = off.has('scrollRate');
-    rate.button.hidden = !speed.button.hidden;
     modeCycle.sync();
     loop.sync();
     refresh.el.hidden = !!ctx.current && isVirtual(ctx.current);
     modeCycle.button.toggleAttribute('data-dot', ctx.fold.count() > 0);
     speed.sync();
-    rate.sync();
     bar.dataset.mode = tr.mode;
     syncFit();
     syncRows();
@@ -266,7 +261,8 @@ export function install(ctx: Ctx, keys: KeyRow) {
   texts();
   ctx.controlBar = state;
   return (media: MediaApi) => {
-    const dial = volume(media).dial();
+    bar.append(media.videoRow);
+    const dial = volumeDial(media);
     shell.part('volume', dial);
     shell.key('volume');
     ctx.on('media', (key) => key === 'volume' && dial.sync());

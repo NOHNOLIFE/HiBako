@@ -22,7 +22,7 @@ export function screenStep(d: number, showCue = true): boolean {
   if (view.single) return flip(d, undefined, showCue);
   if (d > 0 ? view.atEnd : view.atStart) {
     const r = mainEl.getBoundingClientRect();
-    limitCue('y', d, r.left, r.right, 'pull:' + d);
+    limitCue('y', d, !(view.atStart && view.atEnd), r.left, r.right, 'pull:' + d);
     return false;
   }
   const goal = M.owner === 'turn' ? M.goal : null,

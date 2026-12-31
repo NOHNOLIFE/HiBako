@@ -75,6 +75,10 @@ function popCore<T extends HTMLElement = HTMLElement>(
     active = (): Element | null => document.activeElement;
   const me: OpenPop & { btn: T | null } = { btn: null, pop, hide, check, pinned };
   const inner = (): OpenPop[] => open.filter((o) => o !== me && pop.contains(o.btn));
+  const shutInner = (): void => {
+    for (const o of inner().reverse()) o.hide();
+    for (const el of pop.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')) el.hidePopover();
+  };
   const hovered = (o: OpenPop): boolean => inUse(o.btn) || inUse(o.pop);
   const within = (): boolean => pop.contains(active());
   const busy = (): boolean =>
@@ -85,7 +89,7 @@ function popCore<T extends HTMLElement = HTMLElement>(
     if (!btn || (btn as PopTrigger).disabled || !btn.isConnected || can?.() === false) return;
     if (isOpen() && btn === me.btn) return;
     if (shown()) {
-      for (const o of inner().reverse()) o.hide();
+      shutInner();
       const i = open.indexOf(me);
       if (i >= 0) open.splice(i, 1);
       pop.classList.remove('leaving');
@@ -106,7 +110,7 @@ function popCore<T extends HTMLElement = HTMLElement>(
   }
   function hide(refocus = false): void {
     clearTimeout(timer);
-    for (const o of inner().reverse()) o.hide();
+    shutInner();
     const i = open.indexOf(me);
     if (i >= 0) open.splice(i, 1);
     closed?.();
@@ -148,6 +152,18 @@ function popCore<T extends HTMLElement = HTMLElement>(
       leave(btn)(e);
     });
   }
+  function tap(btn: T): void {
+    btn.addEventListener(
+      'click',
+      (e) => {
+        if (e.pointerType !== 'touch' || can?.() === false) return;
+        e.stopImmediatePropagation();
+        if (isOpen() && btn === me.btn) hide();
+        else show(btn);
+      },
+      true,
+    );
+  }
   pop.addEventListener('pointerenter', (e) => {
     if (e.pointerType === 'mouse') clearTimeout(timer);
   });
@@ -161,7 +177,7 @@ function popCore<T extends HTMLElement = HTMLElement>(
     }
   });
   listenEsc();
-  return { me, show, hide, bind, leaveSoon, open: isOpen };
+  return { me, show, hide, bind, tap, leaveSoon, open: isOpen };
 }
 
 export const popFrom = (root: HTMLElement): HTMLElement | undefined => open.find((o) => root.contains(o.btn))?.pop;
@@ -179,6 +195,7 @@ export function hoverPop(
   });
   c.me.btn = btn;
   c.bind(btn);
+  c.tap(btn);
   return { show: () => c.show(btn), hide: () => c.hide(), open: c.open };
 }
 
@@ -284,7 +301,8 @@ export function sharedPop<T extends HTMLElement = HTMLElement>(
       btn.setAttribute('aria-haspopup', 'true');
       btn.setAttribute('aria-expanded', String(c.open() && c.me.btn === btn));
       c.bind(btn);
-      if (!acts)
+      if (acts) c.tap(btn);
+      else
         btn.addEventListener('click', (e) =>
           e.pointerType === 'touch' && c.open() && c.me.btn === btn ? c.hide() : c.show(btn),
         );

@@ -63,10 +63,11 @@ export function install(ctx: Ctx): void {
     if (fresh) {
       if (away >= 1) return;
       if (s) drop(box);
+      box.classList.remove('no-pic');
       shown.set(box, (s = { book, page, opts, turn: 0 }));
       if (frame) box.dataset.frame = frame;
-      if (kind !== 'image' && !opts.fog) blank(box, blankOf(page));
     } else s!.opts = opts;
+    if (kind !== 'image' && !opts.fog) blank(box, blankOf(page), book);
     if (page && kind === 'image')
       return imageJob(
         box,

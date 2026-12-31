@@ -32,8 +32,8 @@ const LOOK: Record<PageId, { icon: string; label: string }> = {
   reader: { icon: 'book-open', label: 'rtReader' },
   player: { icon: 'deck', label: 'rtPlayer' },
   text: { icon: 'doc', label: 'rtText' },
-  thumbs: { icon: 'overview', label: 'hkTipThumbs' },
   marks: { icon: 'bookmarks', label: 'hkTipMarks' },
+  thumbs: { icon: 'overview', label: 'hkTipThumbs' },
 };
 
 function pageMark(page: PageId): HTMLElement {
@@ -46,28 +46,13 @@ function pageMark(page: PageId): HTMLElement {
   }
   return mark;
 }
-function pageRing(): { ring: SVGSVGElement; set(ratio?: number | null): void } {
-  const ring = svg('svg', { class: 'rt-ring', viewBox: '0 0 64 64', 'aria-hidden': 'true' }),
-    fill = svg('circle', { cx: '32', cy: '32', r: '32.75', pathLength: '100' });
-  ring.append(fill);
-  return {
-    ring,
-    set: (ratio) => void (fill.style.strokeDasharray = Math.max(0, Math.min(1, ratio ?? 0)) * 100 + ' 200'),
-  };
-}
 const LAPS = 99;
 function pageReel(route: Route): ReelSource {
   const pages = route.pages.filter((page) => route.can(page)),
     now = route.current(),
     n = pages.length,
     start = pages.indexOf(now) + n * ((LAPS - 1) / 2),
-    own = (page: PageId): page is MainPage => page !== 'thumbs' && page !== 'marks',
-    at = (i: number): PageId => pages[i % n],
-    look = (i: number): PageLook | null => {
-      const page = at(i);
-      return route.look(own(page) ? page : route.base());
-    },
-    face = (el: HTMLElement): HTMLElement => el.firstElementChild as HTMLElement;
+    at = (i: number): PageId => pages[i % n];
   return {
     start,
     here: start,
@@ -76,22 +61,21 @@ function pageReel(route: Route): ReelSource {
     view: 'fill',
     build(i) {
       const el = make('div', 'reel-page'),
-        { ring, set } = pageRing(),
-        it = look(i);
+        it = route.look(at(i));
       el.classList.toggle('live', !!it?.live);
-      el.classList.toggle('now', at(i) === now);
-      set(it?.ratio);
-      el.append(make('span', 'reel-face'), pageMark(at(i)), ring);
       return el;
     },
     load(el, i) {
-      const it = own(at(i)) || at(i) === now ? look(i) : null;
-      if (it?.book) route.draw(face(el), it.book, it.page);
+      const it = route.look(at(i));
+      if (it?.book) route.draw(el, it.book, it.page);
     },
-    drop: (el) => route.drop(face(el)),
+    drop: route.drop,
     caption: (i) => t(LOOK[at(i)].label),
     mark: (i) => pageMark(at(i)),
-    note: (i) => [look(i)?.name ?? '', look(i)?.place ?? ''],
+    note(i) {
+      const it = route.look(at(i));
+      return [it?.name, it?.place];
+    },
     go: (i) => route.go(at(i)),
   };
 }
@@ -101,14 +85,14 @@ interface PageKey {
   el: HTMLButtonElement;
   paint(look: PageLook | null, hint: string, calm: boolean): void;
   renew(book: Book): void;
+  bare(): boolean;
 }
-function pageKey(page: PageId, press: (page: PageId) => void, cover: Route['cover']): PageKey {
+function pageKey(page: PageId, press: (page: PageId) => void, cover: Route['cover'], loaded: () => void): PageKey {
   const el = make('button', 'rt-btn'),
     disc = make('span', 'rt-disc'),
-    face = make('span', 'rt-face'),
-    { ring, set } = pageRing();
+    face = make('span', 'rt-face');
   el.dataset.page = page;
-  disc.append(face, ring, pageMark(page));
+  disc.append(face, pageMark(page));
   el.append(disc);
   el.addEventListener('click', () => press(page));
   let book: Book | null = null,
@@ -120,8 +104,10 @@ function pageKey(page: PageId, press: (page: PageId) => void, cover: Route['cove
     wait = 0;
     turn.abort();
     const { signal } = (turn = new AbortController());
-    void (book ? cover(book, file, signal) : Promise.resolve(null)).then((url) => {
-      if (!signal.aborted) void loadPic(face, url);
+    void (book ? cover(book, file, signal) : Promise.resolve(null)).then(async (url) => {
+      if (signal.aborted) return;
+      await loadPic(face, url);
+      loaded();
     });
   }
   return {
@@ -129,7 +115,6 @@ function pageKey(page: PageId, press: (page: PageId) => void, cover: Route['cove
     el,
     paint(look, hint, calm) {
       el.classList.toggle('live', !!look?.live);
-      set(look?.ratio);
       const name = t(LOOK[page].label) + (look?.live ? ' · ' + t('rtLive') : '');
       setLabel(el, [name, [look?.name, look?.place].filter(Boolean).join(' · '), hint].filter(Boolean).join('\n'));
       const next = look?.book ?? null,
@@ -146,17 +131,28 @@ function pageKey(page: PageId, press: (page: PageId) => void, cover: Route['cove
     renew(changed) {
       if (book && changed === (file ? originOf(book, file)?.book : book)) load();
     },
+    bare: () => !face.classList.contains('has-pic'),
   };
 }
 
+const CELLS = 4;
+interface RailSize {
+  slot: number;
+  disc: number;
+  small: number;
+  over: number;
+  rail: number;
+  y: number;
+}
 const FILLET = 8;
-function railPath(count: number, on: number, m: { slot: number; over: number; rail: number; y: number }): string {
-  const joints = Array.from({ length: count }, (_, i) => {
+function railPath(bare: readonly boolean[], on: number, m: RailSize): string {
+  const joints = (bare.length < CELLS ? [0, 1, 1.5, 2] : [0, 1, 2, 3]).map((i) => {
       const r = i === on ? m.slot / 2 + m.over - 1 : m.rail,
-        x = m.over + m.slot * (i + 0.5),
+        x = m.over + m.slot * (i + (CELLS - bare.length + 1) / 2),
         dx = Math.sqrt((r + FILLET) ** 2 - (m.rail + FILLET) ** 2),
-        k = r / (r + FILLET);
-      return { r, x, dx, px: dx * k, py: (m.rail + FILLET) * k };
+        k = r / (r + FILLET),
+        hole = bare[i] ? (m.disc / 2) * (i === on ? 1 : m.small) : 0;
+      return { r, x, dx, px: dx * k, py: (m.rail + FILLET) * k, hole };
     }),
     p = (x: number, y: number): string => x.toFixed(2) + ' ' + (m.y + y).toFixed(2),
     arc = (r: number, large: 0 | 1, sweep: 0 | 1, to: string): string => `A${r} ${r} 0 ${large} ${sweep} ${to}`;
@@ -175,7 +171,10 @@ function railPath(count: number, on: number, m: { slot: number; over: number; ra
       })
       .join('');
   const a = joints[0];
-  return 'M' + p(a.x + a.dx, -m.rail) + along(1) + along(-1) + 'Z';
+  const holes = joints.map(
+    ({ x, hole: r }) => 'M' + p(x - r, 0) + arc(r, 1, 0, p(x + r, 0)) + arc(r, 1, 0, p(x - r, 0)) + 'Z',
+  );
+  return 'M' + p(a.x + a.dx, -m.rail) + along(1) + along(-1) + 'Z' + holes.join('');
 }
 
 export interface TopBarOptions {
@@ -265,8 +264,9 @@ export function topBar({ root, route, globals, opened, ids = {} }: TopBarOptions
     if (page === route.current() && grouped()) route.back();
     else route.go(page);
   }
-  let keys: PageKey[] = [],
-    from: PageId | null = null;
+  const keys = (Object.keys(LOOK) as PageId[]).map((page) => pageKey(page, press, route.cover, () => drawRail()));
+  mid.append(rail, ...keys.map((k) => k.el));
+  let from: PageId | null = null;
   const flow: HTMLElement[] = [...globals];
   row.append(...flow);
   moreBtn.dataset.id = 'more';
@@ -277,29 +277,39 @@ export function topBar({ root, route, globals, opened, ids = {} }: TopBarOptions
   bar.append(heading, mid, side);
   root.append(bar);
 
-  let metrics: { slot: number; over: number; rail: number; y: number } | null = null;
+  let metrics: RailSize | null = null;
   function drawRail(): void {
-    const on = keys.findIndex((k) => k.el.hasAttribute('aria-current'));
-    if (metrics) rail.style.setProperty('--rail', `path("${railPath(keys.length, on, metrics)}")`);
+    const shown = route.pages.map((page) => keys.find((k) => k.page === page)!),
+      on = shown.findIndex((k) => k.el.hasAttribute('aria-current'));
+    if (!metrics) return;
+    rail.style.setProperty(
+      '--rail',
+      `path("${railPath(
+        shown.map((k) => k.bare()),
+        on,
+        metrics,
+      )}")`,
+    );
   }
   function paintRoute(only?: MainPage): void {
     const { pages } = route,
-      group = grouped();
-    if (keys[1]?.page !== pages[1]) {
-      keys = pages.map((page) => pageKey(page, press, route.cover));
-      mid.replaceChildren(rail, ...keys.map((k) => k.el));
-    }
-    const now = from && pages.includes(from) ? from : route.current(),
+      group = grouped(),
+      pad = (CELLS - pages.length) / 2,
+      now = from && pages.includes(from) ? from : route.current(),
       visible = showing(bar);
+    mid.style.setProperty('--pad', String(pad));
     for (const { page, el, paint } of keys) {
       const current = page === now,
-        source = page !== 'thumbs' && page !== 'marks' ? page : current ? route.base() : null;
+        at = pages.indexOf(page),
+        source = page === 'marks' || page === 'thumbs' ? route.base() : page;
       if (only && source !== only) continue;
+      el.inert = at < 0;
+      if (at >= 0) el.style.setProperty('--at', String(at + pad));
       if (current) el.setAttribute('aria-current', 'page');
       else el.removeAttribute('aria-current');
       if (route.can(page)) el.removeAttribute('aria-disabled');
       else el.setAttribute('aria-disabled', 'true');
-      if (visible) paint(source && route.look(source), group && current ? t('rtFocus') : '', only === 'reader');
+      if (visible) paint(route.look(page), group && current ? t('rtFocus') : '', only === 'reader');
     }
     if (!only) drawRail();
   }
@@ -321,10 +331,12 @@ export function topBar({ root, route, globals, opened, ids = {} }: TopBarOptions
     const want = tight && room() < need,
       sig = want + ':' + flow.length;
     heading.classList.toggle('info-only', room() < 90);
-    const slot = keys[0]?.el.offsetWidth ?? 0;
+    const slot = keys[0].el.offsetWidth;
     metrics = {
       slot,
-      over: (rail.offsetWidth - slot * keys.length) / 2,
+      disc: px(mid, '--rt-disc'),
+      small: px(mid, '--rt-small'),
+      over: (rail.offsetWidth - slot * CELLS) / 2,
       rail: px(mid, '--rt-rail') / 2,
       y: rail.offsetHeight / 2,
     };

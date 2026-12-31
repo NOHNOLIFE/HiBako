@@ -5,9 +5,10 @@ import { main, make, setLabel } from '../ui/dom.ts';
 import { moreTip } from '../ui/form.ts';
 import { setQuick } from '../ui/reel.ts';
 import type { ReelSource } from '../ui/reel.ts';
-import { slot, tileRoot } from '../ui/tilekit.ts';
+import { chip, readRing, slot, tileRoot } from '../ui/tilekit.ts';
 import { EDGES } from '../ui/edgepins.ts';
 import { extend } from '../core/lang.ts';
+import { shortCount } from '../core/readstate.ts';
 import { getLook } from '../ui/viewmode.ts';
 import { rowView } from '../core/viewmode.ts';
 import { current, readingList, readingNow, select } from './session.ts';
@@ -111,7 +112,14 @@ export function install(ctx: Ctx): void {
       drop: (el) => ctx.pic.drop(pic(el)),
       ratio: (i) => ctx.pic.ratio(choices[i]),
       caption: (i) => title(choices[i]),
-      progress: (i) => (ctx.get('shelfProgress') && !ctx.expired(choices[i]) ? readingNow(choices[i]).ratio : 0),
+      note(i) {
+        const b = choices[i];
+        if (ctx.expired(b)) return [];
+        const pages = chip(null, shortCount(b.pages.length)),
+          { state, ratio } = readingNow(b);
+        if (ctx.get('shelfProgress')) pages.prepend(readRing(state, ratio));
+        return [pages];
+      },
       go(i) {
         const b = choices[i];
         if (now() !== book || b === book || ctx.books.get(b.id) !== b || !readingList().includes(b) || !fits(b)) return;

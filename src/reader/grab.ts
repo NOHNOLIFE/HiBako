@@ -1,4 +1,4 @@
-import { ratioCrop, thumbScale } from '../core/imagecrop.ts';
+import { MAX_RATIO, ratioCrop, thumbScale } from '../core/imagecrop.ts';
 import { until, openMedia } from '../ui/openmedia.ts';
 import { scaleDown } from '../ui/scaledown.ts';
 import type { BorrowedMedia } from '../core/medialease.ts';
@@ -33,7 +33,7 @@ export async function frameOf(el: HTMLVideoElement, { size = 320 }: FrameOptions
   const iw = el.videoWidth,
     ih = el.videoHeight;
   if (!iw || !ih || el.readyState < 2) throw new DOMException('No frame', 'InvalidStateError');
-  const crop = ratioCrop(iw, ih, 0.5, 0.5) ?? { x: 0, y: 0, w: iw, h: ih },
+  const crop = ratioCrop(iw, ih, 0.5, 0.5, MAX_RATIO) ?? { x: 0, y: 0, w: iw, h: ih },
     scale = thumbScale(crop.w, crop.h, size),
     w = Math.max(1, Math.round(crop.w * scale)),
     h = Math.max(1, Math.round(crop.h * scale));

@@ -15,7 +15,7 @@ export interface ChipOptions {
   tone?: ChipTone;
   fill?: boolean;
   keep?: 'icon' | 'text';
-  min?: 'm' | 'l';
+  min?: 'l';
   hotOnly?: boolean;
 }
 export interface TileButtonOptions {
@@ -25,13 +25,7 @@ export interface NameBarSpec {
   main?: string | Node | null;
   icon?: string | null;
   when?: ActiveShowMode;
-  min?: 'm' | 'l' | '';
-  onClick?: ((e: MouseEvent) => void) | null;
-  actionLabel?: string | null;
-}
-export interface SetCurOptions {
-  flash?: boolean;
-  aria?: string;
+  tip?: string;
 }
 export interface SetBadOptions {
   mark?: boolean;
@@ -54,10 +48,6 @@ export interface HotTrackerHandle {
 }
 
 type NameBarElement = HTMLElement & { mvKey?: string | null };
-interface TrackerState {
-  busy: boolean;
-  later: Element | null;
-}
 
 const NS = 'http://www.w3.org/2000/svg';
 function h<K extends keyof HTMLElementTagNameMap>(
@@ -80,15 +70,18 @@ function svg(id: string): SVGSVGElement {
   s.append(use);
   return s;
 }
-const reduced = (): boolean =>
-  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function tileRoot<T extends HTMLElement>(el: T, { kind, av, profile = 'full' }: TileRootOptions = {}): T {
   el.classList.add('tile');
   if (kind) el.dataset.kind = kind;
   if (av) el.dataset.av = av;
   el.dataset.profile = profile;
+  layer(el);
   return el;
+}
+export function layer(host: Element): Element {
+  if (!host.classList.contains('tile')) return host;
+  return host.querySelector(':scope > .t-ui') ?? host.appendChild(h('span', 't-ui'));
 }
 const CONTAINERS: Record<SlotContainerName, 'div' | 'span'> = {
   bk: 'div',
@@ -98,20 +91,21 @@ const CONTAINERS: Record<SlotContainerName, 'div' | 'span'> = {
   el: 'span',
 };
 export function syncFoot(host: Element): void {
-  const hasFoot = !!host.querySelector(':scope > .t-bl, :scope > .t-br');
-  host.classList.toggle('t-has-foot', hasFoot);
+  host.classList.toggle('t-has-foot', !!layer(host).querySelector(':scope > :is(.t-bl, .t-br)'));
 }
 export function slot(host: Element, name: SlotName): HTMLElement {
-  if (name === 'tl') return host.querySelector<HTMLElement>(':scope > .t-tl') ?? host.appendChild(tickCheck());
+  const at = name === 'bk' ? host : name === 'el' ? slot(host, 'bk') : layer(host);
+  if (name === 'tl') return at.querySelector<HTMLElement>(':scope > .t-tl') ?? at.appendChild(tickCheck());
   const tag = CONTAINERS[name];
   if (!tag) throw Error('slot: unknown slot ' + name);
-  let el = host.querySelector<HTMLElement>(':scope > .t-' + name);
+  let el = at.querySelector<HTMLElement>(':scope > .t-' + name);
   if (!el) {
     el = h(tag, 't-' + name);
-    if (name === 'bk') host.prepend(el);
-    else host.append(el);
+    if (name === 'bk') at.prepend(el);
+    else at.append(el);
   }
   if (name === 'bl' || name === 'br') host.classList.add('t-has-foot');
+  if (name === 'tr') host.classList.add('t-has-keys');
   return el;
 }
 export function chip(
@@ -160,102 +154,61 @@ export function readRing(state: ReadState, ratio: number): HTMLSpanElement {
   el.style.setProperty('--pg', String(ratio));
   return el;
 }
-export function progressBar(ratio = 0): HTMLSpanElement {
-  const el = h('span', 't-pg');
-  el.setAttribute('aria-hidden', 'true');
-  const r = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
-  el.style.setProperty('--pg', String(r));
-  el.hidden = r <= 0;
-  return el;
-}
 export function nameBar(host: Element, spec: NameBarSpec | null | undefined): HTMLElement | null {
-  let el = host.querySelector<NameBarElement>(':scope > .t-nm');
+  const ui = layer(host);
+  let el = ui.querySelector<NameBarElement>(':scope > .t-nm');
   if (!spec || spec.main == null || spec.main === '') {
     el?.remove();
-    host.classList.remove('t-nm-on', 't-nm-on-m', 't-nm-on-l', 't-nm-hot');
+    host.classList.remove('t-nm-on', 't-nm-hot');
     return null;
   }
-  const when = spec.when === 'hot' ? 'hot' : 'on',
-    min = spec.min === 'm' || spec.min === 'l' ? spec.min : '',
-    cls = 't-nm-on' + (min ? '-' + min : '');
-  if (!el) host.append((el = h('span', 't-nm')));
+  const when = spec.when === 'hot' ? 'hot' : 'on';
+  if (!el) ui.append((el = h('span', 't-nm')));
   el.dataset.when = when;
-  for (const c of ['t-nm-on', 't-nm-on-m', 't-nm-on-l']) host.classList.toggle(c, when === 'on' && c === cls);
+  host.classList.toggle('t-nm-on', when === 'on');
   host.classList.toggle('t-nm-hot', when === 'hot');
   syncFoot(host);
-  const act = !!spec.onClick;
-  el.onclick = spec.onClick ?? null;
-  if (act) {
-    el.setAttribute('role', 'button');
-    if (spec.actionLabel != null) {
-      el.dataset.tip = spec.actionLabel;
-      el.setAttribute('aria-label', spec.actionLabel);
-    }
-  } else {
-    el.removeAttribute('role');
-    el.removeAttribute('aria-label');
-    delete el.dataset.tip;
-  }
+  if (spec.tip) el.dataset.tip = spec.tip;
+  else delete el.dataset.tip;
   const main = spec.main,
-    key = typeof main === 'string' ? [main, spec.icon, min, act].join('|') : null;
+    key = typeof main === 'string' ? [main, spec.icon].join('|') : null;
   if (key !== null && el.mvKey === key) return el;
   el.mvKey = key;
-  el.className = 't-nm' + (spec.icon ? ' t-nm-ico' : '') + (min ? ' t-min-' + min : '') + (act ? ' t-nm-act' : '');
+  el.className = 't-nm' + (spec.icon ? ' t-nm-ico' : '');
   const nodes: (Node | string)[] = [];
   if (spec.icon) nodes.push(svg(spec.icon));
   if (typeof main !== 'string') nodes.push(main);
   else if (spec.icon) nodes.push(h('span', 't-nm-txt', main));
-  else nodes.push(act ? h('span', '', main) : document.createTextNode(main));
+  else nodes.push(main);
   el.replaceChildren(...nodes);
   return el;
 }
 
 const has = (el: Element, cls: string): boolean => el.classList.contains(cls);
-export function setCur(tile: Element, on: boolean, { flash = false, aria = 'true' }: SetCurOptions = {}): void {
+export function setCur(tile: Element, on: boolean, aria = 'true'): void {
   on = !!on;
-  if (has(tile, STATE.cur) !== on) {
-    if (on) armLayer(tile, 't-rg');
-    tile.classList.toggle(STATE.cur, on);
-    if (on) tile.setAttribute('aria-current', aria);
-    else tile.removeAttribute('aria-current');
-  }
-  if (on && flash) playFlash(tile);
-}
-function armLayer(tile: Element, cls: string): void {
-  if (tile.classList.contains(cls)) return;
-  tile.classList.add(cls);
-  if (tile.isConnected) tile.getAnimations();
+  if (has(tile, STATE.cur) === on) return;
+  tile.classList.toggle(STATE.cur, on);
+  if (on) tile.setAttribute('aria-current', aria);
+  else tile.removeAttribute('aria-current');
 }
 export function setHot(tile: Element, on: boolean): void {
-  if (on) armLayer(tile, 't-rg');
   tile.classList.toggle(STATE.hot, !!on);
-}
-const states = new WeakMap<Element, TrackerState>();
-function playFlash(tile: Element): void {
-  if (reduced()) return;
-  const root = tile.closest('.tile-list'),
-    st = root && states.get(root);
-  if (st?.busy) return void (st.later = tile);
-  const inset = !!tile.closest('.tile-inset');
-  tile.animate?.([{ boxShadow: inset ? 'var(--t-inset-cur-flash)' : 'var(--t-cur-flash)' }], {
-    duration: 520,
-    easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
-    ...(inset ? { pseudoElement: '::after' } : {}),
-  });
 }
 export function setPicked(tile: Element, on: boolean): void {
   on = !!on;
   if (on) slot(tile, 'tl');
   if (has(tile, STATE.picked) !== on) {
-    if (on) armLayer(tile, 't-tn');
+    if (on) tile.classList.add('t-tn');
     tile.classList.toggle(STATE.picked, on);
   }
 }
 export function setBad(tile: Element, on: boolean, { mark = true, label }: SetBadOptions = {}): void {
   on = !!on;
   if (has(tile, STATE.bad) !== on) tile.classList.toggle(STATE.bad, on);
-  const m = tile.querySelector(':scope > .t-warn');
-  if (on && mark && !m) tile.append(warnMark(label));
+  const ui = layer(tile),
+    m = ui.querySelector(':scope > .t-warn');
+  if (on && mark && !m) ui.append(warnMark(label));
   else if (m && (!on || !mark)) m.remove();
 }
 export function setLoad(tile: Element, on: boolean): void {
@@ -271,18 +224,23 @@ export function setTier(root: HTMLElement, width: number): Tier {
 }
 
 export const SETTLE_MS = 140;
+const SPLIT = 0.38,
+  SLACK = 0.05;
+const TILT = 12;
 export function hotTracker(
   root: HTMLElement,
   { tile, pin = () => false, scroller = root, scrolling, onHot }: HotTrackerOptions,
 ): HotTrackerHandle {
   root.classList.add('tile-list');
-  const st: TrackerState = { busy: false, later: null };
-  states.set(root, st);
   let hot: HTMLElement | null = null,
     under: HTMLElement | null = null,
+    rect: DOMRect | null = null,
+    frame = 0,
+    rolling = false,
     px = 0,
     py = 0,
     inside = false,
+    still: Element | null = null,
     timer = 0;
   const find = (n: EventTarget | null): HTMLElement | null =>
     n instanceof Element ? n.closest<HTMLElement>(tile) : null;
@@ -291,9 +249,13 @@ export function hotTracker(
     if (next === hot || pinned()) return;
     const prev = hot;
     hot = next;
-    if (prev) setHot(prev, false);
+    rect = null;
+    if (prev) {
+      setHot(prev, false);
+      level(prev);
+    }
     if (next) {
-      for (const b of next.querySelectorAll<LazyButton>(':scope > .t-tr > button'))
+      for (const b of next.querySelectorAll<LazyButton>('.t-tr > button'))
         if (b.mvIcon) {
           b.append(svg(b.mvIcon));
           delete b.mvIcon;
@@ -302,39 +264,77 @@ export function hotTracker(
     }
     onHot?.(next, prev);
   }
-  const busy = (): boolean => st.busy || !!scrolling?.();
+  function level(el: HTMLElement): void {
+    el.classList.remove('is-tilt', 'at-top', 'at-low');
+    for (const v of ['--rx', '--ry']) el.style.removeProperty(v);
+  }
+  function point(el: HTMLElement | null): void {
+    under = el;
+    if (hot && hot !== el) level(hot);
+  }
+  function split(r: DOMRect): void {
+    const v = (py - r.top) / r.height,
+      two = !!hot!.querySelector('.t-tr') && hot!.matches('.t-has-foot, .t-nm-on, .t-nm-hot'),
+      top = v < SPLIT + (has(hot!, 'at-top') ? SLACK : -SLACK);
+    hot!.classList.toggle('at-top', two && top);
+    hot!.classList.toggle('at-low', two && !top);
+  }
+  function tilt(): void {
+    frame = 0;
+    if (!hot || hot !== under || still || busy() || !has(hot, 'tile') || has(hot, 'editing')) return;
+    const r = (rect ??= hot.getBoundingClientRect()),
+      max = TILT * Math.min(1, (r.height / r.width) * 1.35),
+      at = (v: number): number => Math.max(-1, Math.min(1, v)) * max;
+    split(r);
+    hot.classList.add('is-tilt');
+    hot.style.setProperty('--pp', (Math.max(r.width, r.height) * 3).toFixed());
+    hot.style.setProperty('--rx', at(((py - r.top) / r.height) * 2 - 1).toFixed(2));
+    hot.style.setProperty('--ry', at(1 - ((px - r.left) / r.width) * 2).toFixed(2));
+  }
+  const busy = (): boolean => rolling || !!scrolling?.();
   function arm(): void {
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (scrolling?.()) return arm();
-      st.busy = false;
+      rolling = false;
       settle();
     }, SETTLE_MS);
   }
   function settle(): void {
-    if (inside) {
-      const el = document.elementFromPoint(px, py);
-      under = el && root.contains(el) ? find(el) : null;
-      set(under);
-    }
-    const t = st.later;
-    st.later = null;
-    if (t?.isConnected && has(t, STATE.cur)) playFlash(t);
+    if (!inside) return;
+    const el = document.elementFromPoint(px, py);
+    point(el && root.contains(el) ? find(el) : null);
+    set(under);
+    frame ||= requestAnimationFrame(tilt);
   }
   const over = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
     inside = true;
     px = e.clientX;
     py = e.clientY;
-    under = find(e.target);
+    if (still && !still.contains(e.target as Node)) still = null;
+    point(find(e.target));
     if (busy()) return arm();
     set(under);
+  };
+  const move = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') return;
+    px = e.clientX;
+    py = e.clientY;
+    frame ||= requestAnimationFrame(tilt);
   };
   const leave = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
     inside = false;
-    under = null;
+    still = null;
+    point(null);
     if (!busy()) set(null);
+  };
+  const click = (e: MouseEvent): void => {
+    const key = e.target instanceof Element && e.target.closest('.t-btn');
+    if (!key || !pinned()) return;
+    still = key;
+    level(hot!);
   };
   const focusin = (e: FocusEvent): void => {
     const t = find(e.target);
@@ -345,11 +345,14 @@ export function hotTracker(
       set(inside ? under : null);
   };
   const scroll = (): void => {
-    st.busy = true;
+    rolling = true;
+    rect = null;
     arm();
   };
   root.addEventListener('pointerover', over);
+  root.addEventListener('pointermove', move, { passive: true });
   root.addEventListener('pointerleave', leave);
+  root.addEventListener('click', click);
   root.addEventListener('focusin', focusin);
   root.addEventListener('focusout', focusout);
   scroller.addEventListener('scroll', scroll, { passive: true });
@@ -361,14 +364,16 @@ export function hotTracker(
     refresh: () => (busy() ? arm() : settle()),
     destroy() {
       clearTimeout(timer);
+      cancelAnimationFrame(frame);
       root.removeEventListener('pointerover', over);
+      root.removeEventListener('pointermove', move);
       root.removeEventListener('pointerleave', leave);
+      root.removeEventListener('click', click);
       root.removeEventListener('focusin', focusin);
       root.removeEventListener('focusout', focusout);
       scroller.removeEventListener('scroll', scroll);
       hot?.classList.remove(STATE.hot);
       hot = null;
-      states.delete(root);
       root.classList.remove('tile-list');
     },
   };

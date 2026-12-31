@@ -116,9 +116,11 @@ export function install(ctx: Ctx): void {
 
   const dots = (): void => {
     const s = load(),
-      u = unread(s, RELEASES, s.feed.items, __MV_VERSION__);
-    for (const el of document.querySelectorAll('[data-act="news"], .tb[data-act="settings"]'))
-      el.toggleAttribute('data-dot', !!(u.releases.length + u.notices.length));
+      u = unread(s, RELEASES, s.feed.items, __MV_VERSION__),
+      news = !!(u.releases.length + u.notices.length);
+    for (const [act, on] of Object.entries({ news, help: !s.guide, settings: news || !s.guide }))
+      for (const el of document.querySelectorAll(`:is(.tb, .icon-btn)[data-act="${act}"]`))
+        el.toggleAttribute('data-dot', on);
   };
   const md = (src: string): HTMLElement => {
     const el = make('div', 'md-flow');
@@ -149,7 +151,7 @@ export function install(ctx: Ctx): void {
         load().feed.items.map((n) =>
           item(
             pickWords(n.title, lang),
-            new Date(n.from).toLocaleDateString(lang),
+            n.from ? new Date(n.from).toLocaleDateString(lang) : '',
             pickWords(n.body, lang),
             fresh.has(n.id),
             n.type === 'promo' ? t('newsPromo') : undefined,
@@ -179,6 +181,11 @@ export function install(ctx: Ctx): void {
     list.scrollTop = 0;
   }
   ctx.actions.news = open;
+  ctx.actions.help = () => {
+    window.open('https://www.hibako.app/pwa/guide/?lang=' + lang, '_blank', 'noopener');
+    save({ ...load(), guide: true });
+    dots();
+  };
   ctx.on('lang', () => {
     if (dialog.open) render();
   });

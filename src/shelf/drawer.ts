@@ -49,7 +49,7 @@ export function shelfDrawer(ctx: Ctx, S: ShelfState, keys: KeyRow, display: () =
   });
 
   go('importFolder', 'folder-plus', 'shelfFolder', 'folder');
-  go('importFiles', 'image-plus', 'dropLoose', 'files');
+  go('importFiles', 'file-plus', 'dropLoose', 'files');
   go('importRefresh', 'refresh', 'refresh', 'refresh');
 
   for (const [id, key, icon] of [

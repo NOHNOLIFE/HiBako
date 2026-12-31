@@ -16,6 +16,7 @@ export interface ConvertedImage {
   ok: true;
   blob: Blob;
   whole?: Blob | null;
+  dots?: Uint8Array;
   w: number;
   h: number;
   tw: number;

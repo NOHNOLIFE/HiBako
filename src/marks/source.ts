@@ -67,7 +67,7 @@ export function install(ctx: Ctx, S: MarksShared): void {
       return S.tile(g.book, x, {
         row,
         withBook: withBook(g),
-        inFile: g.inFile,
+        inFile: g.inFile && !(g.name && !row),
         sized: (th) => measure(id, th, resized),
       });
     },
@@ -102,6 +102,10 @@ export function install(ctx: Ctx, S: MarksShared): void {
       x = book && S.shown(book)[0];
     return x ? { group: book.id, key: x.bm.id } : null;
   };
+  function open(book: Book): void {
+    if (ctx.route.current() !== ctx.route.base()) ctx.route.back();
+    ctx.openBook(book);
+  }
   const one: ListSource<MarkItem, MarkGroup> = {
       ...base,
       id: 'one',
@@ -131,6 +135,26 @@ export function install(ctx: Ctx, S: MarksShared): void {
         };
       },
       title: () => t('shelfmarks'),
+      lead: {
+        menu: ({ book }) => [
+          [
+            { id: 'open', icon: 'book-open', label: t('groupOpen'), run: () => open(book) },
+            { id: 'window', icon: 'clone', label: t('groupWindow'), run: () => ctx.openWindow({ book: book.id }) },
+          ],
+          [
+            { id: 'top', icon: 'to-top', label: t('bulkTop'), run: () => ctx.shelves.front([book]) },
+            { id: 'bottom', icon: 'to-end', label: t('bulkBottom'), run: () => ctx.shelves.back([book]) },
+          ],
+        ],
+        why: () => (ctx.filtering() ? t('dragFiltered') : ''),
+        drop: ({ book }, before) =>
+          void ctx.shelves.commit(ctx.shelves.captureTarget(), {
+            kind: 'drag',
+            ids: [book.id],
+            shown: shelfBooks().map((b) => b.id),
+            before: before?.book.id ?? null,
+          }),
+      },
     };
   ctx.lists.add('reader', 'left', {
     look: 'lookReaderL',
@@ -142,7 +166,7 @@ export function install(ctx: Ctx, S: MarksShared): void {
 
   ctx.prefs.add('shelfmarks', false);
   ctx.prefs.add('shelfmarksWidth', 260);
-  const shell = sideShell(ctx, 'left', {
+  sideShell(ctx, 'left', {
     id: 'shelfmarks',
     full: 'marks',
     widthPref: 'shelfmarksWidth',
@@ -183,5 +207,5 @@ export function install(ctx: Ctx, S: MarksShared): void {
       },
     };
   };
-  Object.assign(S, { one, shelfBooks, emptyKey, pinned: shell.pinned } satisfies Partial<MarksShared>);
+  Object.assign(S, { one, shelfBooks, emptyKey } satisfies Partial<MarksShared>);
 }

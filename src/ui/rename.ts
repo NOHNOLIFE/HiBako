@@ -1,4 +1,5 @@
 import { make, main, safe } from './dom.ts';
+import { layer } from './tilekit.ts';
 import type { TileListEl } from './tilekit.ts';
 
 export interface RenameOptions {
@@ -33,7 +34,7 @@ export function rename(item: HTMLElement, o: RenameOptions): void {
   input.value = o.value;
   input.placeholder = o.placeholder;
   input.setAttribute('aria-label', o.label);
-  item.append(input);
+  layer(item).append(input);
   item.classList.add('editing');
   hotOf(item)?.set(item);
   cur = {

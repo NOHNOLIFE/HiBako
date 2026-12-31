@@ -2,7 +2,7 @@ import type { Ctx } from '../types/ctx.ts';
 import type { Book, DocBookmark, Page } from '../types/model.ts';
 import { extend } from '../core/lang.ts';
 import { docKind, shownName } from '../core/model.ts';
-import { docMarks, markAt } from '../core/docreader.ts';
+import { docLeft, docMarks, markAt } from '../core/docreader.ts';
 import { SHORT } from '../core/readstate.ts';
 import { percentLabel } from '../core/textblocks.ts';
 import { HOT, filePanel } from '../ui/filepanel.ts';
@@ -65,7 +65,7 @@ function docCard(ctx: Ctx, book: Book, page: Page): DocCard {
     line.paint(ratio(now));
     line.bar.setAttribute('aria-valuenow', String(Math.round(ratio(now) * 100)));
     line.bar.setAttribute('aria-valuetext', label(now));
-    position.textContent = label(now);
+    position.textContent = size ? docLeft(now, size, kind === 'pdf') : now ? '' : '-100%';
     const width = marks.length ? line.bar.clientWidth : 0;
     strip.draw(
       book,

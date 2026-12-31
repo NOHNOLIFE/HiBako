@@ -26,6 +26,9 @@ self.addEventListener('install', (e) =>
     (async () => {
       const cache = await caches.open(cacheName);
       await cache.addAll(shell.map((url) => new Request(url, { cache: 'reload' })));
+      const html = await (await cache.match(self.registration.scope))!.text();
+      for (const [path] of html.matchAll(/\.\/assets\/[^"']+/g))
+        if (!shell.includes(new URL(path, self.registration.scope).href)) throw new Error('Stale index: ' + path);
       await fillPdf();
     })(),
   ),

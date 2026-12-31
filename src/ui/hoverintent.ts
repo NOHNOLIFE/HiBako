@@ -31,11 +31,11 @@ let fastAt = 0,
 const enters = (a: Animation): boolean =>
   !('transitionProperty' in a) || /^(opacity|translate|scale|transform)$/.test(a.transitionProperty as string);
 function steady(el: Element): boolean {
-  const host = el.parentElement?.closest<HTMLElement>('.fx, .edge-bar, [popover], dialog, .mv-panel');
+  const host = el.parentElement?.closest<HTMLElement>('.fx, .edge-bar, [popover], dialog');
   return (
     !host ||
     (!host.hidden &&
-      !host.matches('.leaving, .peek') &&
+      !host.matches('.leaving') &&
       !host.getAnimations().some((a) => a.playState !== 'finished' && enters(a)))
   );
 }

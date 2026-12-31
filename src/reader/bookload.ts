@@ -66,7 +66,7 @@ export function opening(book: Book | null, prev: Book | null): void {
 }
 
 function tick(w: Watch): void {
-  if (cur !== w) return;
+  if (cur !== w || view.activity == null) return;
   const page = view.book === w.book ? view.loading() : null;
   if (!page) return stop();
   show(w, page);

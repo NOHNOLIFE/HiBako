@@ -1,10 +1,12 @@
 import { icon, make } from '../ui/dom.ts';
+import { chroma, shrink } from '../ui/swatch.ts';
+import type { Swatch } from '../ui/swatch.ts';
 import { hearing } from './wave.ts';
 import type { CaptureMediaElement } from './wave.ts';
 
 export interface CoverFx {
   box: HTMLElement;
-  tint(img: HTMLImageElement | null): void;
+  tint(dots: Swatch | null): void;
   play(el: CaptureMediaElement | null, on: boolean): void;
   destroy(): void;
 }
@@ -59,23 +61,13 @@ function outline(m: number): Spoke[] {
   return [...all.slice(start), ...all.slice(0, start)];
 }
 
-function chroma(rgb: Uint8ClampedArray): [a: number, b: number] {
-  const [r, g, b] = [...rgb].map((v) => (v / 255) ** 2.2),
-    l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0515 * b),
-    m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b),
-    s = Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b);
-  return [1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s];
-}
-
 export function coverFx(): CoverFx {
   const box = make('div', 'deck-cover'),
     canvas = make('canvas', 'deck-wave'),
     mask = make('span', 'mv-mask'),
     g = canvas.getContext('2d')!,
-    shade = make('canvas').getContext('2d', { willReadFrequently: true })!,
     heard = hearing(() => media!, true, BINS),
     { bars } = heard;
-  shade.canvas.width = shade.canvas.height = GRID;
   mask.append(icon('play'), icon('pause'));
   box.append(canvas, mask);
   let media: CaptureMediaElement | null = null,
@@ -182,14 +174,13 @@ export function coverFx(): CoverFx {
 
   return {
     box,
-    tint(img) {
-      shade.fillStyle = '#d4a2b2';
-      shade.fillRect(0, 0, GRID, GRID);
-      if (img) shade.drawImage(img, 0, 0, GRID, GRID);
-      const { data } = shade.getImageData(0, 0, GRID, GRID),
+    tint(dots) {
+      const data = dots
+          ? shrink(dots, GRID, GRID)
+          : Float32Array.from({ length: GRID * GRID * 3 }, (_, i) => [143, 164, 184][i % 3]),
         half = (GRID - 1) / 2,
         cells = Array.from({ length: GRID * GRID }, (_, i) => {
-          const [a, b] = chroma(data.subarray(i * 4, i * 4 + 3));
+          const [a, b] = chroma(data.slice(i * 3, i * 3 + 3));
           return { at: Math.atan2(Math.floor(i / GRID) - half, (i % GRID) - half), a, b, c: Math.hypot(a, b) };
         }),
         mean = (dir?: number): [number, number] => {

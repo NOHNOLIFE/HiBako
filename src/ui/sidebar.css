@@ -1,14 +1,13 @@
 :root {
-  --side-gap: var(--sp-3);
   --side-tall: 820px;
 }
 .mv-side {
-  --grip-inset: calc(var(--side-gap) / 2);
+  --grip-inset: var(--edge-gap);
   --side-pad: var(--sp-2);
   position: fixed;
   z-index: var(--z-side);
-  --from: calc(max(var(--top), var(--tpin-y)) + var(--side-gap));
-  --to: calc(100dvh - var(--cbpin) - var(--side-gap));
+  --from: calc(max(var(--top), var(--tpin-y)) + var(--edge-gap));
+  --to: calc(100dvh - var(--cbpin) - var(--edge-gap));
   --tall: min(var(--side-tall), var(--to) - var(--from));
   top: clamp(var(--from), (100dvh + var(--top) - var(--tall)) / 2, var(--to) - var(--tall));
   width: var(--w);
@@ -25,13 +24,13 @@
   touch-action: pan-y;
 }
 .sm-dock {
-  left: var(--side-gap);
+  left: var(--edge-gap);
 }
 .bars-front .mv-side {
   z-index: var(--z-dock);
 }
 .mv-side-r {
-  right: var(--side-gap);
+  right: var(--edge-gap);
 }
 .mv-side.pinned {
   transition: none;
@@ -40,7 +39,7 @@
   content: '';
   position: absolute;
   inset-block: 0;
-  width: var(--side-gap);
+  width: var(--edge-gap);
 }
 .sm-dock.floating::before {
   right: 100%;
@@ -113,7 +112,7 @@
 .side-scope .i {
   display: none;
 }
-@container side-head (width < 220px) {
+@container side-head (width < 224px) {
   .side-scope button {
     padding-inline: var(--sp-1);
   }
@@ -257,15 +256,10 @@
   opacity: 0;
   transition: opacity var(--dur-fast) cubic-bezier(0.8, 0, 0.8, 0.2);
   position: absolute;
-  inset: 0;
+  inset: calc(-1 * var(--top)) 0 0;
   pointer-events: none;
-  background: linear-gradient(
-    var(--shade-dir),
-    var(--edge-shade),
-    rgb(0 0 0 / 62%) 28%,
-    rgb(0 0 0 / 14%) 72%,
-    transparent
-  );
+  --veil: var(--edge-shade);
+  --veil-to: var(--shade-dir);
 }
 .edge-hot:where(:has(.edge-cue:not([hidden])))::before {
   opacity: 1;
@@ -284,7 +278,7 @@
   top: calc(-1 * var(--shade-tail));
 }
 .edge-hot.head-open::before {
-  top: calc(-1 * var(--edge-head));
+  top: calc(-1 * (var(--top) + var(--edge-head)));
 }
 .edge-hot.foot-open::before {
   bottom: calc(-1 * var(--bar-h));
@@ -476,13 +470,10 @@
 .edge-pocket {
   position: absolute;
   inset-block: 0;
-  display: none;
-  padding-inline: var(--sp-3);
-  pointer-events: none;
-}
-[data-edge-full] > .edge-pocket {
   display: grid;
   align-items: center;
+  padding-inline: var(--sp-3);
+  pointer-events: none;
 }
 .sm-dock > .edge-pocket {
   right: 100%;
@@ -496,9 +487,19 @@
   height: calc(var(--ico-xl) + 2 * var(--sp-3));
   padding: var(--sp-3);
   border-radius: 50%;
+  background: var(--surf-solid);
+  color: var(--ink-1);
+  box-shadow: var(--drop);
+  opacity: var(--pull, 0);
+  transform: scale(calc(0.6 + 0.4 * var(--pull, 0)));
+  transition:
+    background-color var(--dur-fast),
+    color var(--dur-fast);
+}
+.edge-pocket.on > .i {
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: var(--drop);
+  animation: edge-bump var(--dur) var(--ease);
 }
 
 .reel {
@@ -508,24 +509,16 @@
   pointer-events: none;
   touch-action: none;
   user-select: none;
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease);
-  background: linear-gradient(var(--reel-from), var(--edge-shade), rgb(0 0 0 / 50%) 24%, transparent 46%);
-}
-.reel[data-side='left'] {
-  --reel-from: 90deg;
-}
-.reel[data-side='right'] {
-  --reel-from: 270deg;
-}
-.reel[data-side='top'] {
-  background: rgb(0 0 0 / 72%);
-}
-.reel[data-side='bottom'] {
-  --reel-from: 0deg;
+  --edge-o: 0;
+  background: rgb(0 0 0 / calc(var(--edge-o) * 82%));
+  transition: --edge-o var(--dur-fast) var(--ease);
 }
 .reel.on {
-  opacity: 1;
+  --edge-o: 1;
+}
+.reel-tips,
+.reel:not([data-side='top']) > .reel-stack {
+  opacity: var(--edge-o);
 }
 .reel.stay {
   pointer-events: auto;
@@ -534,7 +527,6 @@
 .reel > .reel-stack {
   --li-gx: 0px;
   --li-gy: 0px;
-  --li-bg: var(--surf-raised);
   position: absolute;
   isolation: isolate;
   width: 0;
@@ -595,16 +587,27 @@
   opacity: 1;
 }
 .reel-item {
-  --t-pg-h: 3px;
   overflow: hidden;
   border-radius: var(--r-grp);
   box-shadow: var(--drop);
+  opacity: var(--o);
   will-change: transform;
+}
+.reel-text {
+  & > .reel-item {
+    background: var(--ambient) right / 100vw 100vh;
+  }
+  [data-side='left'] > & > .reel-item {
+    background-position: left;
+  }
+  & .xc:not(.is-cur) {
+    background-color: var(--li-bg);
+  }
 }
 .reel-item :is(.t-nm, .t-tr, .t-tl) {
   display: none;
 }
-.reel-item > .tile > .t-br {
+.reel-item .t-br {
   top: var(--t-m);
   bottom: auto;
   align-items: flex-start;
@@ -618,10 +621,9 @@
   position: absolute;
   inset: auto 0 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-5) var(--sp-3) var(--sp-2);
-  background: linear-gradient(transparent, var(--edge-shade) 60%);
   color: var(--text);
   font-size: var(--fs-sm);
 }
@@ -633,107 +635,118 @@
   white-space: nowrap;
   font-weight: 500;
 }
-.reel-cap > small {
-  color: var(--ink-muted);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
+.reel-cap .t-ring {
+  --ring-on: var(--white);
+  --ring-off: color-mix(in srgb, var(--white) 35%, transparent);
+}
+.fi:not([data-av], .is-bad) + .reel-cap {
+  display: none;
+}
+.reel-item > .tile > .t-bk::after {
+  opacity: var(--cap, 0);
+  transition: none;
+}
+.fi:not([data-av], .is-bad) > .t-bk {
+  --cap: 0;
 }
 .reel[data-side='top'] .reel-item {
   overflow: visible;
   border-radius: 50%;
-}
-.reel[data-side='top'] .reel-dim {
-  inset: -3px;
-  border-radius: 50%;
+  box-shadow: none;
+  opacity: 1;
 }
 .reel-page,
-.reel-page > * {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
+.reel[data-side='top'] .reel-cap,
+.reel[data-side='top'] .reel-item::after {
+  opacity: calc(var(--o) * var(--edge-o));
+}
+.reel[data-side='top'] .reel-dim,
+.reel-page > .pic-ph {
+  display: none;
 }
 .reel-page {
   --pos: center 15%;
-  background: var(--surf-raised);
-  box-shadow: 0 0 0 3px rgb(255 255 255 / 30%);
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  --glass: rgb(255 255 255 / 10%);
+  --frost: blur(28px) saturate(1.8) brightness(calc(0.3 + var(--edge-o)));
+  background: var(--glass);
+  backdrop-filter: var(--frost);
 }
-.reel-page > .rt-ring {
-  display: block;
-  stroke-width: 0.8;
+.reel-page.has-pic {
+  background: none;
+  backdrop-filter: none;
 }
-.reel-page > .rt-ring > circle {
-  r: 31.45px;
+.reel-page.has-pic::after {
+  --veil-from: 12%;
+  --veil-end: 62%;
 }
-.reel-page > .rt-mark {
-  inset: 32%;
-  color: var(--ink-2);
-}
-.reel-face.pic + .rt-mark {
-  display: none;
+.reel[data-side='top'] .reel-item::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border: 3px solid rgb(255 255 255 / 36%);
+  border-radius: 50%;
+  pointer-events: none;
 }
 .reel[data-side='top'] .reel-cap {
-  inset: 100% auto auto 50%;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--sp-2);
-  width: 200%;
-  padding: var(--sp-3) 0 0;
-  translate: -50% 0;
-  transform-origin: top;
-  background: none;
-  font-size: var(--fs-lg);
+  inset: 0;
+  display: block;
+  padding: 0;
+  color: var(--white);
   pointer-events: none;
 }
 .reel.stay[data-side='top'] .reel-cap > * {
   pointer-events: auto;
 }
-.reel[data-side='top'] .reel-cap > * {
-  flex: none;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .reel[data-side='top'] .reel-cap > b {
+  position: absolute;
+  inset: auto 0 7%;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-4);
-  border-radius: var(--r-pill);
-  color: var(--white);
-  font-size: var(--fs-xl);
+  gap: var(--sp-1);
+  overflow: visible;
+  font-size: clamp(var(--fs-sm), calc(var(--half) * 0.132), var(--fs-lg));
+  font-weight: 600;
+  line-height: 1.2;
+  transform-origin: bottom;
 }
-.reel-cap .rt-mark + span {
-  text-box: trim-both cap alphabetic;
-}
-.reel-page.now ~ .reel-cap > b {
-  color: var(--accent-hi);
+.reel[data-side='top'] .reel-page:not(.has-pic) ~ .reel-cap > b {
+  inset: 0;
+  justify-content: center;
+  transform-origin: center;
 }
 .reel-cap .rt-mark {
-  width: 1.25em;
-  height: 1.25em;
+  --ico: max(30px, calc(var(--half) * 0.4));
+  width: var(--ico);
+  height: var(--ico);
 }
 .reel-cap .rt-mark > .i {
-  width: 100%;
-  height: 100%;
+  stroke-width: 1.9;
 }
-.reel-cap .rt-eq {
-  width: 80%;
-  height: 80%;
+.reel-page:not(.has-pic) ~ .reel-cap .rt-mark {
+  --ico: calc(var(--half) * 0.6);
 }
 .reel[data-side='top'] .reel-cap > small {
-  max-width: 50%;
-  padding: var(--sp-2) var(--sp-4);
+  position: absolute;
+  top: calc(100% + var(--sp-5));
+  left: 50%;
+  width: max-content;
+  max-width: 130%;
   color: var(--text);
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
+  font-weight: 600;
   line-height: 1.4;
   text-align: center;
-  white-space: normal;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 60%);
+  translate: -50% 0;
 }
 .reel-cap > small:empty {
   display: none;
 }
-.reel-cap > small > span:first-child {
+.reel[data-side='top'] .reel-cap > small > span:first-child {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -741,34 +754,56 @@
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
-.reel-cap > small > span + span {
+.reel[data-side='top'] .reel-cap > small > span + span {
   display: block;
   margin-top: var(--sp-0);
-  color: var(--ink-muted);
+  color: var(--ink-2);
   font-size: var(--fs-sm);
+  font-weight: 400;
 }
-.reel-item > .tile:not(:has(.has-pic)) + .reel-cap {
+.reel-item > .tile:not(:has(.has-pic, .no-pic[data-ph='book'])) + .reel-cap {
   opacity: 1 !important;
+  visibility: visible !important;
 }
-.reel-item:has(> .is-load, > .tile > :is([data-ph='video'], [data-ph='mark'], [data-ph='book']):not(.has-pic)) {
-  animation: reel-bare 0.6s;
+.reel-item > .tile:has(+ .reel-cap) > .t-bk:not(.has-pic, .no-pic[data-ph='book']) {
+  --cap: 1;
 }
-.reel-item:has(> .is-load, > .tile > :is([data-ph='video'], [data-ph='mark'], [data-ph='book']):not(.has-pic)) > * {
-  animation: reel-wait 0.6s;
+.reel-item > .tile:has(.no-pic[data-ph='book']) + .reel-cap > b {
+  visibility: hidden;
 }
-.reel-item:has(> .tile > .has-pic:not([data-ph='audio'], [data-ph='pdf'], [data-ph='txt'], [data-ph='md'])) > * {
-  animation: reel-in var(--dur-fast) var(--ease);
+.reel-item > .tile > .t-bk {
+  --glass: linear-gradient(rgb(255 255 255 / 10%) 0 0), var(--ambient) center / 100vw 100vh;
 }
-@keyframes reel-bare {
-  from,
-  to {
-    box-shadow: none;
+.reel-item
+  > .tile
+  > .t-bk:not(
+    .has-pic,
+    .no-pic[data-ph='book'],
+    [data-ph='audio'],
+    [data-ph='pdf'],
+    [data-ph='txt'],
+    [data-ph='md'],
+    [data-ph='bad']
+  ) {
+  background: var(--glass);
+  & > .pic-ph {
+    display: none;
   }
 }
-@keyframes reel-wait {
-  from,
-  to {
-    visibility: hidden;
+.reel-item > .is-load > .t-bk::after {
+  display: none;
+}
+.reel-item > .reel-page.has-pic,
+.reel-item > .tile > .t-bk.has-pic {
+  animation: reel-glass var(--dur-fast) step-end;
+  & > :is(img, canvas) {
+    animation: reel-in var(--dur-fast) var(--ease);
+  }
+}
+@keyframes reel-glass {
+  from {
+    background: var(--glass);
+    backdrop-filter: var(--frost, none);
   }
 }
 @keyframes reel-in {

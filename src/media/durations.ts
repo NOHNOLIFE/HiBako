@@ -96,6 +96,7 @@ export function durations(
       if (valid() && (e as Error)?.name !== 'AbortError') failed.set(page, job.version);
     } finally {
       active = null;
+      if (!signal.aborted && job.version !== mediaVersion(book, page) && wanted(job)) queue.push({ book, page });
     }
   }
   async function pump(): Promise<void> {

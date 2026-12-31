@@ -122,44 +122,22 @@
 .deck-bar .dial-pop:popover-open {
   width: var(--pop-md);
 }
-.deck-tools :is(.mv-keys-in, .more-group) > .f-slider {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--sp-1);
-  width: 10em;
-  height: var(--ctl);
-  margin: 0;
-  padding: 0;
-}
-.deck-tools :is(.mv-keys-in, .more-group) > .f-slider .f-name,
-.deck-tools :is(.mv-keys-in, .more-group) > .f-slider .dial-value {
-  display: none;
-}
-.deck-tools :is(.mv-keys-in, .more-group) > .f-slider > .f-lead {
-  flex: none;
-  width: var(--ctl);
-  margin: 0;
-  padding: 0;
-  justify-content: center;
-}
-.deck-tools :is(.mv-keys-in, .more-group) > .f-slider > .dial-range {
-  flex: 1;
-  min-width: 0;
-}
 @media (max-width: 250px) {
   .deck-line .cb-info {
     display: none;
   }
 }
 @media (max-width: 230px) {
+  .bar-panel {
+    --main-x: calc(var(--sp-3) + var(--sp-1));
+  }
   .deck-line .cb-nav {
     display: none;
   }
 }
 @media (max-height: 140px) {
   :root {
-    --bar-h: calc(var(--bar-row) + 2 * var(--sp-3));
+    --bar-h: calc(var(--bar-line) + 2 * var(--edge-gap) + var(--sp-1) + var(--sp-2));
   }
   .deck-tools {
     display: none;

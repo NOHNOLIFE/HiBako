@@ -5,6 +5,8 @@ const FILE = '<path fill="none" d="M14 3H7q-2 0-2 2v14q0 2 2 2h10q2 0 2-2V8zM14 
 const FOLDER = '<path d="M3 17.5v-11q0-2 2-2h5L12.5 7H19q2 0 2 2v8.5q0 2-2 2H5q-2 0-2-2Z"/>';
 const LOCK = '<rect x="5" y="10" width="14" height="10.5" rx="2"/><path d="M12 14v2.5"/>';
 const LOOP = '<path d="M4 11v-1a4 4 0 0 1 4-4h12m-3-3 3 3-3 3M20 13v1a4 4 0 0 1-4 4H4m3 3-3-3 3-3"/>';
+const DISC = '<circle cx="12" cy="12" r="8.5"/>';
+const FOCAL = '<rect x="9" y="4" width="6" height="16" rx="1.25"/>';
 const SCREEN = '<rect x="3" y="5" width="18" height="14" rx="2" fill="none"/>';
 const SORT_UP = '<path d="M6.5 19.5v-15L3 8m3.5-3.5L10 8"/>';
 const SORT_DOWN = '<path d="M6.5 4.5v15L3 16m3.5 3.5 3.5-3.5"/>';
@@ -32,9 +34,6 @@ export const ICONS = {
   'book-open': '<path d="M12 6.5Q9 4 3 4.5V18q6-.5 9 2 3-2.5 9-2V4.5q-6-.5-9 2V20"/>',
   'book-origin': '<path d="M11 3H8a3 3 0 0 0-3 3v12.5M19 21H7.5a2.5 2.5 0 0 1 0-5H19v-4M11 12l9-9m-5.5 0H20v5.5"/>',
   'book-prev': BOOK + '<path d="M15 9.5H8.5m3-3-3 3 3 3"/>',
-  'book-virtual':
-    '<path d="M5 18.5V6a3 3 0 0 1 3-3h11v13H7.5" stroke-dasharray="3 3"/><path d="M7.5 16a2.5 2.5 0 0 0 0 5H19"/>' +
-    SMALL_HEART(9.5),
   bookmark: '<path d="M5.5 20.5V5q0-1.5 1.5-1.5h10q1.5 0 1.5 1.5v15.5L12 16.25z"/>',
   'bookmark-add': '<path d="M5.5 20.5V5q0-1.5 1.5-1.5h10q1.5 0 1.5 1.5v15.5L12 16.25zM12 6.75v6m-3-3h6"/>',
   bookmarks: '<path d="M4 21V8q0-1.5 1.5-1.5h8Q15 6.5 15 8v13l-5.5-4zM8 3.5h10q1.5 0 1.5 1.5v13"/>',
@@ -48,6 +47,8 @@ export const ICONS = {
     '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M5 16.5 10 12l5 4.5"/><circle cx="14" cy="8" r="1.4"/>',
   deck: `<circle cx="12" cy="12" r="8.75"/>${PLAY}`,
   dice: `<rect x="4" y="4" width="16" height="16" rx="3.5" fill="none"/><path stroke-width="2.6" d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01"/>`,
+  discord:
+    '<path d="M7 16.5q5 2 10 0M9.5 6.2 8.7 4.6Q6.4 5 4.6 5.9 2.3 10.5 2.5 16.8 4.6 18.7 7.3 19.4L8.7 16.95M9.5 6.2q2.5-.4 5 0L15.3 4.6q2.3.4 4.1 1.3 2.3 4.6 2.1 10.9-2.1 1.9-4.8 2.6L15.3 16.95"/><circle cx="9" cy="12" r="1.25"/><circle cx="15" cy="12" r="1.25"/>',
   doc: FILE + '<path d="M8.5 12.5h7m-7 4h5"/>',
   download: TRAY + '<path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5"/>',
   'edge-b': `<rect ${SOLID} x="3" y="16.5" width="18" height="4" rx="1"/>`,
@@ -64,31 +65,42 @@ export const ICONS = {
     '<path d="M4 4l16 16M6.5 7C4.8 8.2 3.5 10 2.5 12 5 16.5 8 18.5 12 18.5c1.8 0 3.3-.4 4.8-1.2M10 5.7l2-.2c4 0 7 2 9.5 6.5-.6 1.2-1.3 2.2-2.1 3M10 10a2.85 2.85 0 0 0 4 4"/>',
   'fast-forward': `<path ${SOLID} d="M3 5.5v13l9-6.5zm9.5 0v13l9-6.5z"/>`,
   'file-plus': FILE + '<path d="M8.5 14h7M12 10.5v7"/>',
+  files: '<path d="M15 3h-4.5q-2 0-2 2v10.5q0 2 2 2H18q2 0 2-2V8zM15 3v3.5Q15 8 16.5 8H20M4.5 7.5V19q0 2 2 2H15"/>',
   film: '<rect x="3" y="4" width="18" height="16" rx="2" fill="none"/><path d="M7 4v16M17 4v16M3 9h4m10 0h4M3 15h4m10 0h4"/>',
   filter: '<path d="M4 5h16l-6.25 7.5V19.5l-3.5-2v-5z"/>',
+  'filter-kind':
+    '<path d="m12 3 4.5 7.5h-9z"/><rect x="3.75" y="14" width="6.75" height="6.75" rx="1.25"/><circle cx="17" cy="17.4" r="3.4"/>',
+  'filter-plus': '<path d="M14.5 11.6 20 5H4l6.25 7.5v5l1.75 1M17 14v6.5m-3.25-3.25h6.5"/>',
+  'filter-read': '<circle cx="12" cy="12" r="8.5" opacity=".45"/><path d="M12 3.5a8.5 8.5 0 1 1-5 15.375"/>',
   'filter-x': '<path d="M14.5 11.6 20 5H4l6.25 7.5v5l1.75 1m3.5-4.5 5 5m0-5-5 5"/>',
   fit: '<path d="M3 5.5v13M21 5.5v13M6.5 12h11M10 8.5 6.5 12l3.5 3.5m4-7 3.5 3.5-3.5 3.5"/>',
   'fit-actual': '<path d="M4.5 8.5 7.5 6.5v11M16 8.5l3-2v11M12 9.75v.01M12 14.75v.01"/>',
   'fit-auto': '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="8" y="7.5" width="8" height="9" rx="1"/>',
   folder: FOLDER,
+  'folder-heart': FOLDER + SMALL_HEART(13.5),
   'folder-plus': FOLDER + '<path d="M9 13.25h6m-3-3v6"/>',
   'full-enter': '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
   'full-exit': '<path d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/>',
   github:
     '<path d="M9 21v-3.5q0-2 1-3c-4.5-.5-6-2.5-6-5.5q0-2 1.5-3.5Q5 4 5.5 2.8q1.5 0 3.5 1.3a13 13 0 0 1 6 0q2-1.3 3.5-1.3.5 1.2 0 2.7Q20 7 20 9c0 3-1.5 5-6 5.5q1 1 1 3V21M9 18.5C4.5 20 5 16 3 16"/>',
   heart: `<path ${SOLID} d="M12 20.5 4.2 12.7a4.9 4.9 0 0 1 6.9-6.9l.9.9.9-.9a4.9 4.9 0 0 1 6.9 6.9z"/>`,
+  help: '<circle cx="12" cy="12" r="8.75"/><path d="M9.5 9.75a2.5 2.5 0 1 1 3.75 2.2q-1.25.7-1.25 1.8M12 16.5v.1"/>',
   history: '<path d="M4 9a8.25 8.25 0 1 1 0 6m0-11v5h5M12 7.5V12l3 2.5"/>',
-  'image-plus':
-    '<path d="M12 5H5q-2 0-2 2v10q0 2 2 2h14q2 0 2-2v-5M8 19l7-7 6 5m-5-12h6m-3-3v6"/><circle cx="8" cy="10" r="1.5"/>',
   info: '<circle cx="12" cy="12" r="8.75"/><path d="M12 7.75V8m-1 3.5h1v5h1"/>',
   'install-chrome': '<path d="M12 4H5q-2 0-2 2v9q0 2 2 2h14q2 0 2-2v-2M8 20.5h8M17 3v7m-3-3 3 3 3-3"/>',
   'install-edge': '<path d="M4 5h7v14H4zM4 12h14v7H4M17 3v7m-3.5-3.5h7"/>',
-  keyboard:
-    '<rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M6 10h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 14.5h8"/>',
   layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5"/>',
   'lead-loose': '<path d="M10 5h11M10 12h11M10 19h11M5 5.5v13M3 7.5l2-2 2 2M3 16.5l2 2 2-2"/>',
   'lead-normal': '<path d="M10 6.5h11M10 12h11m-11 5.5h11M5 7v10M3 9l2-2 2 2m-4 6 2 2 2-2"/>',
   'lead-tight': '<path d="M10 8h11m-11 4h11m-11 4h11M5 3.5V9M3 7l2 2 2-2m-2 13.5V15m-2 2 2-2 2 2"/>',
+  'lens-crop': '<path d="M9 4v16m6-16v16M2 12h4.5m-2-2 2 2-2 2M22 12h-4.5m2-2-2 2 2 2"/>',
+  'lens-dim-0': DISC,
+  'lens-dim-35': DISC + `<path ${SOLID} d="M12 3.5a8.5 8.5 0 0 1 0 17z"/>`,
+  'lens-dim-55': DISC + `<circle ${SOLID} cx="12" cy="12" r="8.5"/>`,
+  'lens-l': FOCAL + '<path d="M4.5 10.75v2.5m15-2.5v2.5"/>',
+  'lens-m': FOCAL + '<path d="M4.5 8.5v7m15-7v7"/>',
+  'lens-s': FOCAL + '<path d="M4.5 6v12m15-12v12"/>',
+  'lens-scale': '<path d="M3.5 3.5 9.5 9.5m0-4.5v4.5H5m15.5 11-6-6m0 4.5v-4.5H19"/>',
   library: '<path d="M3.5 20.5h17M5.5 4v12.5M10.5 6.5v10M15 4.5l3.5 12"/>',
   license: '<path d="M12 3.5v17m-4 0h8M4.5 6.5h15M5.5 6.5 2.5 14a3 3 0 0 0 6 0zm13 0-3 7.5a3 3 0 0 0 6 0z"/>',
   link: '<path d="m10 7 2-2a5 5 0 0 1 7 7l-2 2m-3 3-2 2a5 5 0 0 1-7-7l2-2m2 5 6-6"/>',
@@ -104,7 +116,6 @@ export const ICONS = {
   merge: '<path d="M7 14V6q0-2 2-2h4l2 2h4q2 0 2 2v6q0 2-2 2H9q-2 0-2-2ZM3 9v9q0 2 2 2h11"/>',
   'merge-bar': '<path d="M3.5 5.5h3m4 0h3m4 0h3M8.5 10l3.5 3.5 3.5-3.5M3.5 18.5h17"/>',
   'mode-comic': '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M5 11h14m-8 0v10"/>',
-  'mode-media': SCREEN + PLAY,
   'mode-mixed': `<path d="M11.5 21H7q-2 0-2-2V5q0-2 2-2h10q2 0 2 2v6H5"/><path ${SOLID} d="M14.5 13.5v8l6.5-4z"/>`,
   moon: '<path d="M20.5 14.5A9 9 0 0 1 9.5 3.5a8.75 8.75 0 1 0 11 11Z"/>',
   more: `<circle cx="5.25" cy="12" r="1.75" ${SOLID}/><circle cx="12" cy="12" r="1.75" ${SOLID}/><circle cx="18.75" cy="12" r="1.75" ${SOLID}/>`,
@@ -117,6 +128,7 @@ export const ICONS = {
   pause: `<rect x="6" y="5" width="4.25" height="14" rx="1" ${SOLID}/><rect x="13.75" y="5" width="4.25" height="14" rx="1" ${SOLID}/>`,
   pencil: '<path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/>',
   photo: SCREEN + '<circle cx="8" cy="10" r="1.5"/><path d="m8 19 7-7 6 5" fill="none"/>',
+  pin: '<path d="M8.5 3.5h7M10 3.5V10l-3.5 3v2h11v-2L14 10V3.5M12 15v6"/>',
   play: `<path ${SOLID} d="M6.5 5.5q0-1.7 1.5-.85l11 6.5q1.45.85 0 1.7l-11 6.5q-1.5.85-1.5-.85z"/>`,
   playlist: `<path d="M4 6h15M4 12h7m-7 6h6"/><path ${SOLID} d="M14.5 11.5v9l7-4.5z"/>`,
   plus: '<path d="M4.5 12h15M12 4.5v15"/>',
@@ -148,6 +160,7 @@ export const ICONS = {
   'sort-pages': '<path d="M4 6l2-1v5M4 15q.5-1 1.5-1 1.5 0 1.5 1.5L4 19h3M12 7.5h8m-8 9h8"/>',
   'sort-time-asc': SORT_UP + CLOCK,
   'sort-time-desc': SORT_DOWN + CLOCK,
+  spark: `<path ${SOLID} d="M12 1Q13.5 10.5 23 12 13.5 13.5 12 23 10.5 13.5 1 12 10.5 10.5 12 1z"/>`,
   star: '<path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.5 6.4-.9z"/>',
   store: '<path d="M19 4H7a2.5 2.5 0 0 0 0 5h12zm-2 5H6a2.5 2.5 0 0 0 0 5h11zm3 5H8a2.5 2.5 0 0 0 0 5h12z"/>',
   strip:
@@ -177,6 +190,7 @@ export const ICONS = {
   'volume-x': SPEAKER + '<path d="m15 9 6 6m0-6-6 6"/>',
   'win-size':
     '<rect x="4.5" y="3" width="15" height="18" rx="2"/><path d="M4.5 7.5h15M12.5 11H15.500v3m0-3-7 6.500m3 0H8.500v-3"/>',
+  x: '<path d="M4 4h4.25L20 20h-4.25zM19 4l-6.25 6.75m-2 2.5L4.5 20"/>',
 };
 
 export function installIcons(doc: Document = document): void {

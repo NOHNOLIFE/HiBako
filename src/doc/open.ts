@@ -36,10 +36,10 @@ export function install(ctx: Ctx): void {
       shown(_book, _page, auto) {
         if (on) ctx.nav.note(auto);
       },
-      moved(text, ratio) {
+      moved(text) {
         const { book, page } = reader ?? {};
         if (!book || !page) return;
-        position = { book: book.id, page: page.name, text, ratio };
+        position = { book: book.id, page: page.name, text };
         ctx.route.touch('text');
       },
     });
@@ -57,7 +57,6 @@ export function install(ctx: Ctx): void {
     title = document.title;
     document.title = t('drReader');
     ctx.route.sync();
-    ctx.nav?.note();
   }
   function exit(): void {
     if (!on) return;
@@ -65,7 +64,6 @@ export function install(ctx: Ctx): void {
     reader?.leave();
     document.title = title;
     ctx.route.sync();
-    ctx.nav?.note();
   }
   function show({ book: id, page, at }: DocBoot, source: ShowSource): void {
     const book = books.get(id),

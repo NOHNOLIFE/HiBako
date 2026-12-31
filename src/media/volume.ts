@@ -8,7 +8,9 @@ extend({
   cbVolume: ['Volume', '音量', '音量', '볼륨'],
   cbMute: ['Mute', '静音', 'ミュート', '음소거'],
   cbUnmute: ['Unmute', '取消静音', 'ミュート解除', '음소거 해제'],
+  cbGain: ['Gain', '增益', 'ゲイン', '증폭'],
 });
+export const GAIN = { min: 0.2, max: 2, presets: [0.5, 1, 1.5, 2] };
 export function install(ctx: Ctx, S: MediaState): void {
   const { get, put } = ctx;
   const level = (v: unknown): number => {
@@ -20,11 +22,26 @@ export function install(ctx: Ctx, S: MediaState): void {
   S.volume = level(get('volume'));
   S.muted = !!get('muted');
   let loud = S.volume || 1;
-  function applyVolume() {
-    for (const p of S.all()) {
-      p.el.volume = S.volume;
-      p.el.muted = S.muted;
+  S.gain = 1;
+  let ac: AudioContext | null = null;
+  const boosts = new WeakMap<HTMLMediaElement, GainNode>();
+  function sound(el: HTMLMediaElement): void {
+    const v = S.volume * S.gain;
+    el.volume = Math.min(1, v);
+    el.muted = S.muted;
+    let node = boosts.get(el);
+    if (v > 1 && !node) {
+      ac ??= new AudioContext({ latencyHint: 'playback' });
+      node = ac.createGain();
+      ac.createMediaElementSource(el).connect(node).connect(ac.destination);
+      boosts.set(el, node);
     }
+    if (!node) return;
+    node.gain.value = Math.max(1, v);
+    if (ac!.state === 'suspended') void ac!.resume();
+  }
+  function applyVolume() {
+    for (const p of S.all()) sound(p.el);
     ctx.emit('media', 'volume');
   }
   function saveVolume() {
@@ -41,6 +58,10 @@ export function install(ctx: Ctx, S: MediaState): void {
     applyVolume();
     saveVolume();
     show(hud);
+  }
+  function setGain(v: number): void {
+    S.gain = Math.min(GAIN.max, Math.max(GAIN.min, Math.round(v * 10) / 10));
+    applyVolume();
   }
   function show(hud: MediaHud | null): void {
     const v = S.muted ? 0 : S.volume;
@@ -64,5 +85,5 @@ export function install(ctx: Ctx, S: MediaState): void {
       put('muted', S.muted);
     }
   });
-  Object.assign(S, { setVolume, stepVolume, setMuted, volIcon });
+  Object.assign(S, { setVolume, stepVolume, setMuted, setGain, sound, volIcon });
 }

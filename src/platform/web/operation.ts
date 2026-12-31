@@ -99,17 +99,21 @@ export function coordinate(idb: IdbStore) {
     if (!waiting.size) return;
     if (!channel) throw new LibraryError('unavailable');
     let timeout: number | undefined;
+    const watch = new AbortController();
     try {
       await new Promise<void>((resolve, reject) => {
         timeout = window.setTimeout(() => reject(new LibraryError('busy')), 10000);
+        const done = (id: string) => void (waiting.delete(id) && !waiting.size && resolve());
         ack = (m) => {
-          if (m.token !== token || !waiting.delete(m.id)) return;
-          if (!m.ok) reject(new LibraryError('busy'));
-          else if (!waiting.size) resolve();
+          if (m.token !== token || !waiting.has(m.id)) return;
+          if (m.ok) done(m.id);
+          else reject(new LibraryError('busy'));
         };
+        for (const x of waiting) locks.request(x, { signal: watch.signal }, () => done(x)).catch(() => {});
         post({ type: 'prepare', token });
       });
     } finally {
+      watch.abort();
       clearTimeout(timeout);
       ack = undefined;
     }

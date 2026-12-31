@@ -102,7 +102,7 @@ async function makeLater(): Promise<void> {
     try {
       if (hasPageThumb(job.key)) continue;
       const out = await shrinkOff(job.data, smallTask);
-      if (out.ok) keepPageThumb(job.key, out.blob, out.w, out.h, job.stamp, out.whole);
+      if (out.ok) keepPageThumb(job.key, out.blob, out.w, out.h, job.stamp, out);
     } catch {}
   }
   making = false;
@@ -267,7 +267,7 @@ async function read(j: ImageJob): Promise<void> {
     const out = await convertImage(file, smallTask, res);
     if (!out.ok) throw new DOMException(out.reason, out.reason === 'timeout' ? 'TimeoutError' : 'EncodingError');
     if (j.dead) return;
-    keepPageThumb(j.key, out.blob, out.w, out.h, stamp, out.whole);
+    keepPageThumb(j.key, out.blob, out.w, out.h, stamp, out);
     return show(j, pageThumb(j.key)!);
   }
   const img = new Image();
@@ -293,7 +293,7 @@ async function read(j: ImageJob): Promise<void> {
       void idle(1500).then(async () => {
         if (j.dead || hasPageThumb(key)) return;
         const out = await renderImage(img, w, h, smallTask);
-        if (out.ok && !j.dead) keepPageThumb(key, out.blob, w, h, stamp, out.whole);
+        if (out.ok && !j.dead) keepPageThumb(key, out.blob, w, h, stamp, out);
       });
   }
   j.ready?.(w, h);

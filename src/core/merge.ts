@@ -291,24 +291,28 @@ export function mergePages(
   }
   return out;
 }
-function patchPages(old: Record<string, unknown>[], next: Record<string, unknown>[]): boolean {
+const PATCH: Record<string, readonly string[]> = { pages: [...COPY, 'subs', 'pbf'], sources: ['odd', 'missing'] };
+function patch(old: Record<string, unknown>[], next: Record<string, unknown>[], keys: readonly string[]): boolean {
   if (old.length !== next.length) return false;
-  const diff: number[] = [];
+  const diff: number[] = [],
+    omit = new Set(keys);
   for (let i = 0; i < old.length; i++) {
     if (print(old[i]).l === print(next[i]).l) continue;
-    if (fingerprint(old[i], measuredKeys).l !== fingerprint(next[i], measuredKeys).l) return false;
+    if (fingerprint(old[i], omit).l !== fingerprint(next[i], omit).l) return false;
     diff.push(i);
   }
   for (const i of diff)
-    for (const k of COPY)
+    for (const k of keys) {
+      if (k === 'missing') continue;
       if (next[i][k] === undefined) delete old[i][k];
       else old[i][k] = next[i][k];
+    }
   return true;
 }
 export function adopt(target: Rec, k: string, value: unknown): void {
   const t = target as Record<string, unknown>,
     old = t[k];
-  if (k === 'pages' && Array.isArray(old) && Array.isArray(value) && patchPages(old, value)) return;
+  if (PATCH[k] && Array.isArray(old) && Array.isArray(value) && patch(old, value, PATCH[k])) return;
   if (value === undefined) {
     delete t[k];
     return;

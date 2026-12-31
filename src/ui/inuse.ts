@@ -40,7 +40,10 @@ for (const type of ['touchend', 'touchcancel'] as const)
 export const touching = (): boolean => touch;
 export const pressing = (): boolean => !!held?.isConnected;
 export const inUse = (el: Element | null | undefined): boolean =>
-  !!el && (touch ? el.contains(last) && (pressing() || performance.now() - upAt < RECENT) : el.matches(':hover'));
+  !!el &&
+  (touch
+    ? el.contains(last) && (pressing() || performance.now() - upAt < RECENT)
+    : el.matches(':hover') || !!el.querySelector(':hover'));
 export function afterRest(ms: number, run: () => void): () => void {
   const from = performance.now();
   let timer = 0;

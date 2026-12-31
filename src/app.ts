@@ -83,7 +83,7 @@ import { install as pictures } from './pic/pic.ts';
 import { install as coverPicker } from './shelf/cover.ts';
 import { install as toolPanel } from './reader/toolbar.ts';
 import { install as transport } from './reader/transport.ts';
-import { install as appUpdate } from './reader/update.ts';
+import { install as appUpdate, reloadFresh } from './reader/update.ts';
 import { install as runEngine } from './reader/engine.ts';
 import { install as singleFile } from './reader/single.ts';
 import { install as controlBar } from './reader/controlbar.ts';
@@ -117,7 +117,7 @@ try {
     title: t('dbFailedTitle'),
     body: plainBody(t('dbFailed')),
     blocking: true,
-    actions: [{ text: t('dbReload'), primary: true, run: () => void location.reload() }],
+    actions: [{ text: t('dbReload'), primary: true, run: () => void reloadFresh() }],
   });
   throw error;
 } finally {
@@ -154,7 +154,6 @@ const installed = [
   'shelfAnchor',
   'filtering',
   'clearFilters',
-  'tempSearchBusy',
   'searchHandoff',
   'refreshCard',
   'openBook',

@@ -157,7 +157,7 @@ function navigate(e: KeyboardEvent, d: number, axis: 'x' | 'y'): void {
               const page = geo.book.pages[hit.i],
                 run = ctx.media.run;
               if (ctx.transport.mode !== 'comic' && run.playable(page) && run.autoplays(page) && !run.busy())
-                run.play(page, 'walk', true);
+                run.play(page, 'walk');
             },
             cancel() {
               if (walkGoal === target) walkGoal = null;

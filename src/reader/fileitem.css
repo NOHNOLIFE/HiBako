@@ -1,14 +1,12 @@
-.fi > .t-long {
+.fi .t-long {
   position: absolute;
-  z-index: var(--t-z-chip);
   top: var(--t-m);
   left: var(--t-m);
-  pointer-events: none;
 }
-:is(.multi .fi, .fi.is-bad) > .t-long {
+:is(.multi .fi, .fi.is-bad) .t-long {
   visibility: hidden;
 }
-.fi > .t-el {
+.fi .t-el {
   left: 0;
   right: 0;
   top: var(--f, 0%);
@@ -19,7 +17,7 @@
   background: none;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--black) 55%, transparent);
 }
-.fi > .t-el::before {
+.fi .t-el::before {
   content: '';
   position: absolute;
   left: 0;
@@ -39,10 +37,6 @@
 .li > .mk {
   position: static;
   flex: none;
-}
-.il:not(.multi) .li:is(.is-hot, :focus-within) > .t-tr:not(:empty) ~ .mk,
-.li:is(.is-hot, .pick-last) > .t-picks ~ .mk {
-  visibility: hidden;
 }
 .li:is(.join-up, .join-down)::before {
   content: '';

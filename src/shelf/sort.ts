@@ -65,7 +65,6 @@ export function install(ctx: Ctx, S: ShelfState): void {
   const saveAll = async (list: Book[], keys: string[] = ['rank']) => requireSaved(await ctx.persistFields(list, keys));
   S.lift = (list: Book[]) => setRanks(lift(inOrder([...list]), books.values()));
   S.arrangeAs = (list: Book[]) => setRanks(arrange(list));
-  S.saveAll = saveAll;
   const move = async (kind: 'front' | 'back' | 'drop', list: Book[]) =>
     (await ctx.shelves.commit(ctx.shelves.captureTarget(), { kind, ids: list.map((b) => b.id) })) === 'saved';
   S.toTop = async (list: Book[]) => {

@@ -1,7 +1,7 @@
 import { make } from './dom.ts';
 
 export type CueWhere = () => DOMRect | null;
-export type Tone = 'mark' | 'virt';
+export type Tone = 'mark' | 'virt' | 'here';
 export interface CueHandle {
   set(tone: Tone, where: CueWhere): void;
   hide(): void;

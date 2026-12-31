@@ -4,7 +4,7 @@ import type { ShelfState } from './state.ts';
 import { extend } from '../core/lang.ts';
 import { sample } from '../core/shelfdata.ts';
 import { iconButton, make, say, setLabel } from '../ui/dom.ts';
-import { act, seg } from '../ui/form.ts';
+import { act, select } from '../ui/form.ts';
 import { morePop } from '../ui/hoverpop.ts';
 import type { KeyRow } from '../ui/keyrow.ts';
 
@@ -57,12 +57,12 @@ export function install(ctx: Ctx, S: ShelfState, keys: KeyRow): void {
     if (picked.length < want) say(fmt('rndLess', { n: picked.length }));
   }
   const pop = make('div', 'rnd-pop'),
-    count = seg({
+    count = select({
       label: () => t('rndCount'),
       more: () => t('rndNote'),
-      options: COUNTS.map((value) => ({ value, label: String(value) })),
-      get: () => ctx.get('randomCount'),
-      set: (n) => ctx.put('randomCount', n),
+      options: () => COUNTS.map((n) => ({ value: String(n), label: String(n) })),
+      get: () => String(ctx.get('randomCount')),
+      set: (v) => ctx.put('randomCount', Number(v)),
     }),
     append = act({ icon: 'plus', label: () => t('rndAppend'), keep: true, click: () => void ctx.safe(add)(false) }),
     replace = act({ icon: 'refresh', label: () => t('rndReplace'), keep: true, click: () => void ctx.safe(add)(true) });

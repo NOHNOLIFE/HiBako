@@ -43,7 +43,6 @@ export function install(ctx: Ctx): void {
   const drivers = new Map<PlayMode, TransportDriver>();
   let active: PlayMode | null = null,
     boost = 1;
-  const effective = (): PlayMode => (drivers.has(state.mode) ? state.mode : 'media');
   function running(on: boolean): void {
     if (!on) active = null;
     if (state.running === on) return;
@@ -60,7 +59,7 @@ export function install(ctx: Ctx): void {
     ctx.emit('transport', field);
   }
   function start(): boolean {
-    const name = effective(),
+    const name = state.mode,
       d = drivers.get(name),
       book = ctx.current;
     if (!d) return false;
@@ -78,7 +77,7 @@ export function install(ctx: Ctx): void {
     return ok;
   }
   function stop(): void {
-    const d = drivers.get(active ?? effective());
+    const d = drivers.get(active ?? state.mode);
     running(false);
     d?.stop();
   }
@@ -127,9 +126,8 @@ export function install(ctx: Ctx): void {
       drivers.set(mode, driver);
     },
     report(name, on) {
-      const eff = effective();
-      if (name !== eff) return;
-      if (on) active = eff;
+      if (name !== state.mode) return;
+      if (on) active = name;
       running(!!on);
     },
   };

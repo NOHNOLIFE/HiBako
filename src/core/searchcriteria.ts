@@ -1,8 +1,9 @@
-import type { PageKind, ReadState, ShelfFilter } from '../types/model.ts';
+import type { BookFlag, PageKind, ReadState, ShelfFilter } from '../types/model.ts';
 import { norm } from './match.ts';
 
 export const KINDS: readonly PageKind[] = ['image', 'video', 'audio', 'doc'];
 export const STATES: readonly ReadState[] = ['new', 'open', 'on', 'done'];
+export const FLAGS: readonly BookFlag[] = ['virtual', 'loose', 'marked', 'unrated', 'untagged'];
 export const EMPTY: ShelfFilter = {
   q: '',
   min: '',
@@ -10,7 +11,6 @@ export const EMPTY: ShelfFilter = {
   rmin: '',
   rmax: '',
   tags: [],
-  marked: false,
   kinds: [],
 };
 export const RATE_MIN = 1,
@@ -38,7 +38,8 @@ export function normalizeFilter(f: unknown): ShelfFilter {
       tags.push(x.trim());
     }
   const some = <T>(all: readonly T[], v: unknown): T[] => (Array.isArray(v) ? all.filter((k) => v.includes(k)) : []);
-  const states = some(STATES, raw.states);
+  const states = some(STATES, raw.states),
+    flags = some(FLAGS, raw.flags);
   const rate = (v: unknown): string => rateText(rateValue(v));
   return {
     q: typeof raw.q === 'string' ? raw.q : '',
@@ -47,14 +48,14 @@ export function normalizeFilter(f: unknown): ShelfFilter {
     rmin: rate(raw.rmin),
     rmax: rate(raw.rmax),
     tags,
-    marked: !!raw.marked,
     kinds: some(KINDS, raw.kinds),
     ...(states.length && { states }),
+    ...(flags.length && { flags }),
   };
 }
 export const sameFilter = (a: ShelfFilter, b: ShelfFilter): boolean => {
   const k = (f: ShelfFilter) =>
-    JSON.stringify([f.q.trim(), f.min, f.max, f.rmin, f.rmax, f.tags.map(norm).sort(), f.marked, f.kinds, f.states]);
+    JSON.stringify([f.q.trim(), f.min, f.max, f.rmin, f.rmax, f.tags.map(norm).sort(), f.kinds, f.states, f.flags]);
   return k(a) === k(b);
 };
 
@@ -66,7 +67,7 @@ export const hasFilter = (f: ShelfFilter): boolean =>
     f.rmin ||
     f.rmax ||
     f.tags.length ||
-    f.marked ||
     f.kinds.length ||
-    f.states?.length
+    f.states?.length ||
+    f.flags?.length
   );

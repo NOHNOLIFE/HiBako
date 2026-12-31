@@ -19,10 +19,11 @@ import { markPlace } from './marks.ts';
 import { drawer } from './drawer.ts';
 
 const ORDER = [
-  ...['scrollRate', 'markAdd', '|', 'zoom', 'dark'],
-  ...['|', 'leading', 'encoding', '|', 'collect', 'copyText', 'locate'],
+  ...['scrollRate', '|', 'zoom', 'dark'],
+  ...['collect', 'markAdd'],
+  ...['|', 'leading', 'encoding', '|', 'copyText', 'locate'],
 ];
-const COLLAPSE = ['dark', 'zoom', 'markAdd', 'scrollRate'];
+const COLLAPSE = ['dark', 'zoom', 'collect', 'markAdd', 'scrollRate'];
 
 export interface ControlCommands {
   auto(): void;
@@ -66,9 +67,9 @@ export function controls(ctx: Ctx, host: ControlHost, cmd: ControlCommands): Con
   });
   const shell = ctlBar({ ids: { bar: 'docbar' }, keys });
   const { bar, btn } = shell;
-  const auto = btn('auto', 'scroll-down', 'cbAutoScroll', () => cmd.auto(), 'cb-round run'),
-    prev = btn('prevDoc', 'book-prev', 'drPrevDoc', () => cmd.turn(-1), 'cb-book'),
-    next = btn('nextDoc', 'book-next', 'drNextDoc', () => cmd.turn(1), 'cb-book'),
+  const auto = btn('auto', 'scroll-down', 'cbAutoScroll', () => cmd.auto(), 'cb-round'),
+    prev = btn('prevDoc', 'skip-back', 'drPrevDoc', () => cmd.turn(-1)),
+    next = btn('nextDoc', 'skip-forward', 'drNextDoc', () => cmd.turn(1)),
     mark = btn('markAdd', 'bookmark-add', 'bmAdd', () => cmd.mark()),
     dark = btn('dark', 'moon', 'drDark', () => cmd.dark(), 'cb-toggle');
   const speed = scrollDial(ctx);
@@ -79,6 +80,7 @@ export function controls(ctx: Ctx, host: ControlHost, cmd: ControlCommands): Con
     min: zoomRange('pdf')[0],
     max: zoomRange('pdf')[1],
     step: 0.05,
+    def: 1,
     get: () => doc.zoom,
     set: (v) => cmd.zoom(v),
     text: (v) => Math.round(v * 100) + '%',
@@ -100,14 +102,13 @@ export function controls(ctx: Ctx, host: ControlHost, cmd: ControlCommands): Con
   const range = zoom.pop.querySelector<HTMLInputElement>('.dial-range')!;
 
   shell.mount(auto, prev, next);
-  for (const id of ['scrollRate', 'markAdd', 'zoom', 'dark']) shell.key(id);
+  for (const id of ['scrollRate', 'zoom', 'dark']) shell.key(id);
+  shell.key('markAdd', { mid: true });
 
   const seek = seekLine(''),
     pos = make('button', 'dr-pos cb-pos'),
-    posText = make('span', 'cb-pos-t'),
     input = make('input', 'dr-jump');
   pos.type = 'button';
-  pos.append(posText);
   input.hidden = true;
   input.inputMode = 'decimal';
   seek.bar.setAttribute('aria-valuemax', '100');
@@ -120,7 +121,7 @@ export function controls(ctx: Ctx, host: ControlHost, cmd: ControlCommands): Con
     if (!open) return;
     cmd.typing();
     input.value = '';
-    input.placeholder = pos.textContent ?? '';
+    input.placeholder = text.split(' / ')[0];
     input.focus();
   }
   pos.onclick = () => editPos(true);
@@ -251,7 +252,8 @@ export function controls(ctx: Ctx, host: ControlHost, cmd: ControlCommands): Con
 
   function paint(): void {
     if (bar.hidden) return;
-    if (posText.textContent !== text) posText.textContent = text;
+    const { left } = doc.facts;
+    if (pos.textContent !== left) pos.textContent = left;
     seek.paint(ratio);
     seek.bar.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
     seek.bar.setAttribute('aria-valuetext', text);
@@ -277,7 +279,7 @@ export function controls(ctx: Ctx, host: ControlHost, cmd: ControlCommands): Con
   function sync(): void {
     const flags = host.flags(),
       pdf = doc.format === 'pdf';
-    shell.texts((b) => b.classList.contains('cb-book'));
+    shell.texts((b) => b === prev || b === next);
     navigation();
     const on = host.running();
     setIcon(auto, on ? 'pause' : 'scroll-down');
@@ -292,10 +294,9 @@ export function controls(ctx: Ctx, host: ControlHost, cmd: ControlCommands): Con
     range.min = String(spec.min);
     range.max = String(spec.max);
     zoom.sync();
+    keys.get('collect')?.sync?.();
     if (drawerOpen()) keys.syncRows();
     const jumpLabel = t(pdf ? 'drJumpPage' : 'drJumpPercent');
-    const count = Math.max(100, doc.facts.count ?? 0);
-    pos.dataset.room = pdf ? count + ' / ' + count : '100%';
     setLabel(pos, jumpLabel);
     input.setAttribute('aria-label', jumpLabel);
     seek.bar.setAttribute('aria-label', t('drProgress'));

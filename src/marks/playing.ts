@@ -4,10 +4,12 @@ import type { FileRef, ListSource } from '../types/panes.ts';
 import type { MarkItem } from './types.ts';
 import type { MarksShared } from './bookmarks.ts';
 import type { MarkGroup } from './source.ts';
+import type { QueueItemView } from '../media/types.ts';
 import { rawMarks } from '../core/markindex.ts';
 import { pageNumber } from '../core/pageindex.ts';
 import { refKey } from '../core/playlist.ts';
 import { EPS, clipOf } from '../core/timeline.ts';
+import { fileLead } from '../reader/filequeue.ts';
 import { isMedia } from './list.ts';
 
 interface FileGroup extends MarkGroup {
@@ -100,6 +102,13 @@ export function playing(ctx: Ctx, S: MarksShared, shared: Base): void {
       groups: list,
       empty: () => ({ text: t('smListEmpty') }),
       title: () => t('bookmarks'),
+      lead: fileLead<QueueItemView, FileGroup>(ctx, {
+        icon: 'play',
+        open: (g) => (Q().playing() ? Q().play(g) : Q().resume(g)),
+        items: () => Q().items(),
+        grouped: () => Q().grouped,
+        move: (list, to) => Q().move(list, to),
+      }),
     };
   ctx.lists.add('player', 'left', {
     look: 'lookPlayerL',

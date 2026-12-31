@@ -35,7 +35,7 @@
   outline: none;
 }
 .ov-list {
-  padding: 0 var(--sp-2);
+  padding: var(--sp-2);
 }
 .ov-find.off {
   visibility: hidden;

@@ -119,15 +119,14 @@ export function install(ctx: Ctx, S: MediaState): void {
       const p = S.pick();
       return p && !(p === S.track && p.done) ? p.page : null;
     },
-    play(page, by = 'scroll', fresh = false) {
+    play(page, by = 'scroll') {
       queued = null;
       S.cancelAuto();
       const book = ctx.current,
         activity = ctx.view.activity;
       if (!book || activity == null || !hasMediaPage(ctx.books, book, page) || !S.playable(page)) return;
       const p = playerAt(page);
-      const time =
-        (fresh && ctx.fold.on) || p?.done ? head(page) : p?.state === 'ready' ? p.el.currentTime : S.resume(book, page);
+      const time = p?.done ? head(page) : p?.state === 'ready' ? p.el.currentTime : S.resume(book, page);
       queued = { book, page, time, by, activity };
       if (p) claim(p);
     },
@@ -238,11 +237,13 @@ export function install(ctx: Ctx, S: MediaState): void {
     setVolume: (v: unknown, hud: MediaHud | null = null) => S.setVolume(v, hud),
     stepVolume: (d: number, hud: MediaHud | null = null) => S.stepVolume(d, hud),
     setMuted: (b: boolean) => S.setMuted(b),
+    get gain() {
+      return S.gain;
+    },
+    setGain: (v: number) => S.setGain(v),
     volIcon: () => S.volIcon(),
     step,
     canStep: (d: number) => (queueMode() ? ctx.media.queue.canStep(d) : target(d) != null),
-    hasMedia: (book: Book | null | undefined) => !!book && avOf(book).length > 0,
-    hasTrack: () => !!S.track,
     run,
   };
   Object.defineProperties(ctx.media, Object.getOwnPropertyDescriptors(bar));

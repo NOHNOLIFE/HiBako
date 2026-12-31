@@ -33,7 +33,6 @@ export interface ThumbView {
   h: number;
 }
 export type MarkTileEl = HTMLElement & {
-  _cur?: boolean;
   _tk?: string;
   _target?: MarkTarget;
   _text?: string;
@@ -95,7 +94,6 @@ export interface MarksShared {
   showOrigin(book: Book | null | undefined, page: Page, player?: MediaPlayer): boolean;
   shelfBooks(): Book[];
   emptyKey(bookOnly?: boolean): string;
-  pinned(): boolean;
   playing: MarksApi['playing'];
   drawPlayer(p: MediaPlayer): void;
   drawBar: MarksApi['drawBar'];

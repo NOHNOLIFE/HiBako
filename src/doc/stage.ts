@@ -3,7 +3,7 @@ import type { Book, Page } from '../types/model.ts';
 import type { DocHandle, DocItem } from '../types/doc.ts';
 import type { DocFacts, DocView } from './types.ts';
 import { books } from '../core/books.ts';
-import { LEADINGS, encOf, leadingOf, markAt, scrollRatio, withEnc, zoomRange } from '../core/docreader.ts';
+import { LEADINGS, docLeft, encOf, leadingOf, markAt, scrollRatio, withEnc, zoomRange } from '../core/docreader.ts';
 import type { DocLeading } from '../types/prefs.ts';
 import { pageNumber } from '../core/pageindex.ts';
 import { docKind, shownName } from '../core/model.ts';
@@ -27,7 +27,7 @@ import { isFrozen } from '../core/store.ts';
 const TELL = 250,
   LANDED = 2000,
   PDF_KEEP = 30_000,
-  NONE: DocFacts = { text: '', ratio: 0 };
+  NONE: DocFacts = { text: '', left: '', ratio: 0 };
 
 export type LoadSource = 'restore' | 'open' | 'auto';
 
@@ -48,7 +48,6 @@ export interface Stage extends DocView {
   setDark(on: boolean): void;
   setSelecting(on: boolean): void;
   toggleAuto(keyed?: boolean): void;
-  neighbor(d: 1 | -1): DocItem | null;
   turn(d: 1 | -1): void;
   toEdge(end: boolean): void;
   seek(ratio: number, drag?: boolean): void;
@@ -194,8 +193,10 @@ export function stage(ctx: Ctx, layer: HTMLElement, hooks: StageHooks): Stage {
       const ratio = scrollRatio(scroller.scrollTop, range()),
         { size, encoding } = handle,
         count = handle.pages?.count,
-        last = handle.format === 'pdf' ? (count ?? 1) - 1 : (size ?? 0);
-      facts = { text: handle.label(ratio === 1 ? last : here()), ratio, count, size, encoding: encoding?.value };
+        pdf = handle.format === 'pdf',
+        at = ratio === 1 ? (pdf ? (count ?? 1) - 1 : (size ?? 0)) : here(),
+        left = docLeft(at, (pdf ? count : size) ?? 0, pdf);
+      facts = { text: handle.label(at), left, ratio, count, size, encoding: encoding?.value };
       known.set(docId(), facts);
     }
     hooks.moved(facts.text, facts.ratio);
@@ -526,7 +527,6 @@ export function stage(ctx: Ctx, layer: HTMLElement, hooks: StageHooks): Stage {
       void load(b, i, at, false, 'open');
       reclaim();
     },
-    neighbor,
     load,
     clear,
     report,

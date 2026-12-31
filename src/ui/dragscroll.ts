@@ -59,8 +59,9 @@ const slides = slider();
 export const stop = slides.stop,
   hold = slides.hold;
 const sides: SidewaysHandler[] = [];
-export function sideways(handler: SidewaysHandler): void {
+export function sideways(handler: SidewaysHandler, signal?: AbortSignal): void {
   sides.push(handler);
+  signal?.addEventListener('abort', () => sides.splice(sides.indexOf(handler), 1), { once: true });
 }
 let defers: ((e: PointerEvent) => boolean) | null = null;
 export function defer(pred: ((e: PointerEvent) => boolean) | null): void {
@@ -96,6 +97,10 @@ function scrollers(el: Element | null): { x: Element | null; y: Element | null }
   return { x, y };
 }
 const inner = ({ x, y }: Pick<Gesture, 'x' | 'y'>): Element | null => (x && y ? (x.contains(y) ? y : x) : x || y);
+function ours(el: Element | null, box: Element): boolean {
+  for (; el; el = el === box ? null : el.parentElement) if (css(el).touchAction === 'pinch-zoom') return true;
+  return false;
+}
 export function onScrollbar(el: Element, x: number, y: number): boolean {
   const s = css(el);
   if (!SCROLLS.test(s.overflowX) && !SCROLLS.test(s.overflowY)) return false;
@@ -128,14 +133,14 @@ function start(e: PointerEvent): { x: Element | null; y: Element | null } | null
   const { x, y } = scrollers(t);
   if (!x && !y) return null;
   if (onScrollbar(t, e.clientX, e.clientY)) return null;
-  if (!mouse) return css(inner({ x, y })!).touchAction === 'pinch-zoom' ? { x, y } : null;
+  if (!mouse) return ours(t, inner({ x, y })!) ? { x, y } : null;
   const outer = (x && y ? (x.contains(y) ? x : y) : x || y)!;
   for (let el: Element | null = t; el && el !== outer.parentElement; el = el.parentElement) {
     if ((el instanceof HTMLElement && el.draggable) || /resize$/.test(css(el).cursor)) return null;
   }
   return onText(t, e.clientX, e.clientY) ? null : { x, y };
 }
-function track(el: Element | null, prop: 'scrollLeft' | 'scrollTop'): Track | null {
+export function track<T extends Element | null>(el: T, prop: 'scrollLeft' | 'scrollTop'): Track | (T & null) {
   let carry = 0;
   return (
     el && {

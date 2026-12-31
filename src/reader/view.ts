@@ -356,13 +356,17 @@ export class Reader implements ReaderView {
     const p = this.panes[0],
       T = this.total(),
       L = limits.strip,
-      H = this.main.clientHeight;
+      H = this.main.clientHeight,
+      was = this.top,
+      dom = this.main.scrollTop;
     clearTimeout(this.shiftTimer);
     this.shiftTimer = 0;
     this.base = Math.min(this.last(), Math.max(0, Math.round(y + H / 2 - L / 2)));
     this.span = Math.min(L, T - this.base);
     p.strip.style.height = this.span + 'px';
     this.main.scrollTop = y - this.base;
+    if (this.main.scrollTop === dom && this.top !== was)
+      requestAnimationFrame(() => this.main.dispatchEvent(new Event('scroll')));
     this.paint();
   }
   room(): number {

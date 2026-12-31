@@ -5,9 +5,3 @@
   top: 0;
   pointer-events: auto;
 }
-.doc-card .mv-mk.mark::before {
-  transition: transform var(--dur-fast) var(--ease);
-}
-.doc-card .mv-mk.mark:hover::before {
-  transform: scale(1.5);
-}

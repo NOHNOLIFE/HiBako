@@ -76,7 +76,7 @@ function place(anchor: Element): void {
     tile = own ? null : anchor.closest('.tile'),
     bar = own ? null : anchor.closest('.sm-list')?.parentElement?.getBoundingClientRect(),
     r = (tile ?? anchor).getBoundingClientRect(),
-    name = own?.closest('.tile')?.querySelector(':scope > .t-nm')?.getBoundingClientRect(),
+    name = own?.closest('.tile')?.querySelector('.t-nm')?.getBoundingClientRect(),
     top = name?.height ? Math.min(r.top, name.top) : r.top,
     w = el.offsetWidth,
     h = el.offsetHeight,

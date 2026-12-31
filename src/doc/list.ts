@@ -26,7 +26,7 @@ import {
 } from '../core/playlist.ts';
 import type { FavoriteItemRef, RunCommand } from '../core/playlist.ts';
 import { listStore, favoriteEdit } from '../core/liststore.ts';
-import { applyReferenceDelta } from '../core/references.ts';
+import { carryLast } from '../core/listlast.ts';
 import { arranger } from '../media/queuesort.ts';
 import { listName } from '../ui/listswitch.ts';
 
@@ -224,6 +224,7 @@ export function docList(ctx: Ctx): DocListApi {
         runs: base,
         updatedAt: Date.now(),
       };
+      carryLast(from ? temps()[0]?.id : source(), created.id);
       void store.commit((s) => ({
         ...s,
         docLists: [...s.docLists, created],
@@ -257,6 +258,7 @@ export function docList(ctx: Ctx): DocListApi {
         const f = s.docLists.find((x) => x.id === id);
         return f ? { ...s, tempDocLists: replaceTemp(s.tempDocLists, f.runs, time, key), docListNow: null } : null;
       });
+      carryLast(id, source());
       return true;
     },
     async clearNamed(id, expected) {
@@ -304,8 +306,5 @@ export function docList(ctx: Ctx): DocListApi {
     move: sorting.move,
     arrangeBooks: sorting.arrangeBooks,
     arrangeFiles: sorting.arrangeFiles,
-    remap(id, map) {
-      void applyReferenceDelta({ pageMaps: new Map([[id, map]]) }).catch(() => ctx.sayKey('storage'));
-    },
   };
 }

@@ -155,7 +155,7 @@ export function bookPages(ctx: Ctx): ListSource<number, BookGroup> {
           lost = virt() ? lostNames(book) : [];
         const acts: BulkItem[] = [],
           end: BulkItem[] = [];
-        if (n) acts.push({ id: 'add', icon: 'book-virtual', label: t('pickAdd'), run: () => add(chosen, exit) });
+        if (n) acts.push({ id: 'add', icon: 'folder-heart', label: t('pickAdd'), run: () => add(chosen, exit) });
         if (n === 1 && virt())
           acts.push({
             id: 'origin',

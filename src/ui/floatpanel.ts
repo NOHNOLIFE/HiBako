@@ -1,6 +1,7 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { ListSource } from '../types/panes.ts';
 import { t } from '../core/locale.ts';
+import { CARD } from '../core/tilegrid.ts';
 import { showCue } from './cue.ts';
 import type { CueHandle, CueWhere, Tone } from './cue.ts';
 import { icon, make, safe, say, setLabel } from './dom.ts';
@@ -41,9 +42,6 @@ export interface MarkPanel {
   readonly isOpen: boolean;
 }
 
-const COLS = 3,
-  GAP = 8;
-
 export function markPanel(o: MarkPanelOptions): MarkPanel {
   const { ctx, keys, source, content, signal } = o,
     panel = make('div', ('bm-panel surf ' + (o.cls ?? '')).trim()),
@@ -60,7 +58,7 @@ export function markPanel(o: MarkPanelOptions): MarkPanel {
     edit: undefined,
     scroller: body,
     look: () => ({ view: source.card ? 'mix' : 'fit' }),
-    ...(!source.card && { grid: () => ({ cols: COLS, gap: GAP }), shape: () => ctx.marks.shape() }),
+    ...(!source.card && { grid: { cols: 3, gap: CARD.compact.gap }, shape: () => ctx.marks.shape() }),
   });
   body.append(none);
   let cue: CueHandle | null = null,

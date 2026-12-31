@@ -3,9 +3,13 @@ import type { DocLeading } from '../types/prefs.ts';
 import type { Book, DirRef, DocBookmark, DocPosEntry, EncPickEntry, FileRef, Page, PageName } from '../types/model.ts';
 import { origin } from './virtual.ts';
 import { sourceOf } from './sources.ts';
-import { docKind, pageKind } from './model.ts';
+import { docKind, leftOf, pageKind } from './model.ts';
 import { rawMarks } from './markindex.ts';
 import { travel } from './engine.ts';
+import { percentLabel } from './textblocks.ts';
+
+export const docLeft = (at: number, size: number, pdf: boolean): string =>
+  pdf ? leftOf(size - 1 - Math.floor(at)) : leftOf(100 - parseInt(percentLabel(at, size))) + '%';
 
 export function docIndexes(book: Pick<Book, 'pages'>, hidden: (i: number) => boolean, keep = -1): number[] {
   const out: number[] = [];

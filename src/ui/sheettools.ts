@@ -3,7 +3,6 @@ import { bulkButton } from './bulkmenu.ts';
 import { pickCheck, say, setLabel } from './dom.ts';
 import { sheetShell, plainKey } from './sheet.ts';
 import type { SheetMoveAction } from './sheet.ts';
-import { keySep } from './keyrow.ts';
 import { extend } from '../core/lang.ts';
 import { kindIcon } from '../core/model.ts';
 import type { PageKind } from '../types/model.ts';
@@ -157,7 +156,10 @@ export function install(ctx: Ctx): SheetKit {
       can: hooks.can,
       line: [hooks.scope, switcher, find, note, count, filterBtn],
       extra,
-      keys: [{ id: 'view', el: lay }, { id: 'bulk', el: bulk.btn, pop: bulk.pop }, keySep()],
+      keys: [
+        { id: 'bulk', el: bulk.btn, pop: bulk.pop, mid: true },
+        { id: 'view', el: lay, mid: true },
+      ],
       ctx,
       hooks: {
         keydown(e) {
@@ -236,7 +238,8 @@ export function install(ctx: Ctx): SheetKit {
         if ((sorted = src.sort?.btn ?? null)) {
           sorted.hidden = false;
           const key = page + (sorts.indexOf(sorted) + 1 || sorts.push(sorted));
-          if (!shell.keys.get(key)) shell.keys.add({ id: key, el: sorted, pop: src.sort!.pop });
+          if (!shell.keys.get(key))
+            shell.keys.add({ id: key, el: sorted, pop: src.sort!.pop, mid: true }, 'bulk', true);
         }
         bulk.btn.setAttribute('aria-disabled', String(!src.edit));
         if (!src.edit) {

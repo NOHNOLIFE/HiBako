@@ -100,6 +100,7 @@ export function pdfView(lib: PdfLib, loaded: LoadedPdf, first: PDFPageProxy, mou
       slot.el.style.width = width + 'px';
       slot.el.style.height = stack.heights[i] + 'px';
     });
+    content.classList.toggle('pdf-wide', width > scroller.clientWidth);
     for (const i of active) scaleText(slots[i]);
   }
   const topOf = (at: number, pages = stack, base = pad) => (at > 0 ? base + pageOffset(pages, at) : 0);
@@ -371,7 +372,7 @@ export function pdfView(lib: PdfLib, loaded: LoadedPdf, first: PDFPageProxy, mou
       cancelAnimationFrame(frame);
       for (const i of [...active, ...cached]) release(i);
       content.replaceChildren();
-      content.classList.remove('pdf-doc', 'pdf-invert');
+      content.classList.remove('pdf-doc', 'pdf-invert', 'pdf-wide');
       lib.TextLayer.cleanup();
       void loaded.close();
     },

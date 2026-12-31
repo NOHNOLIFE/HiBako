@@ -1,0 +1,84 @@
+.pic-ph {
+  position: absolute;
+  inset: 0;
+  background: #40474f center / cover no-repeat;
+  pointer-events: none;
+}
+:where(.tile:not(.li) > .t-bk) > .pic-ph {
+  background-size: contain;
+}
+[data-ph='audio'] > .pic-ph {
+  background-image: url('./audio.webp');
+}
+[data-ph='video'] > .pic-ph {
+  background-image: url('./video.webp');
+}
+[data-ph='pdf'] > .pic-ph {
+  background-image: url('./pdf.webp');
+}
+[data-ph='txt'] > .pic-ph {
+  background-image: url('./txt.webp');
+}
+[data-ph='md'] > .pic-ph {
+  background-image: url('./md.webp');
+}
+[data-ph='mark'] > .pic-ph {
+  background-image: url('./mark.webp');
+}
+[data-ph='bad'] > .pic-ph {
+  background-image: url('./bad.webp');
+}
+.deck-art > .pic-ph {
+  background-image: url('./audio.svg');
+}
+:is([data-ph='pdf'], [data-ph='txt'], [data-ph='md']):not(.has-pic) ~ .t-ui .t-type,
+:is([data-ph='audio'], [data-ph='video']):not(.has-pic) ~ .t-ui .t-type > .i {
+  display: none;
+}
+
+.pic[data-ph='book'] > .pic-ph {
+  container-type: size;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: 8% 7% 36% 15%;
+  background: #3b3f47 url('./book.webp') bottom / cover no-repeat;
+}
+.pic[data-alt='true'][data-ph='book'] > .pic-ph {
+  background-image: url('./book-alt.webp');
+}
+.pic[data-ph='book']:not(.no-pic) > .pic-ph {
+  visibility: hidden;
+}
+[data-ph='book'] > .pic-ph > span {
+  display: -webkit-box;
+  align-self: start;
+  max-height: round(down, 100%, 1lh);
+  overflow: hidden;
+  color: var(--ink-1);
+  font-size: clamp(8px, 16cqi, var(--fs-lg));
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+.t-bk[data-ph='book'] {
+  --tone: #0e141f;
+}
+.t-bk[data-alt='true'][data-ph='book'] {
+  --tone: #18110e;
+}
+.tile:not(.li) > .t-bk[data-ph='book'] > .pic-ph {
+  padding: calc(var(--t-m) + var(--t-btn) + var(--sp-4)) var(--sp-4)
+    calc(var(--t-m) + var(--t-chip-h) + var(--t-bar-lh) + var(--sp-4)) max(var(--sp-5), 13%);
+}
+[data-tier='m'] .tile:not(.li) > .t-bk[data-ph='book'] > .pic-ph {
+  padding: calc(var(--t-m) + var(--t-btn) + var(--sp-2)) var(--sp-3)
+    calc(var(--t-m) + var(--t-chip-h) + var(--t-bar-lh) + var(--sp-3)) max(var(--sp-5), 13%);
+}
+[data-tier='m'] .tile:not(.li) > .t-bk[data-ph='book'] > .pic-ph > span {
+  font-size: var(--fs-sm);
+  -webkit-line-clamp: 4;
+}

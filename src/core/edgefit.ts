@@ -1,8 +1,8 @@
-import { SIDE_MIN } from './tilegrid.ts';
-
-export const BAR_H = 120,
+export const sideFor = (key: number): number => 6 * key + 3 * 2 + 2 * 8,
+  SIDE_MIN = sideFor(36);
+export const BAR_H = 112,
   TOPBAR_H = 92,
-  SIDE_GAP = 12;
+  SIDE_GAP = 6;
 
 export const STAGE_MIN = 300;
 export const edgeHolds = (room: number, own: number, other = 0): boolean => room >= STAGE_MIN + own + other;

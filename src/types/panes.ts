@@ -47,6 +47,12 @@ export interface ListEdit<T> {
   aim?(chosen: T[], at: number): number | null;
   drop?(chosen: T[], at: number): void;
 }
+export interface GroupLead<G> {
+  menu(g: G): BulkGroups;
+  why?(): string;
+  fits?(g: G, before: G | null): boolean;
+  drop?(g: G, before: G | null): void;
+}
 export interface ItemSource<T, G extends ListGroup<T> = ListGroup<T>> {
   groups(): readonly G[];
   key(item: T, g: G): string;
@@ -56,6 +62,7 @@ export interface ItemSource<T, G extends ListGroup<T> = ListGroup<T>> {
   drop?(el: HTMLElement): void;
   load?(el: HTMLElement, item: T, g: G, away: number, resized: () => void): void;
   edit?: ListEdit<T>;
+  lead?: GroupLead<G>;
   card?: { min: number; h: Readonly<Record<'normal' | 'roomy', number>> };
   shape?(): number;
   rows?: Readonly<Record<RowView, Readonly<Partial<Record<Density, number>>> & { min: number; normal: number }>>;

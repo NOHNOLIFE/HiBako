@@ -1,4 +1,4 @@
-import type { Book, BookId, SearchPreset, ShelfFilter, TempSearch } from '../types/model.ts';
+import type { Book, BookFlag, BookId, SearchPreset, ShelfFilter, TempSearch } from '../types/model.ts';
 import type { LibScope, ListView, RowView } from '../types/prefs.ts';
 import type { ActionAt, BulkGroups, BulkItem } from '../types/panes.ts';
 import type { Tier } from '../core/tilespec.ts';
@@ -18,9 +18,9 @@ export type FilterPart =
   | { type: 'tag'; tag: string }
   | { type: 'pages' }
   | { type: 'rate' }
-  | { type: 'marked' }
   | { type: 'kinds' }
-  | { type: 'states' };
+  | { type: 'states' }
+  | { type: 'flag'; flag: BookFlag };
 
 export interface SetFilterOptions {
   preset?: string | null;
@@ -31,6 +31,7 @@ export interface SetFilterOptions {
 export interface SetActiveOptions {
   focus?: boolean;
   scroll?: 'center' | 'nearest' | null;
+  cue?: boolean;
 }
 
 export interface TagCount {
@@ -66,7 +67,6 @@ export interface ShelfState {
   scope: LibScope;
   lift(list: Book[]): Book[];
   arrangeAs(list: Book[]): Book[];
-  saveAll(list: Book[], keys?: string[]): Promise<void>;
   toTop(list: Book[]): Promise<void>;
   toBottom(list: Book[]): Promise<void>;
   reorder(list: Book[]): Promise<void> | void;
@@ -83,7 +83,6 @@ export interface ShelfState {
   presets: PresetStore<SearchPreset>;
   tempSearch: TempStore<ShelfFilter, TempSearch>;
   inView(book: Book, view?: ShelfViewTab, expired?: (book: Book) => boolean): boolean;
-  storeFilter(): void;
   flushFilter(): void;
   filtering(): boolean;
   extraFilters(): number;

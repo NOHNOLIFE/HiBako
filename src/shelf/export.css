@@ -93,7 +93,7 @@
   margin: var(--sp-1) 0 var(--sp-0);
   overflow: hidden;
   border-radius: var(--r-inset);
-  background: var(--hover);
+  background: var(--track-bg);
 }
 .ex-bar i {
   display: block;
@@ -101,7 +101,8 @@
   transform: scaleX(0);
   transform-origin: left;
   border-radius: inherit;
-  background: var(--accent-grad);
+  background: var(--ink-2);
+  mask: var(--trail);
   transition: transform var(--dur) linear;
 }
 .ex-nums {

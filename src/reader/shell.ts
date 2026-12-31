@@ -79,9 +79,8 @@ function paint<T>(key: string, value: T, write: (v: T) => void): void {
   shown[key] = value;
   write(value);
 }
-export const reading: { text: string; ratio: number | null; book: Book | null; page: Page | null } = {
+export const reading: { text: string; book: Book | null; page: Page | null } = {
   text: '',
-  ratio: null,
   book: null,
   page: null,
 };
@@ -118,10 +117,9 @@ export function updateProgress(flash = false): void {
   paint('page', pos ? `${pos.i + 1} / ${pos.n}` : '', (v) => (byId('pageNum').textContent = v));
   emptyState(book);
   reading.text = meta;
-  reading.ratio = pos?.ratio ?? null;
   if (pos || reading.book !== book) reading.page = pos ? book!.pages[pos.i] : null;
   reading.book = book;
-  paint('bar', [meta, ratio, pos?.i, book?.id].join(), () => ctx.route.touch('reader'));
+  paint('bar', [meta, pos?.i, book?.id].join(), () => ctx.route.touch('reader'));
   paint('ring', ratio, (v) => (byId<SVGElement>('ring').style.strokeDashoffset = String(100 - v * 100)));
   if (flash && pos) hud.flash();
 }

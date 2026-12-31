@@ -53,9 +53,6 @@ export interface AppEvents {
   swReady: [waiting: boolean];
   swApply: [];
   dbUpgraded: [];
-  'store:write': [store: StoreName, method: StoreWriteMethod, key: string | KeyPrefix | null | undefined];
-  'store:blocked': [];
-  'store:versionchange': [];
 }
 export type EventName = keyof AppEvents;
 export type EventHandler<K extends EventName> = (...args: AppEvents[K]) => void;

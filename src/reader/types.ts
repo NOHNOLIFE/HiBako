@@ -50,10 +50,6 @@ export interface SelectOptions {
   resume?: boolean;
 }
 
-export interface PagePos {
-  i: number;
-  f: number;
-}
 export interface PageTarget {
   i: number;
   x?: number;
@@ -173,7 +169,6 @@ export interface ReaderView {
 export type ActionFn = () => unknown;
 export interface ActionTable {
   shelf: () => void;
-  help: () => void;
   prev: () => void;
   next: () => void;
   fit: (value?: boolean | 'auto') => void;
@@ -182,7 +177,7 @@ export interface ActionTable {
 }
 export type Actions = ActionTable & {
   setCover?: (player?: unknown) => unknown;
-  copyFile: () => Promise<void>;
+  copyFile: (player?: unknown) => Promise<void>;
   setVideoArt?: (player?: unknown) => unknown;
 };
 
@@ -257,8 +252,6 @@ export interface MotionApi {
 }
 
 export interface NavApi {
-  back(): boolean;
-  forward(): boolean;
   note(auto?: boolean): void;
 }
 

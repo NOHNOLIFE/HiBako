@@ -13,7 +13,6 @@ import { planBook } from './reading.ts';
 import { dropPicked } from './selection.ts';
 import { clock } from './model.ts';
 import { clipOf } from './timeline.ts';
-import { TEMP_MAX, pruneTempList } from './tempHistory.ts';
 
 export interface PlaylistFilter {
   types?: readonly MediaKind[];
@@ -177,15 +176,6 @@ export function crossTrack<B, E extends { book: B }>(
 
 export const afterRemove = (ok: readonly boolean[], at: number): number | null =>
   nearestOk(ok, at - 1, 1) ?? nearestOk(ok, -1, 1);
-export function runOf<T extends { book: unknown }>(items: readonly T[], k: number): ItemRun | null {
-  if (!(k >= 0 && k < items.length)) return null;
-  const b = items[k].book;
-  let from = k,
-    to = k + 1;
-  while (from > 0 && items[from - 1].book === b) from--;
-  while (to < items.length && items[to].book === b) to++;
-  return [from, to];
-}
 export function runsOf<T extends { book: unknown }>(items: readonly T[]): ItemRun[] {
   const out: ItemRun[] = [];
   items.forEach((x, k) => {
@@ -365,13 +355,7 @@ export function cleanTempPlaylists(v: unknown): TempPlaylist[] {
       updatedAt: typeof p.updatedAt === 'number' && Number.isFinite(p.updatedAt) ? p.updatedAt : 0,
     }));
 }
-export const pruneTempPlaylists = (
-  list: readonly TempPlaylist[],
-  busy?: ReadonlySet<string>,
-  max = TEMP_MAX,
-): TempPlaylist[] => pruneTempList(list, (p) => !runsCount(p.runs), busy, max);
 export const favoriteCount = (f: FavoritePlaylist): number => runsCount(f.runs);
-export const favoriteItems = (f: FavoritePlaylist): FavoriteItemRef[] => runsItems(f.runs);
 export function favoriteRuns(items: readonly FavoriteItemRef[]): PlaylistRun[] {
   const runs: PlaylistRun[] = [];
   for (const { book, page } of items) {
@@ -397,23 +381,6 @@ export function remapRuns(
   const items = append([], mapped, refKey).list;
   if (items.length === before.length && items.every((x, i) => x === before[i])) return null;
   return favoriteRuns(items);
-}
-export function remapFavorites(
-  list: readonly FavoritePlaylist[],
-  to: (book: BookId) => ReadonlyMap<PageName, PageName | null> | null | undefined,
-): FavoritePlaylist[] | null {
-  let changed = false;
-  const out: FavoritePlaylist[] = [];
-  for (const f of list) {
-    const next = remapRuns(f.runs, to);
-    if (!next) {
-      out.push(f);
-      continue;
-    }
-    changed = true;
-    out.push({ ...f, runs: next });
-  }
-  return changed ? out : null;
 }
 export function defaultName(base: string, taken: Iterable<string> = []): string {
   const names = new Set(taken);

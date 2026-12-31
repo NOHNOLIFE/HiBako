@@ -13,3 +13,20 @@
 .f-seg-btn:has(> .i) {
   padding-inline: var(--sp-2);
 }
+.look-keys {
+  display: flex;
+  flex: none;
+  gap: var(--sp-0);
+}
+.look-key {
+  width: var(--ctl-xs);
+  height: var(--ctl-xs);
+  color: var(--text);
+}
+.look-key > .i {
+  width: var(--ico-md);
+  height: var(--ico-md);
+}
+[aria-checked='false'] > .look-keys {
+  opacity: 0.5;
+}

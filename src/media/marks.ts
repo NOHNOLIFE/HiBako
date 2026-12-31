@@ -5,7 +5,6 @@ import { clock } from '../core/model.ts';
 import { EMPTY, ownLine, length, files, at as axisAt, sig as sigOf } from '../core/timeline.ts';
 import { layoutBar } from '../core/barmarks.ts';
 import { rawMarks } from '../core/markindex.ts';
-import { collectPop, lit } from '../marks/collect.ts';
 
 interface MarkButtonElement extends HTMLButtonElement {
   _file?: { book: Book | null | undefined; page: Page };
@@ -20,8 +19,6 @@ interface MarksLayerElement extends HTMLDivElement {
 }
 export interface MarksShared {
   name(book: Book, bm: Bookmark): string;
-  add(p?: MediaPlayer): unknown;
-  markRange(p?: MediaPlayer): unknown;
   drawPlayer?: (p: MediaPlayer) => void;
   drawBar?: (
     bar: HTMLElement,
@@ -232,23 +229,6 @@ export function install(ctx: Ctx, S: MarksShared): void {
   function attachPlayer(player: PlayerApi): void {
     player.drawMarks = drawFor;
     player.decorate(drawPlayer);
-    player.add({
-      id: 'bookmark',
-      icon: 'bookmark-add',
-      label: 'bmAdd',
-      click: (p) => ctx.safe(S.add)(p),
-    });
-    player.add({
-      id: 'section',
-      icon: 'bm-section',
-      label: 'rangeMark',
-      click: (p) => ctx.safe(S.markRange)(p),
-      state: (p, _api, b) => {
-        collectPop(ctx, b, { file: () => p, range: () => S.markRange(p) });
-        lit(ctx, b);
-        return {};
-      },
-    });
   }
   Object.assign(S, { drawPlayer, drawBar, attachPlayer });
 }

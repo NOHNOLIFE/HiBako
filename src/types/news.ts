@@ -41,6 +41,7 @@ export interface NewsState {
   shown: Record<string, { n: number; t: number }>;
   done: string[];
   wait: number | null;
+  guide: boolean;
   build: string | null;
   at: number;
   feed: Feed;

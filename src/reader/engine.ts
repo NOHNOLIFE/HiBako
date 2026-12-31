@@ -130,7 +130,7 @@ export function install(ctx: Ctx): void {
   }
   function playPage(book: Book, i: number): void {
     playing = { i, page: book.pages[i], since: performance.now() };
-    M().play(playing.page, 'scroll', true);
+    M().play(playing.page, 'scroll');
   }
   function watchPage(book: Book, now: number): void {
     if (!playing) return;
@@ -168,7 +168,6 @@ export function install(ctx: Ctx): void {
     queueMicrotask(() => {
       if (ctx.current !== to || !mode || walk !== owner) return;
       if (ctx.single.active) firstPage();
-      else if (mode === 'media') walk?.first(true);
       else walk?.top(true);
     });
   }
@@ -185,8 +184,7 @@ export function install(ctx: Ctx): void {
     if (ctx.single.active) return firstPage();
     if (!walk) return;
     walk.reset();
-    if (mode === 'media') walk.first();
-    else walk.top();
+    walk.top();
   }
 
   function begin(name: PlayMode): boolean {
@@ -233,8 +231,7 @@ export function install(ctx: Ctx): void {
     halt();
     if (m) ctx.transport.report(m, false);
   }
-  for (const name of ['comic', 'mixed', 'media'] as const)
-    ctx.transport.drive(name, { start: () => begin(name), stop: halt });
+  for (const name of ['comic', 'mixed'] as const) ctx.transport.drive(name, { start: () => begin(name), stop: halt });
   ctx.engine = {
     ended(page) {
       if (mode && !ctx.single.active && ctx.view.activity != null) walk?.ended(page);

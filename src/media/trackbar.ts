@@ -1,12 +1,12 @@
 import { isAv, pageKind } from '../core/model.ts';
-import { icon, make, setIcon, setLabel, say } from '../ui/dom.ts';
+import { icon, make, safe, setIcon, setLabel, say } from '../ui/dom.ts';
 import { onNewWindow } from '../ui/newwin.ts';
-import { length, sig, has } from '../core/timeline.ts';
+import { sig, has } from '../core/timeline.ts';
 import type { Timeline } from '../core/timeline.ts';
-import { collectPop, lit } from '../marks/collect.ts';
+import { collect, collectLook, collectPop, lit } from '../marks/collect.ts';
 import type { Book, Page, PageKind } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
-import type { MediaHud, MediaPlayer, PlayerControl, PlayerControlState } from './types.ts';
+import type { MediaHud, MediaPlayer } from './types.ts';
 
 export interface TrackFile {
   book: Book;
@@ -28,12 +28,6 @@ export interface MarkKitHandle {
   buttons: MarkKitButtons;
   states(): void;
 }
-const LOOK = {
-  bookmark: { icon: 'bookmark-add', label: 'bmAdd' },
-  section: { icon: 'bm-section', label: 'rangeMark' },
-  origin: { icon: 'book-origin', label: 'originShowAny' },
-} as const;
-const MARKS = ['bookmark', 'section'] as const;
 
 const originOpen = new WeakMap<Element, () => void>();
 let originHooked = false;
@@ -50,15 +44,10 @@ function wireOriginNewWindow(): void {
 
 export function markKit(ctx: Ctx, { button, file, after = null }: MarkKitOptions): MarkKitHandle {
   const { t } = ctx;
-  const P = () => ctx.player;
   const setKey = (b: HTMLElement, key: string): void => {
     if (b.dataset.label != null) b.dataset.label = key;
     setLabel(b, t(key));
   };
-  const control = (id: string): PlayerControl | undefined =>
-    P()
-      ?.controls()
-      .find((c) => c.id === id);
   const cell = (id: string, name: string, action: () => void): HTMLButtonElement => {
     const b = make('button', 'cb-btn more-act');
     b.dataset.id = id;
@@ -66,38 +55,30 @@ export function markKit(ctx: Ctx, { button, file, after = null }: MarkKitOptions
     b.addEventListener('click', action);
     return b;
   };
-  const makeMark = (id: (typeof MARKS)[number]): HTMLButtonElement => {
-    const run = (): void => {
-      control(id)?.click?.(file()?.player ?? undefined, P().api, b);
+  const player = (): MediaPlayer | undefined => file()?.player ?? undefined,
+    pick = { file, range: () => ctx.marks.markRange(player()), after: () => after?.() };
+  const makeMark = (id: string, look: { icon: string; label: string }, act: () => unknown): HTMLButtonElement => {
+    const b = button(id, look.icon, look.label, () => {
+      void safe(act)();
       after?.();
-    };
-    const b = id === 'bookmark' ? button(id, LOOK[id].icon, LOOK[id].label, run) : cell(id, LOOK[id].icon, run);
+    });
     b.dataset.slot = id;
     return b;
   };
-  const bookmark = makeMark('bookmark'),
-    section = makeMark('section');
+  const bookmark = makeMark('bookmark', { icon: 'bookmark-add', label: 'bmAdd' }, () => ctx.marks.add(player())),
+    section = makeMark('section', collectLook(ctx, pick), () => collect(ctx, pick));
   function states(): void {
     const tg = file(),
-      p = tg?.player ?? null,
-      failed = p?.state === 'failed';
-    lit(ctx, buttons.section, tg?.book ?? null);
+      look = collectLook(ctx, pick);
+    lit(ctx, section, tg?.book ?? null);
     originStates(tg);
-    for (const id of MARKS) {
-      const b = buttons[id],
-        c = control(id),
-        s: PlayerControlState = (p && c?.state?.(p, P().api, b)) || {};
-      b.disabled = !tg || failed || !c || !!s.disabled;
-      setIcon(b, s.icon ?? c?.icon ?? LOOK[id].icon);
-      setKey(b, s.label ?? LOOK[id].label);
-    }
+    bookmark.disabled = section.disabled = !tg || tg.player?.state === 'failed';
+    setIcon(section, look.icon);
+    setKey(section, look.label);
+    setKey(bookmark, 'bmAdd');
   }
-  collectPop(ctx, section, {
-    file,
-    range: () => ctx.marks.markRange(file()?.player ?? undefined),
-    after: () => after?.(),
-  });
-  const origin = cell('origin', LOOK.origin.icon, () => {
+  collectPop(ctx, section, pick);
+  const origin = cell('origin', 'book-origin', () => {
     if (origin.dataset.why) return say(origin.dataset.why);
     const f = file();
     if (f) ctx.marks.showOrigin(f.book, f.page, f.player ?? undefined);
@@ -128,7 +109,7 @@ export function markKit(ctx: Ctx, { button, file, after = null }: MarkKitOptions
   function originStates(tg: TrackFile | null): void {
     const look: { shown: boolean; why: string; label: string } = tg
       ? ctx.marks.originLook(tg.book, tg.page)
-      : { shown: false, why: '', label: t(LOOK.origin.label) };
+      : { shown: false, why: '', label: t('originShowAny') };
     origin.hidden = !look.shown;
     if (look.why) {
       origin.dataset.why = look.why;
@@ -148,8 +129,7 @@ export function trackBar(ctx: Ctx, hud: MediaHud) {
   const seek = P.seekBar(player);
   seek.line = merged;
   seek.jump = (span, s) => M.merge.seek(span, s);
-  const time = P.timeBox(player, 'deck-time', hud);
-  time.size(null);
+  const time = P.timeBox(player, hud);
 
   function merged(p: MediaPlayer | null): Timeline | null {
     if (!p || player() !== p) return null;
@@ -159,9 +139,9 @@ export function trackBar(ctx: Ctx, hud: MediaHud) {
 
   let drawn: { p: MediaPlayer | null; tl: Timeline | null; key: string } = { p: null, tl: null, key: '' };
   function progress(): boolean {
-    const p = player(),
-      text = P.paintBar(seek, p);
-    time.text.textContent = text;
+    const p = player();
+    P.paintBar(seek, p);
+    time.paint(seek.left);
     const tl = p ? (seek.axis ?? null) : null;
     if (drawn.p === p && drawn.tl === tl) return false;
     const key = tl ? sig(tl) : '';
@@ -170,7 +150,6 @@ export function trackBar(ctx: Ctx, hud: MediaHud) {
       return false;
     }
     drawn = { p, tl, key };
-    time.size(tl ? length(tl) : null);
     marks();
     return true;
   }

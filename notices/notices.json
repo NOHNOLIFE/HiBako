@@ -1,4 +1,24 @@
 {
   "v": 1,
-  "items": []
+  "items": [
+    {
+      "id": "2027-01-welcome",
+      "level": "toast",
+      "from": "2026-12-31T12:00:00Z",
+      "until": "2027-04-01T00:00:00Z",
+      "minVersion": "2.3.0",
+      "title": {
+        "en": "Welcome to HiBako",
+        "zh": "欢迎使用 HiBako",
+        "ja": "HiBako へようこそ",
+        "ko": "HiBako에 오신 것을 환영합니다"
+      },
+      "body": {
+        "en": "This is the first official release of HiBako.\n\n- Drop in a folder, a ZIP / CBZ, or images, videos, audio and text to start.\n- Your files are only read on this device and never uploaded.\n- New here? See the [animated guide](https://www.hibako.app/pwa/guide/).\n\nFound a problem or have an idea? Tell us on [Discord](https://discord.gg/kfCtHuX8Bm) or [X](https://x.com/HiBako_X).",
+        "zh": "这是 HiBako 的首个正式版。\n\n- 拖入文件夹、ZIP / CBZ，或图片、视频、音频、文本，就能开始看。\n- 文件只在本机读取，不会上传。\n- 第一次用？看看[动画操作指南](https://www.hibako.app/pwa/guide/)。\n\n遇到问题或有想法，欢迎来 [Discord](https://discord.gg/kfCtHuX8Bm) 或 [X](https://x.com/HiBako_X) 告诉我们。",
+        "ja": "HiBako（ハイバコ）の最初の正式版です。\n\n- フォルダー、ZIP / CBZ、画像・動画・音声・テキストをドロップすると、すぐに読めます。\n- ファイルはこの端末の中で読み込むだけで、アップロードされません。\n- はじめての方は[アニメーションの操作ガイド](https://www.hibako.app/pwa/guide/)をご覧ください。\n\n不具合やご要望は [Discord](https://discord.gg/kfCtHuX8Bm) か [X](https://x.com/HiBako_X) でお知らせください。",
+        "ko": "HiBako의 첫 정식 버전입니다.\n\n- 폴더, ZIP / CBZ, 이미지·동영상·오디오·텍스트를 끌어다 놓으면 바로 볼 수 있습니다.\n- 파일은 이 기기에서만 읽으며 업로드하지 않습니다.\n- 처음이라면 [애니메이션 조작 안내](https://www.hibako.app/pwa/guide/)를 확인해 보세요.\n\n문제나 의견이 있으면 [Discord](https://discord.gg/kfCtHuX8Bm)나 [X](https://x.com/HiBako_X)로 알려 주세요."
+      }
+    }
+  ]
 }

@@ -57,7 +57,6 @@ export interface TempStore<T, E extends TempRecord> {
   open(id: string): Promise<boolean | null>;
   cancelOpen(): void;
   history(): Promise<Array<TempInfo<E>>>;
-  busyIds(): Promise<Set<string>>;
   flush(): void;
   drain(): Promise<void>;
 }
@@ -551,11 +550,6 @@ export function createTempStore<T, E extends TempRecord>(o: TempStoreOptions<T, 
       );
       const busy = await busyOf(list.filter((e) => e.id !== own.id).map((e) => e.id));
       return list.map((e) => ({ ...e, mine: e.id === own.id, busy: busy.has(e.id) }));
-    },
-    async busyIds() {
-      const busy = await busyOf(read().map((e) => e.id));
-      busy.add(own.id);
-      return busy;
     },
   };
 }

@@ -83,7 +83,8 @@ export function install(ctx: Ctx, search: SearchHandoff | null = null): void {
   const bar = libraryBar(ctx, holder);
   addLooks(ctx, 'lookLibrary');
   const display = ['shelfTitles', 'shelfProgress'] as const;
-  for (const pref of display) ctx.prefs.add(pref, true);
+  ctx.prefs.add('shelfTitles', false);
+  ctx.prefs.add('shelfProgress', true);
   function syncDisplay() {
     for (const pref of display) holder.classList.toggle('hide-' + pref, !get(pref));
   }
@@ -226,6 +227,7 @@ export function install(ctx: Ctx, search: SearchHandoff | null = null): void {
   const setActive = (...a: Parameters<ShelfState['setActive']>) => S.setActive(...a);
   const flushFilter = () => S.flushFilter();
 
+  let drawnShelf = ctx.shelves.captureTarget().generation;
   function draw(reason = 'update'): void {
     if (soon) {
       cancelAnimationFrame(soon);
@@ -311,20 +313,29 @@ export function install(ctx: Ctx, search: SearchHandoff | null = null): void {
         empty.append(c);
       }
     }
+    const onShelf = S.view === 'shelf',
+      { generation } = ctx.shelves.captureTarget(),
+      switched = onShelf && generation !== drawnShelf;
+    if (onShelf) drawnShelf = generation;
     const ids = new Set(S.shown.map((b) => b.id)),
-      anchor = S.reveal ?? ctx.current?.id,
-      cur = anchor && ids.has(anchor) ? anchor : null;
+      now = ctx.current?.id,
+      last = onShelf ? ctx.shelves.last() : null,
+      anchors = S.reveal ? [S.reveal] : switched ? [last, now] : [now, last],
+      cur = anchors.find((id) => id && ids.has(id)) ?? null;
     let target: BookId | null | undefined = S.activeId,
       scroll: 'center' | 'nearest' | null = null,
-      focus = false;
+      focus = false,
+      cue = false;
     if (reason === 'open') {
       target = cur ?? S.shown[0]?.id;
       scroll = cur ? 'center' : null;
+      cue = onShelf && !!cur && (switched || cur !== now);
       focus = true;
       holder.scrollTop = 0;
-    } else if (reason === 'view') {
+    } else if (reason === 'view' || switched) {
       target = cur ?? S.shown[0]?.id;
       scroll = cur ? 'center' : null;
+      cue = onShelf && !!cur && (switched || cur !== now);
       holder.scrollTop = 0;
     } else if (reason === 'filter') {
       target = S.shown[0]?.id;
@@ -342,7 +353,7 @@ export function install(ctx: Ctx, search: SearchHandoff | null = null): void {
     S.syncDrawer();
     if (reason === 'open' || reason === 'update' || reason === 'sort') S.drawSets();
     drawSortBtn();
-    setActive(target ?? null, { focus, scroll });
+    setActive(target ?? null, { focus, scroll, cue });
     edgeRefresh();
     if (back) ctx.emit('shelfview');
   }

@@ -76,7 +76,6 @@ function look(ctx: Ctx, page: MainPage): PageLook | null {
     return (
       book && {
         book,
-        ratio: n ? n / list.length : null,
         name: title(book),
         place: n ? fmt('rtShelfAt', { n, m: list.length }) : '',
       }
@@ -88,7 +87,6 @@ function look(ctx: Ctx, page: MainPage): PageLook | null {
       book && {
         book,
         page: reading.book === book ? reading.page : null,
-        ratio: reading.ratio,
         name: title(book),
         place: reading.text,
       }
@@ -106,7 +104,6 @@ function look(ctx: Ctx, page: MainPage): PageLook | null {
     return {
       book: item.book,
       page: item.page,
-      ratio: total ? now / total : null,
       name: leaf(item.page),
       place: total ? `${clock(now)} / ${clock(total)}` : '',
       live: queue.playing(),
@@ -121,10 +118,18 @@ function look(ctx: Ctx, page: MainPage): PageLook | null {
   return {
     book: doc.book,
     page: doc.page,
-    ratio: here?.ratio ?? null,
     name: leaf(doc.page),
     place: here?.text,
   };
+}
+
+function overLook(ctx: Ctx, page: PageId, base: MainPage): PageLook | null {
+  const near = page === 'marks' && (base === 'library' || base === 'reader') ? ctx.marks?.nearest() : null,
+    bm = near?.book.bookmarks?.find((b) => b.id === near.id),
+    file = near && bm && near.book.pages[pageNumber(near.book, bm.page)];
+  if (file) return { book: near.book, page: file, name: ctx.marks.name(near.book, bm), place: title(near.book) };
+  const from = look(ctx, base);
+  return from && { ...from, live: false };
 }
 
 function leave(ctx: Ctx): void {
@@ -137,12 +142,16 @@ function leave(ctx: Ctx): void {
 }
 
 export function createToolbar(ctx: Ctx) {
-  const keys = keyRow([{ id: 'fit', el: toolButton('fit', 'fit', { act: 'fit' }), tier: 1 }], {
+  const keys = keyRow([{ id: 'fit', el: toolButton('fit', 'fit', { act: 'fit' }), tier: 2 }], {
     ctx,
     page: 'reader',
     collapse: [],
   });
   let over: { page: PageId; sheet: SheetPage } | null = null;
+  const uncover = (): void => {
+    over?.sheet.close();
+    over = null;
+  };
   const route = createRoute({
     current: () =>
       over?.sheet.live()
@@ -154,7 +163,7 @@ export function createToolbar(ctx: Ctx) {
             : ctx.deck?.on
               ? 'player'
               : 'reader',
-    look: (page) => look(ctx, page),
+    look: (page, base) => (page === 'marks' || page === 'thumbs' ? overLook(ctx, page, base) : look(ctx, page)),
     cover: (book, page, signal) => ctx.pic.find(book, page, signal).then((pic) => pic?.url ?? null),
     draw: (box, book, page) => ctx.pic.show(box, book, page),
     drop: (box) => ctx.pic.drop(box),
@@ -164,12 +173,12 @@ export function createToolbar(ctx: Ctx) {
         : page === 'text' && ctx.doc && !ctx.doc.on
           ? !!lastDoc(ctx)
           : true,
-    go(page, base) {
+    uncover,
+    go(page) {
       if (ctx.route.current() === 'reader') leave(ctx);
       wear(page);
       queueMicrotask(() => wear(ctx.route.current()));
-      over?.sheet.close();
-      over = null;
+      uncover();
       if (page === 'marks' || page === 'thumbs') {
         const sheet = ctx.overview![page];
         over = { page, sheet };

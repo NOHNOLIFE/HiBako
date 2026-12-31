@@ -3,7 +3,8 @@ import { onScrollbar } from './dragscroll.ts';
 import { swallowClick } from './press.ts';
 
 export const TURN_WAIT = 150,
-  TURN_HOLD = 750,
+  TURN_SHOW = 180,
+  TURN_HOLD = 1000,
   TURN_PULL = 112,
   EDGE_REST = 300;
 
@@ -39,8 +40,16 @@ export function leaveEdge(node: HTMLElement, commit = false): void {
     if (edge === node) clearEdge();
   });
 }
-export function limitCue(axis: 'x' | 'y', d: number, start: number, end: number, limit: string, held = false): void {
-  if (edge?.dataset.limit === limit || end <= start) return;
+export function limitCue(
+  axis: 'x' | 'y',
+  d: number,
+  free: boolean,
+  start: number,
+  end: number,
+  limit: string,
+  held = false,
+): void {
+  if (!free || edge?.dataset.limit === limit || end <= start) return;
   const node = edgeCue(axis, d, 'pan-limit');
   node.dataset.limit = limit;
   if (held) holdLimit(true);
@@ -106,7 +115,7 @@ export function holdTurn(open: () => TurnCue) {
       const elapsed = now - at;
       if (elapsed < TURN_WAIT) return true;
       cue ??= open();
-      const f = elapsed / TURN_HOLD;
+      const f = (elapsed - TURN_WAIT - TURN_SHOW) / TURN_HOLD;
       cue.update(f);
       if (f < 1) return true;
       cue.end(true);
@@ -177,9 +186,9 @@ export function pullTurn(
     const first = !s.side;
     s.side = d;
     s.pulled = true;
-    if (max > 0 && !(s.rested && (d > 0 ? s.top >= max - 1 : s.top <= 1))) {
+    if (max > 1 && !(s.rested && (d > 0 ? s.top >= max - 1 : s.top <= 1))) {
       const r = el.getBoundingClientRect();
-      if (first) limitCue('y', d, r.left, r.right, 'pull:' + d);
+      if (first) limitCue('y', d, true, r.left, r.right, 'pull:' + d);
       return;
     }
     pull ??= o.cue(d);

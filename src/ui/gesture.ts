@@ -10,7 +10,7 @@ import { hideTip } from './tooltip.ts';
 import { edgeSize, hotSide, CONTROLS } from './edge.ts';
 import { defer, settle, onScrollbar } from './dragscroll.ts';
 import { pressHeld, swallowClick } from './press.ts';
-import { floating, icon, make, openDialog } from './dom.ts';
+import { afterMotion, floating, icon, make, openDialog } from './dom.ts';
 import { afterRest, inUse } from './inuse.ts';
 import { openPopovers } from './noticelayer.ts';
 import { closeReel, reelDrag } from './reel.ts';
@@ -263,7 +263,6 @@ function startAt(e: PointerEvent): Pick<Press, 'side' | 'bar'> | null {
   if (!t.closest(GRAB)) {
     for (const b of bars) {
       if (!b.shown() || !b.el?.contains(t)) continue;
-      if (b.side === 'top' && b.can() && !t.closest('.tb-c')) return { side: 'top', bar: b };
       if ((b.side === 'left' || b.side === 'right') && b.canFull?.()) return { side: b.side, bar: b };
     }
   }
@@ -282,20 +281,17 @@ function claim(p: Press, axis: Axis, dx: number): Drag | null {
       const bar = p.bar ?? tappable(side);
       if (bar?.canFull?.()) {
         if (!p.bar) showCue(side, true, p.mouse);
-        return fullDrag(bar, side, !!p.bar);
+        return fullDrag(bar, side, p);
       }
       return !p.bar && bar?.drive ? driveDrag(bar, side) : null;
     }
     return p.bar || hovers ? null : reel(side);
   }
-  if (axis !== 'x' || (!p.bar && hovers)) return null;
-  return reel(side, p.bar);
+  return axis !== 'x' || hovers ? null : reel(side);
 }
-function reel(side: EdgeSide, bar?: EdgeBar | null): Drag | null {
+function reel(side: EdgeSide): Drag | null {
   const source = swipesOf(side).at(-1)?.reel();
-  if (!source || source.count < 2) return null;
-  if (bar && loose(bar)) bar.show(false, 'drag');
-  return reelDrag(source, side);
+  return source && source.count > 1 ? reelDrag(source, side) : null;
 }
 function driveDrag(bar: EdgeBar, side: EdgeSide): Drag {
   const drive = bar.drive!,
@@ -313,13 +309,15 @@ function driveDrag(bar: EdgeBar, side: EdgeSide): Drag {
   };
 }
 
-const FULL = 48;
-function fullDrag(bar: EdgeBar, side: EdgeSide, inside: boolean): Drag {
+const FULL = 48,
+  FULL_IN = 64;
+function fullDrag(bar: EdgeBar, side: EdgeSide, p: Press): Drag {
   const sign = side === 'left' ? 1 : -1,
     target = icon(side === 'left' ? 'bookmark' : 'overview'),
-    far = (dx: number) => dx * sign >= FULL,
+    full = p.bar ? FULL_IN : FULL,
+    far = (dx: number) => dx * sign >= full,
     commit = (dx: number) => far(dx) && !!bar.canFull?.();
-  if (!inside) {
+  if (!p.bar) {
     const cue = zone(side).firstElementChild!,
       original = [...cue.children];
     return {
@@ -339,24 +337,37 @@ function fullDrag(bar: EdgeBar, side: EdgeSide, inside: boolean): Drag {
   const el = bar.el!;
   if (!bar.pinned?.()) bar.show(true, 'drag');
   for (const a of el.getAnimations()) a.finish();
-  const pocket = make('div', 'edge-pocket');
+  el.querySelector(':scope > .edge-pocket')?.remove();
+  const pocket = make('div', 'edge-pocket'),
+    slop = slopOf(p.mouse ? 'mouse' : 'touch');
   pocket.append(target);
   el.append(pocket);
-  const reset = (go: boolean): void => {
+  const room = pocket.offsetWidth;
+  const clear = (): void => {
+    if (!pocket.isConnected) return;
     pocket.remove();
-    el.removeAttribute('data-edge-full');
     el.style.translate = '';
     el.style.transition = '';
-    if (go && !bar.pinned?.()) bar.show(false, 'drag');
-    if (go) bar.full?.();
+  };
+  const reset = (go: boolean): void => {
+    if (!go) {
+      pocket.classList.remove('on');
+      el.style.transition = 'translate var(--edge-dur) var(--edge-ease)';
+      el.style.translate = '0px 0';
+      void afterMotion(el).then(clear);
+      return;
+    }
+    clear();
+    if (!bar.pinned?.()) bar.show(false, 'drag');
+    bar.full?.();
   };
   el.style.transition = 'none';
   return {
     move(dx) {
-      const d = dx * sign,
-        on = far(dx);
-      el.toggleAttribute('data-edge-full', on);
-      el.style.translate = sign * (on ? edgeSize(side) + rubber(d - FULL, 32) : rubber(d, 32)) + 'px 0';
+      const d = Math.max(0, dx * sign - slop);
+      pocket.classList.toggle('on', far(dx));
+      pocket.style.setProperty('--pull', String(Math.min(1, d / (full - slop))));
+      el.style.translate = sign * (Math.min(d, room) + rubber(d - room, 32)) + 'px 0';
     },
     end(_v, dx) {
       reset(commit(dx));
@@ -596,36 +607,35 @@ export interface ScrollEndsOptions {
 }
 const ends: ScrollEndsOptions[] = [],
   kept = new WeakSet<EdgeBar>();
-const SEAT = 128;
+const NEAR = 24,
+  AWAY = 48;
 function seat(): void {
   for (const side of ['top', 'bottom'] as const) {
     let far = Infinity;
     for (const o of ends) {
       const el = typeof o.scroller === 'function' ? o.scroller() : o.scroller;
       if (!el.isConnected || el.closest('[inert],dialog:not([open])')) continue;
-      far = o.far?.(side) ?? (side === 'top' ? el.scrollTop : el.scrollHeight - el.scrollTop - el.clientHeight);
-      if (far <= 1) far = 0;
+      far = el.classList.contains('is-lens')
+        ? Infinity
+        : (o.far?.(side) ?? (side === 'top' ? el.scrollTop : el.scrollHeight - el.scrollTop - el.clientHeight));
     }
     for (const b of barsOf(side)) {
-      const { el } = b,
-        seated = !!el?.classList.contains('seated');
-      if (!el || b.pinned?.() || !b.can() || (!seated && b.shown() && far)) continue;
-      const off = el.hidden || el.classList.contains('leaving');
-      if (off) kept.delete(b);
-      else if (!seated) kept.add(b);
-      const busy = !!far && !off && (kept.has(b) || b.hold?.() || inUse(el) || el.matches(':has(input:focus)'));
-      if (far >= SEAT && !busy) {
-        if (seated && !off) b.show(false, 'auto');
-        continue;
+      const { el } = b;
+      if (!el || b.pinned?.() || !b.can()) continue;
+      const off = el.hidden || el.classList.contains('leaving'),
+        seated = !off && el.classList.contains('seated');
+      if (far <= (seated ? AWAY : NEAR)) {
+        if (seated) continue;
+        if (off) {
+          kept.delete(b);
+          b.show(true, 'auto');
+        } else kept.add(b);
+        el.classList.toggle('seated', true);
+      } else if (seated) {
+        if (kept.has(b)) el.classList.remove('seated');
+        else if (b.hold?.() || inUse(el) || el.matches(':has(input:focus)')) b.show(true, 'hover');
+        else b.show(false, 'auto');
       }
-      if (busy && !kept.has(b)) {
-        b.show(true, 'hover');
-        continue;
-      }
-      if (off || (!far && !b.shown())) b.show(true, 'auto');
-      el.classList.toggle('seated', !busy);
-      el.classList.toggle('peek', !busy && !!far);
-      el.style.setProperty('--peek', (side === 'top' ? -far : far) + 'px');
     }
   }
 }

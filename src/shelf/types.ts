@@ -72,7 +72,6 @@ export interface ShelfCtx {
   shelfView(): ShelfViewTab;
   clearFilters(): void;
   searchHandoff(): SearchHandoff;
-  tempSearchBusy(): Promise<Set<string>>;
   filtering(): boolean;
   readFolderTimes(list: readonly Book[], active: () => boolean): Promise<boolean>;
   refreshCard(book: Book): void;

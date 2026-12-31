@@ -13,4 +13,3 @@ export interface AppCtx {
 }
 
 export type Ctx = AppCtx & CoreCtx & UiCtx & ReaderCtx & ShelfCtx & MarksCtx & MediaCtx & PanelsCtx & DocCtx & PicCtx;
-export type Install = (ctx: Ctx) => void | Promise<void>;

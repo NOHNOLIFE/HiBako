@@ -23,7 +23,6 @@ export interface FileHost {
   pickFiles(opts: { multiple?: boolean; types?: FileTypeFilter[] }): Promise<Picked | null>;
   entriesOf(data: DataTransfer): Promise<Picked>;
   beginSave(suggestedName: string, types?: FileTypeFilter[]): Promise<SaveTarget | null>;
-  saveFile(blob: Blob, suggestedName: string, types?: FileTypeFilter[]): Promise<boolean>;
   openFile(types?: FileTypeFilter[]): Promise<File | null>;
   pickWriteFolder(opts?: { id?: string }): Promise<WriteFolder | null>;
   writeAccess(dir: DirRef, ask: boolean): Promise<RefPermission>;
@@ -79,7 +78,7 @@ export interface WindowHost {
     chrome(): { width: number; height: number };
   };
   openCopy(opts?: { offset?: number; query?: Record<string, string>; size?: { width: number; height: number } }): void;
-  fullscreen: { active(): boolean; toggle(): Promise<void>; onChange(fn: () => void): Unsubscribe };
+  fullscreen: { active(): boolean; onChange(fn: () => void): Unsubscribe };
 }
 
 export type HostPlatform = 'windows' | 'mac' | 'linux' | 'chromeos' | 'android' | 'unknown';
@@ -89,11 +88,9 @@ export interface QuotaInfo {
   quota?: number;
 }
 export interface SystemHost {
-  clipboard: { writeText(text: string): Promise<void> };
   quota(): Promise<QuotaInfo | null>;
   persistStorage(): Promise<boolean>;
   languages(): readonly string[];
-  browserVersion(): string | null;
   platform(): HostPlatform;
   keepAwake(on: boolean): void;
   onMediaStep(fn: (d: 1 | -1) => void): void;

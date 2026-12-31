@@ -1,7 +1,7 @@
 import type { Ctx } from '../types/ctx.ts';
 import type { Book, Page, Source } from '../types/model.ts';
 import type { ShelfState } from './state.ts';
-import { fileOf, nameOrder, pageKind, docKind } from '../core/model.ts';
+import { fileOf, nameOrder, pageKind } from '../core/model.ts';
 import { keyOf, dirOf, down } from '../core/sources.ts';
 import { background } from '../core/books.ts';
 import { expired } from '../core/status.ts';
@@ -111,10 +111,9 @@ export function install(ctx: Ctx, S: ShelfState): void {
     const p = coverPage(b);
     return !p || (b.fp?.cover?.name === p.name && !!b.fp.cover.hash);
   };
-  const docPic = (b: Book): boolean => b.pages.some((p) => p.name === b.fp?.pic && !!docKind(p));
   const picFresh = (b: Book, audio = false): boolean => {
     const q = picPage(b, audio);
-    if (!q) return !coverPage(b) || !!b.fp?.text || (!!b.fp?.thumb && !docPic(b));
+    if (!q) return !coverPage(b) || !!b.fp?.text || !!b.fp?.thumb;
     return !!b.fp?.thumb && b.fp.pic === q.name;
   };
   const needs = (b: Book, visible?: boolean): boolean =>

@@ -4,7 +4,7 @@
   z-index: var(--z-deck);
   color: var(--text);
   --doc-bg: #17181c;
-  --doc-pad: rgb(12 14 18 / 30%);
+  --doc-pad: var(--surf-card);
   --doc-fg: #d5d2cc;
   --doc-link: #8ab4ff;
   --doc-scheme: dark;
@@ -38,6 +38,9 @@
   user-select: none;
   cursor: default;
 }
+.dr:not(.selecting) :is(.md-pre, .md-tablewrap, .pdf-wide) {
+  touch-action: pinch-zoom;
+}
 .dr .pdf-page + .pdf-page {
   box-shadow: 0 -5px 0 -4px color-mix(in srgb, var(--ink-muted) 30%, transparent);
 }
@@ -65,9 +68,8 @@
 
 .dr-pos {
   flex: none;
-  min-width: calc(var(--ctl) * 1.6);
   height: var(--ctl);
-  padding: 0 var(--sp-2);
+  padding: 0;
   border-color: transparent;
   background: transparent;
   color: var(--text);
@@ -76,9 +78,9 @@
 }
 input.dr-jump {
   flex: none;
-  width: calc(var(--ctl) * 2);
+  width: var(--time-w);
   height: var(--ctl);
-  padding-inline: var(--sp-2);
+  padding-inline: var(--sp-1);
 }
 #docbar .dr-bm,
 #docbar .dr-bm:not(:disabled):hover,
@@ -94,22 +96,6 @@ input.dr-jump {
   background: transparent;
   transform: none;
   pointer-events: auto;
-}
-.dr-bm::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: var(--sp-2);
-  height: var(--sp-2);
-  margin: calc(var(--sp-2) / -2) 0 0 calc(var(--sp-2) / -2);
-  border-radius: var(--r-pill);
-  background: var(--mark);
-  box-shadow: 0 0 0 2px var(--shade);
-  transition: transform var(--dur-fast) var(--ease);
-}
-.dr-bm:hover::before {
-  transform: scale(1.6);
 }
 .dr-encoding .dropdown-menu {
   max-height: min(26rem, 50dvh - var(--ctl) / 2 - var(--sp-3));

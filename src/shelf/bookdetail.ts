@@ -97,7 +97,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
     if (!isLoose(b)) return shownSources(b).map(sourceKey);
     const lost = b.pages.filter((p) => !readablePage(p)).length,
       line = make('span', 'bd-loose', fmt('bdLoose', { n: b.pages.length }));
-    line.prepend(icon('photo'));
+    line.prepend(icon('files'));
     if (lost) line.append(make('span', 'flag is-warn', fmt('bdLooseGone', { n: lost })));
     return [line];
   }
