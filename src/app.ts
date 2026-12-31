@@ -18,6 +18,7 @@ import type { EventHandler, EventName } from './types/events.ts';
 import { expired, probeAll } from './core/status.ts';
 import { prefs, prefix, get, put } from './core/prefs.ts';
 import { books, persist, persistFields, load } from './core/books.ts';
+import { banner } from './ui/banner.ts';
 import { alertBox, plainBody } from './ui/alertbox.ts';
 import { main, shelf, make, icon, iconButton, safe, sayKey, holdRing } from './ui/dom.ts';
 import { confirm } from './ui/confirm.ts';
@@ -385,6 +386,14 @@ try {
 } catch {}
 if (new URLSearchParams(location.search).get('from') === 'v1') {
   history.replaceState(null, '', location.pathname);
-  sayKey('upgraded', 10000);
+  const moved = banner({
+    id: 'movedNotice',
+    icon: 'info',
+    text: 'upgraded',
+    tone: 'neutral',
+    float: true,
+    actions: [{ key: 'close', icon: 'close', iconOnly: true, run: () => moved.el.remove() }],
+  });
+  moved.show();
 }
 appUpdate(ctx, cold);
