@@ -17,6 +17,11 @@ Zero setup, nothing to deploy · No download · Free and open source
 
 [![HiBako promo image](media/promo-en.png)](https://www.hibako.app/)
 
+**Great for works you bought and downloaded from DLsite, FANBOX, Fantia, BOOTH, Patreon and similar platforms.**<br>
+Drop in manga, CG variation sets, short clips and ASMR, and enjoy them all in one reader. ZIP / CBZ archives open directly; extract RAR / 7z files first.
+
+<sub>HiBako is not affiliated with these platforms, does not download content, and cannot open DRM-protected files.</sub>
+
 </div>
 
 ## ✨ Features
@@ -95,6 +100,6 @@ Third-party notices are in `THIRD-PARTY-NOTICES.txt` in the build output.
 <details>
 <summary>Keywords</summary>
 
-#漫画阅读器 #本子阅读器 #同人志阅读器 #条漫阅读器 #韩漫阅读器 #本地漫画阅读器 #离线漫画阅读器 #看图软件 #PWA漫画阅读器 #漫畫閱讀器 #同人誌閱讀器 #漫画ビューア #同人誌ビューア #漫画リーダー #縦読み漫画 #만화뷰어 #웹툰뷰어 #manga-reader #comic-reader #webtoon-reader #doujinshi-reader #local-manga-reader
+#漫画阅读器 #本子阅读器 #同人志阅读器 #条漫阅读器 #韩漫阅读器 #本地漫画阅读器 #离线漫画阅读器 #看图软件 #PWA漫画阅读器 #漫畫閱讀器 #同人誌閱讀器 #漫画ビューア #同人誌ビューア #漫画リーダー #縦読み漫画 #만화뷰어 #웹툰뷰어 #manga-reader #comic-reader #webtoon-reader #doujinshi-reader #local-manga-reader #DLsite #FANBOX #Fantia #BOOTH
 
 </details>

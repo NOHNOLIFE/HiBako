@@ -17,6 +17,11 @@
 
 [![HiBako 宣传图](media/promo-zh.png)](https://www.hibako.app/)
 
+**特别适合看你在 DLsite、FANBOX、Fantia、BOOTH、Patreon 等平台购买并下载到本地的作品。**<br>
+漫画、CG 差分、短视频和 ASMR，都能拖进来在同一个阅读器里看完、听完。ZIP / CBZ 可直接打开，RAR / 7z 请先解压。
+
+<sub>HiBako 与上述平台无关联，不提供下载功能，也不能打开带 DRM 保护的文件。</sub>
+
 </div>
 
 ## ✨ 特色功能
@@ -95,6 +100,6 @@ HiBako 以 **[GNU AGPL-3.0](LICENSE)** 协议开源，另有几条附加条款�
 <details>
 <summary>关键词 / Keywords</summary>
 
-#漫画阅读器 #本子阅读器 #同人志阅读器 #条漫阅读器 #韩漫阅读器 #本地漫画阅读器 #离线漫画阅读器 #看图软件 #PWA漫画阅读器 #漫畫閱讀器 #同人誌閱讀器 #漫画ビューア #同人誌ビューア #漫画リーダー #縦読み漫画 #만화뷰어 #웹툰뷰어 #manga-reader #comic-reader #webtoon-reader #doujinshi-reader #local-manga-reader
+#漫画阅读器 #本子阅读器 #同人志阅读器 #条漫阅读器 #韩漫阅读器 #本地漫画阅读器 #离线漫画阅读器 #看图软件 #PWA漫画阅读器 #漫畫閱讀器 #同人誌閱讀器 #漫画ビューア #同人誌ビューア #漫画リーダー #縦読み漫画 #만화뷰어 #웹툰뷰어 #manga-reader #comic-reader #webtoon-reader #doujinshi-reader #local-manga-reader #DLsite #FANBOX #Fantia #BOOTH
 
 </details>
