@@ -80,10 +80,13 @@ export function thirdPartyNotices(files = pdfAssets().files): string {
       return text.slice(at);
     };
   const text = [
-    `HiBako third-party notices
+    `HiBako license and third-party notices
 
-HiBako includes the third-party components listed below. Each remains under its own license; none of
-these licenses applies to HiBako's own code.`,
+HiBako is open source under the GNU Affero General Public License, version 3 only. Source code:
+https://github.com/NOHNOLIFE/HiBako
+
+It includes the third-party components listed after its own license. Each remains under its own license.`,
+    section('HiBako ' + versionOf('..'), read('../NOTICE.md'), read('../LICENSE')),
     section(
       'Mediabunny',
       ['mediabunny', ...codecs].map((n) => `${n} ${versionOf(n)}\n  Source code: ${tarball(n)}`).join('\n'),
@@ -96,8 +99,8 @@ these licenses applies to HiBako's own code.`,
 WebAssembly builds of FFmpeg (https://ffmpeg.org/), copyright (c) the FFmpeg developers. HiBako uses these
 libraries under the GNU Lesser General Public License, version 2.1 or later.
 
-You may modify HiBako for your own use and reverse engineer it to debug such modifications, as section 6
-of that license requires. To use a modified FFmpeg, rebuild the decoder package as described below, then
+You may modify HiBako and reverse engineer it to debug such modifications, as section 6 of that license
+requires. To use a modified FFmpeg, rebuild the decoder package as described below, then
 build HiBako with it ("npm run build") from https://github.com/NOHNOLIFE/HiBako, or replace the decoder file.
 
 The FFmpeg commit, patches and build commands used for each package follow. The bridge code (src/bridge.c)

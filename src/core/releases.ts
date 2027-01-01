@@ -2,6 +2,17 @@ import type { Release } from '../types/news.ts';
 
 export const RELEASES: readonly Release[] = [
   {
+    v: '2.3.2',
+    date: '2027-01-01',
+    level: 'toast',
+    body: {
+      en: '- HiBako is now open source under the AGPL-3.0 license. The full code is on [GitHub](https://github.com/NOHNOLIFE/HiBako).',
+      zh: '- HiBako 正式开源，采用 AGPL-3.0 协议，完整代码见 [GitHub](https://github.com/NOHNOLIFE/HiBako)。',
+      ja: '- HiBako をオープンソース化しました。ライセンスは AGPL-3.0 で、コードはすべて [GitHub](https://github.com/NOHNOLIFE/HiBako) で公開しています。',
+      ko: '- HiBako가 오픈 소스가 되었습니다. 라이선스는 AGPL-3.0이며 전체 코드는 [GitHub](https://github.com/NOHNOLIFE/HiBako)에 있습니다.',
+    },
+  },
+  {
     v: '2.3.1',
     date: '2026-12-31',
     level: 'silent',

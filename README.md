@@ -5,7 +5,7 @@
 ## One reader for your local manga, images, videos, ASMR and text
 
 **More immersive than any reader you have used before**<br>
-Zero setup, nothing to deploy · No download · Completely free
+Zero setup, nothing to deploy · No download · Free and open source
 
 [![Get started](media/start-en.svg)](https://www.hibako.app/)
 [![Discord](https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/kfCtHuX8Bm)
@@ -13,7 +13,7 @@ Zero setup, nothing to deploy · No download · Completely free
 
 **English** · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
-[Features](#-features) · [Getting started](#-getting-started) · [Feedback](#-feedback-and-community) · [Privacy](#-privacy-and-security) · [Run locally](#-run-locally-source-audit) · [License](#-license)
+[Features](#-features) · [Getting started](#-getting-started) · [Feedback](#-feedback-and-community) · [Privacy](#-privacy-and-security) · [Run locally](#-run-locally) · [License](#-license)
 
 [![HiBako promo image](media/promo-en.png)](https://www.hibako.app/)
 
@@ -48,14 +48,14 @@ Zero setup, nothing to deploy · No download · Completely free
 3. **Drop in your files**: click *Add*, or drag folders, archives, images, videos or audio straight into the window.
 
 > [!TIP]
-> **There is nothing to download or install from this repository.** It only publishes the source code for transparency and privacy auditing. The live version is built directly from it.
+> **There is nothing to download or install from this repository.** It holds the source code, and the live version is built directly from it.
 
 ## 💬 Feedback and community
 
 | Channel | Best for |
 | :-- | :-- |
 | **[Discord](https://discord.gg/kfCtHuX8Bm)** · **[X (@HiBako_X)](https://x.com/HiBako_X)** | General discussion, bug reports and update news |
-| **[GitHub Issues](https://github.com/NOHNOLIFE/HiBako/issues)** | Technical issues and source audit feedback (please hide any sensitive covers or file names before uploading screenshots) |
+| **[GitHub Issues](https://github.com/NOHNOLIFE/HiBako/issues)** | Technical issues and feedback on the code (please hide any sensitive covers or file names before uploading screenshots) |
 
 ## 🔒 Privacy and security
 
@@ -66,7 +66,7 @@ Zero setup, nothing to deploy · No download · Completely free
 - **Never included**: anything you view, device identifiers or IP addresses.
 - **Exceptions**: Cloudflare’s basic visit counts are not affected by that switch. Copies you run locally send no statistics to the outside.
 
-## 🔧 Run locally (source audit)
+## 🔧 Run locally
 
 For everyday reading, use the online version. To review the code, verify the build or run your own local copy:
 
@@ -81,13 +81,14 @@ npm run build  # write the build output to build/
 
 ## 📄 License
 
-The HiBako web app is free to use. Its source code is published as **source-available (not open source)** for transparency and privacy auditing.
+HiBako is open source under the **[GNU AGPL-3.0](LICENSE)**, with a few additional terms in [NOTICE.md](NOTICE.md).
 
-- ✅ **You may**: view the source code, and build, modify and run it locally for personal, non-commercial use only.
-- ❌ **Not without prior written permission from the copyright holder**: redistribution, public mirrors, publishing modified versions, or commercial use.
-- 💡 Code contributions are not accepted, but bug reports and suggestions are welcome.
+- ✅ **You may**: use, study, modify and share it, including commercially.
+- 📖 **If you share a modified version or run one as an online service**: publish its complete source code under the same license.
+- 🏷️ **Modified versions**: use your own name and icon, and keep the credit “Based on HiBako by NOHNOLIFE” with a link to this repository.
+- 💡 Pull requests are not accepted, but bug reports and suggestions are welcome.
 
-See [LICENSE](LICENSE) for details. Third-party notices are in `THIRD-PARTY-NOTICES.txt` in the build output.
+Third-party notices are in `THIRD-PARTY-NOTICES.txt` in the build output.
 
 ---
 
