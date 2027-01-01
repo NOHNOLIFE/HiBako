@@ -127,6 +127,8 @@ export function fileQueue<T extends FileItem>(ctx: Ctx, o: FileQueueOptions<T>) 
     load: (el, it, _g, away, resized) => tiles.load(el, it, away, resized),
     drop: tiles.drop,
     ratio: (it) => tiles.ratio(it),
+    pending: (it) => tiles.pending(it),
+    measure: (list) => tiles.measure(list.map(({ item }) => item)),
     text: ({ book, page }) => baseName(page) + ' ' + ctx.title(book),
     kind: ({ page }) => pageKind(page),
     detail: tiles.detail,

@@ -83,6 +83,9 @@ function report(j: ImageJob, w: number, h: number): void {
     for (const [j, w, h] of waiting.splice(0)) if (!j.dead) j.ready?.(w, h);
   }, 100);
 }
+export async function settled(): Promise<void> {
+  while (dragging() || fast()) await new Promise((ok) => setTimeout(ok, 100));
+}
 const smallTask = { kind: 'thumb', size: 256, whole: 4096 } as const;
 const place = (slot: ImageSlot, node: HTMLImageElement, w: number, h: number): void => {
   setPic(slot, node, w, h);

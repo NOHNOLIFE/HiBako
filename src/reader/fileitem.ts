@@ -20,6 +20,8 @@ export interface FileTiles {
   load(el: HTMLElement, it: FileItem, away: number, resized: () => void): void;
   drop(el: HTMLElement): void;
   ratio(it: FileItem): number;
+  measure(items: readonly FileItem[]): Promise<boolean>;
+  pending(it: FileItem): boolean;
   detail(it: FileItem): FileRef | null;
 }
 const KIND_LABEL = { video: 'kindVideo', audio: 'kindAudio', doc: 'kindDoc' } as const;
@@ -124,6 +126,7 @@ export function fileTiles(ctx: Ctx): FileTiles {
         fail() {
           setLoad(el, false);
           setBad(el, true);
+          resized();
         },
       });
       if (has()) setLoad(el, false);
@@ -132,6 +135,12 @@ export function fileTiles(ctx: Ctx): FileTiles {
       if (el._bk) ctx.pic.drop(el._bk);
     },
     ratio: ({ book, page }) => ctx.pic.ratio(book, page),
+    pending: ({ book, page }) => ctx.pic.pending(book, page),
+    async measure(items) {
+      const found = await ctx.pic.measure(items);
+      for (const { book, page } of found) if (pageKind(page) === 'image') relay(book);
+      return found.length > 0;
+    },
     detail: ({ book, page }) => (pageKind(page) === 'image' ? null : { book, page }),
   };
 }

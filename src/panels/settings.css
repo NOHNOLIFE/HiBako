@@ -83,7 +83,7 @@
   margin-left: auto;
   background: var(--inlay);
 }
-@media (max-width: 480px) {
+@media (width < 400px), (width < 560px) and (pointer: coarse) {
   .set-panel > header {
     flex-wrap: wrap;
   }
@@ -230,7 +230,7 @@
 .bak-actions button:first-child {
   margin-right: auto;
 }
-@media (max-width: 560px) {
+@media (width < 560px) {
   .set-body {
     padding: 0 var(--sp-3) var(--sp-4);
   }

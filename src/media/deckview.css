@@ -129,7 +129,7 @@
 }
 @media (max-width: 230px) {
   .bar-panel {
-    --main-x: calc(var(--sp-3) + var(--sp-1));
+    --main-x: calc(var(--sp-3) + var(--main-gap));
   }
   .deck-line .cb-nav {
     display: none;

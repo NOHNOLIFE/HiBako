@@ -19,7 +19,7 @@ import { markPlace } from './marks.ts';
 import { drawer } from './drawer.ts';
 
 const ORDER = [
-  ...['scrollRate', '|', 'zoom', 'dark'],
+  ...['scrollRate', 'zoom', 'dark'],
   ...['collect', 'markAdd'],
   ...['|', 'leading', 'encoding', '|', 'copyText', 'locate'],
 ];

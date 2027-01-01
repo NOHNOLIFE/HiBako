@@ -84,17 +84,17 @@
 .views .expired-tab span {
   display: none;
 }
-@media (max-width: 720px) {
+@container bar (width < 720px) {
   .views .tab-name {
     display: none;
   }
 }
-@media (min-width: 721px) {
+@container bar (width >= 720px) {
   .views [role='tab']:not(.expired-tab) > .i:first-child {
     display: none;
   }
 }
-@media (max-width: 560px) {
+@container bar (width < 560px) {
   #filters .views button {
     width: var(--ctl);
     padding: 0;
@@ -139,11 +139,6 @@
   display: flex;
   flex: none;
   width: 9.5rem;
-}
-@media (max-width: 560px) {
-  .tag-search {
-    width: 6rem;
-  }
 }
 .tag-search input {
   height: var(--ctl-sm);
@@ -387,16 +382,9 @@ button.tag[aria-pressed='true'] {
   opacity: 0;
   visibility: hidden;
 }
-.book .t-tr {
-  max-width: calc(100% - var(--t-m) * 2 + var(--sp-2));
-}
-.book .t-tr > * {
-  flex: 0 1 var(--t-btn);
-  min-width: 0;
-}
 .book .t-tr > .slot {
-  width: var(--t-btn);
-  height: var(--t-btn);
+  flex: 0 1 var(--t-key, var(--t-btn));
+  height: var(--t-key, var(--t-btn));
   pointer-events: none;
 }
 .book > .li-body {
@@ -552,15 +540,9 @@ button.tag[aria-pressed='true'] {
   margin: 0;
 }
 
-@media (max-width: 560px) {
+@container bar (width < 560px) {
   .tag-search {
     width: 7.5rem;
-  }
-  .views button {
-    padding: 0 var(--sp-2);
-  }
-  .views button > span:is([data-t], .tab-name) {
-    display: none;
   }
 }
 
@@ -769,6 +751,16 @@ button.tag[aria-pressed='true'] {
   border: 0;
   background: none;
   text-align: start;
+}
+@media (pointer: coarse) {
+  .bd-copy {
+    position: relative;
+  }
+  .bd-copy::after {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--sp-2)) 0;
+  }
 }
 .bd-copy > .i {
   flex: none;

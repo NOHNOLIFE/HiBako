@@ -19,7 +19,7 @@ interface Shown {
   turn: number;
 }
 export function install(ctx: Ctx): void {
-  const { find, borrowed, learn, ratio } = finder(ctx),
+  const { find, borrowed, learn, ratio, measure, pending, giveUp } = finder(ctx),
     shown = new WeakMap<Element, Shown>(),
     sigs = new Map<BookId, string>();
 
@@ -76,13 +76,18 @@ export function install(ctx: Ctx): void {
         frame ? 'whole' : true,
         (w, h) => s!.opts.ready?.(w, h),
         () => {
+          giveUp(page);
           blank(box, 'bad');
           s!.opts.fail?.();
         },
         pageKey(book, page),
         () => ctx.resolver.stat(book, page),
       );
-    if (page && kind === 'video') return ctx.frames.show(box, book, page, !away);
+    if (page && kind === 'video')
+      return ctx.frames.show(box, book, page, !away, (pic) => {
+        if (!pic) giveUp(page);
+        if (!pic || learn(page, pic)) s!.opts.ready?.();
+      });
     if (fresh) draw(box, s!);
   }
   function drop(box: Element): void {
@@ -127,6 +132,8 @@ export function install(ctx: Ctx): void {
       return find(book, page, signal);
     },
     ratio,
+    measure,
+    pending,
     drop,
     refresh: (root) => refresh(root),
   };

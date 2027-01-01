@@ -44,7 +44,7 @@
   & :is(.side-scope, .deck-list-btn > .count, .deck-list-chev) {
     display: none;
   }
-  @container side-head (width < 288px) {
+  @container side-head (width < 300px) {
     & .deck-list-btn {
       justify-content: center;
     }

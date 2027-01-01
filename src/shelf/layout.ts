@@ -67,6 +67,7 @@ export function install(ctx: Ctx, S: ShelfState): void {
     key: (b) => b.id,
     shape: () => COVER_RATIO,
     ratio: (b) => S.ratioOf(b),
+    pending: (b) => !b.coverRatio && !b.customCover?.r && !b.fp?.text && !ctx.expired(b) && !ctx.packPass.locked(b),
     build(b, _g, _row, resized) {
       resize = resized;
       let el = nodes.get(b.id);

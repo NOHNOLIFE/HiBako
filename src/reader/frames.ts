@@ -19,6 +19,7 @@ interface FrameSlotState {
   page: Page;
   src: string | null;
   visible: boolean;
+  ready?: (pic: ThumbView | null) => void;
   state: 'load' | 'wait' | 'shown' | 'none';
 }
 interface FrameJob<T = unknown> {
@@ -336,18 +337,29 @@ export function installFrames(ctx: Ctx): void {
         }
         const th = key && key !== BUSY ? await getThumb(key).catch(() => null) : null;
         if (s.slot._vf !== s) continue;
-        void loadPic(s.slot, th?.url);
+        void put(s, th);
         s.state = th ? 'shown' : 'none';
       }
     } finally {
       pumping = false;
     }
   }
-  function show(slot: FrameSlotEl, book: Book, page: Page, visible: boolean): void {
+  async function put(s: FrameSlotState, th: ThumbView | null): Promise<void> {
+    const shown = await loadPic(s.slot, th?.url);
+    if ((shown || !th) && s.slot._vf === s) s.ready?.(th);
+  }
+  function show(
+    slot: FrameSlotEl,
+    book: Book,
+    page: Page,
+    visible: boolean,
+    ready?: (pic: ThumbView | null) => void,
+  ): void {
     const src = frameKey(book, page);
     let s = slot._vf;
     if (s && s.book === book && s.page === page && s.src === src && (s.state !== 'shown' || picUrl(slot))) {
       s.visible = visible;
+      s.ready = ready;
       if (visible && s.state === 'wait') {
         queue.add(s);
         pump();
@@ -355,7 +367,7 @@ export function installFrames(ctx: Ctx): void {
       return;
     }
     const old = slot._vf;
-    s = slot._vf = { slot, book, page, src, visible, state: 'load' };
+    s = slot._vf = { slot, book, page, src, visible, ready, state: 'load' };
     slots.add(slot);
     if (!old || old.book !== book || old.page !== page) setPic(slot, null);
     (async () => {
@@ -366,7 +378,7 @@ export function installFrames(ctx: Ctx): void {
       if (rec?.blob) th = await getThumb(key);
       if (!th && m) th = await getThumb(markKey(book, m));
       if (slot._vf !== s) return;
-      if (th || knownBad(book, page)) void loadPic(slot, th?.url);
+      if (th || knownBad(book, page)) void put(s, th);
       if (fixed(rec) || (!th && knownBad(book, page))) {
         s.state = th ? 'shown' : 'none';
         return;
@@ -387,7 +399,7 @@ export function installFrames(ctx: Ctx): void {
       const s = slot._vf;
       if (s && test(s)) {
         slot._vf = { ...s, src: null };
-        show(slot, s.book, s.page, s.visible);
+        show(slot, s.book, s.page, s.visible, s.ready);
       }
     }
   }

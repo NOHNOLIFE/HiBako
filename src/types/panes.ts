@@ -67,6 +67,8 @@ export interface ItemSource<T, G extends ListGroup<T> = ListGroup<T>> {
   shape?(): number;
   rows?: Readonly<Record<RowView, Readonly<Partial<Record<Density, number>>> & { min: number; normal: number }>>;
   ratio?(item: T, g: G): number | undefined;
+  measure?(list: readonly { item: T; g: G }[]): Promise<boolean>;
+  pending?(item: T, g: G): boolean;
   text?(item: T, g: G): string;
   kind?(item: T, g: G): PageKind;
 }

@@ -112,7 +112,7 @@
 .side-scope .i {
   display: none;
 }
-@container side-head (width < 224px) {
+@container side-head (width < 220px) {
   .side-scope button {
     padding-inline: var(--sp-1);
   }

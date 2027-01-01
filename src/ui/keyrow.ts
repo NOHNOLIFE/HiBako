@@ -55,8 +55,7 @@ export interface KeyRow {
   observe(): void;
 }
 
-const GAP = 2,
-  SEP_W = 9 + GAP;
+const GAP = 2;
 const isKey = (x: KeyItem): x is Key => !('sep' in x);
 const rowable = (el: HTMLElement): boolean => el.matches('button, a') && !el.classList.contains('f');
 type Made = Map<HTMLElement, { name: HTMLElement; text(): string }>;
@@ -190,29 +189,10 @@ export function keyRow(
       always = new Set(live.filter((k) => k.tier === 2)),
       fixed = live.filter((k) => !always.has(k)),
       order = order0.ids.map((id) => fixed.findIndex((k) => k.id === id)).filter((i) => i >= 0);
-    const dividers = (out: Set<number>): number => {
-      let g = 0,
-        open = false;
-      for (const x of flow) {
-        if (!isKey(x)) open = false;
-        else if (!x.mid && !x.el.hidden && x.tier !== 2 && !out.has(fixed.indexOf(x)) && !open) ((open = true), g++);
-      }
-      return Math.max(0, g - 1);
-    };
     const unit = more.offsetWidth || parseFloat(cs.getPropertyValue('--ctl')),
       endWidth = 3 * (unit + GAP),
       widths = fixed.map((k) => widthOf(k, unit));
-    let out = new Set<number>();
-    for (let n = 0; n < 5; n++) {
-      const next = overflow({
-        widths,
-        order,
-        avail: el.clientWidth - chrome - dividers(out) * SEP_W - endWidth,
-        gap: GAP,
-      });
-      if (next.size === out.size && [...next].every((i) => out.has(i))) break;
-      out = next;
-    }
+    const out = overflow({ widths, order, avail: el.clientWidth - chrome - endWidth, gap: GAP });
     const folded = (k: Key): boolean => always.has(k) || out.has(fixed.indexOf(k));
     const sig = flow.map((x) => (!isKey(x) ? '|' : x.el.hidden ? 'h' : folded(x) ? 'c' : 'v')).join('');
     if (sig === placed) return paintMore();
@@ -229,7 +209,6 @@ export function keyRow(
         if (pendingSep && !x.mid) {
           sepOf(pendingSep).hidden = false;
           row.push(sepOf(pendingSep));
-          lead += SEP_W;
         }
         pendingSep = null;
         if (x.mid) mid ??= x;
@@ -247,7 +226,7 @@ export function keyRow(
     place(inner, [...row, ...end]);
     for (const k of flow) if (isKey(k)) k.el.classList.toggle('keys-mid', k === mid);
     inner.style.setProperty('--mid-pad', Math.abs(endWidth - lead) + 'px');
-    inner.style.setProperty('--mid-at', lead < endWidth ? '0' : '1');
+    inner.style.setProperty('--mid-at', lead < endWidth ? '1' : '3');
     spare.replaceChildren(...flow.filter((x): x is Key => isKey(x) && !!x.el.hidden).flatMap(nodes0));
     pop.replaceChildren(...drawer(inside), spare);
     paintMore();

@@ -35,7 +35,7 @@ export interface FramesApi {
     width: number,
     points: () => Promise<readonly number[]>,
   ): Promise<Array<MadeThumb | null>>;
-  show(slot: Element, book: Book, page: Page, visible: boolean): void;
+  show(slot: Element, book: Book, page: Page, visible: boolean, ready?: (pic: ThumbView | null) => void): void;
   want(book: Book, page: Page, signal?: AbortSignal | null, tier?: FrameTier): Promise<ThumbView | null>;
   get(book: Book, page: Page, opts?: { tier?: FrameTier }): Promise<FrameBlob | null | symbol>;
   cached(book: Book, page: Page): Promise<ThumbView | null>;

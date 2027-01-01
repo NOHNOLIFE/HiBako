@@ -318,7 +318,7 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-@container (width < 355px) {
+@container (width < 400px) {
   .tb-b.compact {
     --rt-slot: 46px;
     --rt-disc: 50px;
@@ -326,6 +326,13 @@
   }
   .tb-c-more {
     width: min(var(--ctl), 12cqi);
+  }
+}
+@container (width < 300px) {
+  .tb-b.compact {
+    --rt-slot: 36px;
+    --rt-disc: 42px;
+    --rt-rail: 34px;
   }
 }
 .on-full,

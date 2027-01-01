@@ -4,6 +4,7 @@ import type { PageKind } from '../types/model.ts';
 import type { SheetMoveAction } from './sheet.ts';
 import { focusOf, rowView } from '../core/viewmode.ts';
 import { layout, cell, grow, hit, range, near, CARD, CELL_MIN } from '../core/tilegrid.ts';
+import type { TileGridOptions } from '../core/tilegrid.ts';
 import { lens, lensRows } from '../core/lens.ts';
 import { norm } from '../core/match.ts';
 import { t } from '../core/locale.ts';
@@ -83,6 +84,11 @@ const HEAD = { normal: 32, roomy: 52 },
   NOTCH = 50,
   REST = 160,
   CHASE = 90,
+  EVERY = 800,
+  PATIENCE = 6000,
+  RUSH = 1.5,
+  CALM = 150,
+  GATHER = 50,
   LAG = 0.35;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 type ItemEl = HTMLElement & { _cur?: boolean; _at?: number };
@@ -98,7 +104,7 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     cur = -1,
     sel = -1,
     stamp = 0,
-    frame = 0,
+    timer = 0,
     filter: ListFilter | null = null,
     words: string[] = [],
     row: RowView | null = null,
@@ -227,6 +233,8 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     keep: () => [cur, sel],
     drop: (el) => o.drop?.(el),
     painted() {
+      void measure();
+      if (outdated()) resized();
       if (!vg.lens) return;
       shade!.style.transform = 'translateX(' + Math.round(vg.lens.focus - vg.width) + 'px)';
       stars?.sync();
@@ -358,7 +366,7 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     o.select?.(sel, byKey);
   }
 
-  function lay(): void {
+  function lay(keep?: TileGridOptions['keep']): void {
     const look = o.look(),
       { view, size = 'normal' } = look,
       dens: Density = o.roomy || o.grid ? 'roomy' : 'normal',
@@ -400,6 +408,7 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
               flow: true,
               ...(named && { head: 0 }),
               masonry: ratio && ((k) => 1 / Math.max(0.4, Math.min(2, ratio(k) || shape))),
+              keep,
             },
           ),
         (L) =>
@@ -432,6 +441,7 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
           ...(side && { pad: [EDGE, 0, 0, 0] as const }),
           ...(named && { head: row ? HEAD[o.roomy ? 'roomy' : 'normal'] : 0 }),
           masonry: ratio,
+          keep,
         },
       ),
     );
@@ -549,7 +559,7 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
       signal,
     );
   }
-  function steady(fn: () => void): void {
+  function steady(fn: () => void, still = false): void {
     const L = vg.layout,
       Z = vg.lens,
       top = scroller.scrollTop - vg.offset;
@@ -562,13 +572,15 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
           const c = cell(L, q);
           return c.top + c.h > lo && c.top < hi;
         };
-      k = inView(sel)
-        ? sel
-        : inView(cur)
-          ? cur
-          : Z
-            ? hit(L, 0, top + L.h / 2, hi - lo)
-            : (range(L, lo, hi).items[0] ?? -1);
+      k = still
+        ? (range(L, lo, hi).items[0] ?? -1)
+        : inView(sel)
+          ? sel
+          : inView(cur)
+            ? cur
+            : Z
+              ? hit(L, 0, top + L.h / 2, hi - lo)
+              : (range(L, lo, hi).items[0] ?? -1);
       if (k >= 0) off = cell(L, k).top - top;
     }
     const anchor = refAt(k),
@@ -600,18 +612,75 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     stars?.sync();
   }
   const update_ = (): void => update();
-  function relayout(): void {
+  function relayout(still = false, hold = false): void {
     if (!total) return;
-    steady(lay);
+    const from = still && vg.layout,
+      [lo, hi] = vg.span();
+    steady(() => lay(from ? { from, lo, hi, hold } : null), still);
     vg.paint();
     stars?.sync();
   }
+  let arranged = -Infinity,
+    waiting = 0,
+    measuring = false,
+    holding = false,
+    late = false;
+  let rushing = 0,
+    lastTop = 0,
+    lastAt = -Infinity;
+  scroller.addEventListener(
+    'scroll',
+    () => {
+      const now = performance.now(),
+        top = scroller.scrollTop;
+      if (now - lastAt < 100 && Math.abs(top - lastTop) > RUSH * (now - lastAt)) rushing = now + CALM;
+      lastTop = top;
+      lastAt = now;
+    },
+    { passive: true, signal },
+  );
   function resized(): void {
     if (o.look().view !== 'masonry') return;
-    frame ||= requestAnimationFrame(() => {
-      frame = 0;
-      if (scroller.clientHeight) relayout();
-    });
+    if (holding) return void (late = true);
+    timer ||= setTimeout(arrange, Math.max(GATHER, arranged + EVERY - performance.now()));
+  }
+  function arrange(): void {
+    timer = 0;
+    if (dragging() || performance.now() < rushing) return void (timer = setTimeout(arrange, 100));
+    const L = vg.layout;
+    if (!L || !scroller.clientHeight) return;
+    const now = (arranged = performance.now()),
+      short = range(L, ...vg.span()).items.some((k) => {
+        const it = at(k);
+        return !!it && !!o.pending?.(it.item, it.g);
+      });
+    waiting = short ? waiting || now : 0;
+    const hold = short && now - waiting < PATIENCE;
+    if (!hold) waiting = 0;
+    relayout(true, hold);
+    if (hold) timer ||= setTimeout(arrange, EVERY);
+  }
+  function outdated(): boolean {
+    const L = vg.layout,
+      m = L?.m;
+    if (!m || timer) return false;
+    const [lo, hi] = vg.span(),
+      H = hi - lo;
+    return range(L, m.owed ? lo : lo - H, hi + H).items.some(m.stale);
+  }
+  async function measure(): Promise<void> {
+    const L = vg.layout;
+    if (measuring || !o.measure || !L?.m) return;
+    const [lo, hi] = vg.span(),
+      H = hi - lo,
+      [near, ahead] = [0.5, 2].map((d) => range(L, lo - 2 * H, hi + d * H).items.map((k) => at(k)!));
+    measuring = holding = true;
+    late = false;
+    const first = await o.measure(near);
+    holding = false;
+    const found = first || late || (await o.measure(ahead));
+    measuring = false;
+    if (found && !signal.aborted) resized();
   }
   function seen(k: number): boolean {
     const { top, h } = cell(vg.layout!, k),
@@ -651,7 +720,7 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
 
   return {
     update,
-    relayout,
+    relayout: () => relayout(),
     at,
     find,
     itemOf(target) {
@@ -711,7 +780,7 @@ export function itemList<T, G extends ListGroup<T>>(o: ItemListOptions<T, G>): I
     },
     destroy() {
       ctl.abort();
-      cancelAnimationFrame(frame);
+      clearTimeout(timer);
       clearTimeout(resting);
       halt();
       sizes.disconnect();

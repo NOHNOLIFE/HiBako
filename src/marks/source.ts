@@ -1,4 +1,4 @@
-import type { Book } from '../types/model.ts';
+import type { Book, Page } from '../types/model.ts';
 import type { Ctx } from '../types/ctx.ts';
 import type { MarkItem } from './types.ts';
 import type { MarksShared, ThumbView } from './bookmarks.ts';
@@ -43,7 +43,9 @@ export function install(ctx: Ctx, S: MarksShared): void {
     pageOf = (book: Book, x: MarkItem) => (x.i >= 0 ? book.pages[x.i] : null),
     kindOf = (book: Book, x: MarkItem) => pageKind(pageOf(book, x) ?? { name: x.bm.page }),
     fileOf = (book: Book, x: MarkItem) => (['audio', 'doc'].includes(kindOf(book, x)) ? pageOf(book, x) : null);
+  const told = new Set<string>();
   function measure(id: string, th: ThumbView | null | undefined, resized: () => void): void {
+    told.add(id);
     if (th) {
       if (ratios.get(id) === th.h / th.w) return;
       if (ratios.size > 50000) ratios.clear();
@@ -55,6 +57,27 @@ export function install(ctx: Ctx, S: MarksShared): void {
     const own = fileOf(book, x) ? undefined : ratios.get(key(book, x.bm)),
       page = pageOf(book, x);
     return own ?? (page ? ctx.pic.ratio(book, page) : undefined);
+  }
+
+  const asked = new Set<string>();
+  async function presize(list: readonly { item: MarkItem; g: MarkGroup }[]): Promise<boolean> {
+    const files: { book: Book; page: Page }[] = [],
+      shots: string[] = [];
+    for (const { item, g } of list) {
+      const page = fileOf(g.book, item),
+        id = key(g.book, item.bm);
+      if (page) files.push({ book: g.book, page });
+      else if (!ratios.has(id) && !asked.has(id)) shots.push(id);
+    }
+    const found = await Promise.all(
+      shots.map(async (id) => {
+        asked.add(id);
+        const th = await ctx.getThumb(id).catch(() => null);
+        if (th) ratios.set(id, th.h / th.w);
+        return !!th;
+      }),
+    );
+    return (await ctx.pic.measure(files)).length > 0 || found.includes(true);
   }
 
   const withBook = (g: MarkGroup): boolean => !!g.name && !g.inFile;
@@ -74,6 +97,12 @@ export function install(ctx: Ctx, S: MarksShared): void {
     sync: (el, x, g) => S.syncTile(el, g.book, x, withBook(g)),
     drop: S.release,
     ratio,
+    measure: presize,
+    pending(x, { book }) {
+      const page = fileOf(book, x),
+        id = key(book, x.bm);
+      return page ? ctx.pic.pending(book, page) : x.i >= 0 && !ratios.has(id) && !told.has(id);
+    },
     text: (x, { book }) => {
       const page = pageOf(book, x);
       return [ctx.title(book), book.title, page && shownName(page), !isDocMark(x.bm) && S.name(book, x.bm)]

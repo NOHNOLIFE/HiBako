@@ -14,7 +14,23 @@ export interface TileGridOptions extends ColumnOptions {
   h?: number;
   head?: number;
   masonry?: (k: number) => number | null | undefined;
+  keep?: MasonryKeep | null;
   flow?: boolean;
+}
+interface MasonryKeep {
+  from: TileLayout;
+  lo: number;
+  hi: number;
+  hold?: boolean;
+  top?: 'rest' | 'flow';
+}
+interface Masonry {
+  x: Float64Array;
+  y: Float64Array;
+  h: Float64Array;
+  r: Float64Array;
+  owed?: true;
+  stale(k: number): boolean;
 }
 export interface TileGroup {
   start: number;
@@ -36,7 +52,7 @@ export interface TileLayout {
   w: number;
   h: number;
   gap: number;
-  m: { x: Float64Array; y: Float64Array; h: Float64Array } | null;
+  m: Masonry | null;
   left: number;
   groups: TileGroup[];
   total: number;
@@ -63,13 +79,88 @@ export function columns(width: number, { min = 0, cols = 0, gap = 0 }: ColumnOpt
   return { n, w: Math.max(0, (width - gap * (n - 1)) / n) };
 }
 
+const zeros = (size: number): Float64Array => new Float64Array(size),
+  SLACK = 0.1;
+
+function stack(
+  total: number,
+  n: number,
+  step: number,
+  gap: number,
+  top: number,
+  raw: (k: number) => number,
+  keep?: MasonryKeep | null,
+): Masonry {
+  const r = zeros(total).map((_, k) => raw(k)),
+    m: Masonry = { x: zeros(total), y: zeros(total), h: zeros(total), r, stale: (k) => raw(k) !== r[k] },
+    old = keep?.from.m,
+    hs = zeros(n).fill(top),
+    col = (k: number): number => Math.round(old!.x[k] / step);
+  let end = -1,
+    first = -1,
+    moved = false,
+    stirred = false;
+  if (old) for (let k = 0; k < total; k++) if (old.y[k] <= keep!.hi + (keep!.hi - keep!.lo) / 2) end = k;
+  const over = (k: number): boolean => k <= end && old!.y[k] + old!.h[k] < keep!.lo && keep!.top !== 'flow';
+  for (let k = 0; k <= end; k++)
+    if (over(k)) {
+      if (keep!.top) m.r[k] = old!.r[k];
+      hs[col(k)] = old!.y[k] + old!.h[k] + gap;
+      for (const a of ['x', 'y', 'h'] as const) m[a][k] = old![a][k];
+      moved ||= m.r[k] !== old!.r[k];
+    } else {
+      if (first < 0) first = k;
+      if (old!.y[k] > keep!.hi) continue;
+      if (keep!.hold) m.r[k] = old!.r[k];
+      stirred ||= m.r[k] !== old!.r[k];
+    }
+  if (moved) {
+    const ups = hs.slice(),
+      sums = zeros(n);
+    for (let k = end; k >= 0; k--) {
+      if (!over(k)) continue;
+      let q = 0;
+      if (k > first) q = col(k);
+      else for (let p = 1; p < n; p++) if (ups[p] > ups[q] + 0.5) q = p;
+      m.x[k] = q * step;
+      ups[q] -= m.r[k] + gap;
+      sums[q] += m.r[k];
+    }
+    const up = Math.min(...ups);
+    if (ups.some((y, q) => y - up > sums[q] * SLACK))
+      return stirred
+        ? stack(total, n, step, gap, top, raw, { ...keep!, top: 'flow' })
+        : { ...stack(total, n, step, gap, top, raw, { ...keep!, top: 'rest' }), owed: true };
+    const at = zeros(n).fill(top);
+    for (let k = 0; k <= end; k++) {
+      if (!over(k)) continue;
+      const q = Math.round(m.x[k] / step),
+        to = at[q] + m.r[k] * (1 + (ups[q] - up) / sums[q]);
+      m.y[k] = Math.round(at[q]);
+      m.h[k] = Math.round(to) - m.y[k];
+      at[q] = to + gap;
+    }
+    hs.forEach((y, q) => (hs[q] = y + top - up));
+  }
+  for (let k = 0; k < total; k++) {
+    if (over(k)) continue;
+    let q = 0;
+    if (k <= end) q = col(k);
+    else for (let p = 1; p < n; p++) if (hs[p] < hs[q] - 0.5) q = p;
+    m.x[k] = q * step;
+    m.y[k] = hs[q];
+    m.h[k] = k <= end && m.r[k] === old!.r[k] ? old!.h[k] : m.r[k];
+    hs[q] += m.h[k] + gap;
+  }
+  return m;
+}
+
 export function layout(counts: readonly number[], o: TileGridOptions): TileLayout {
   const gap = o.gap ?? 0,
     [pt, pr, pb, left] = o.pad ?? [0, 0, 0, 0],
     { n, w } = columns(Math.max(0, o.width - left - pr), o),
     h = o.h ?? w * o.ratio,
-    band = o.head ?? 0,
-    zeros = (size: number): Float64Array => new Float64Array(size);
+    band = o.head ?? 0;
   let start = 0,
     slot = 0,
     bottom = pt;
@@ -82,27 +173,32 @@ export function layout(counts: readonly number[], o: TileGridOptions): TileLayou
       return G;
     }),
     total = start,
-    m = o.masonry ? { x: zeros(total), y: zeros(total), h: zeros(total) } : null,
+    old = o.keep?.from,
+    m = o.masonry
+      ? stack(
+          total,
+          n,
+          w + gap,
+          gap,
+          pt,
+          (k) => Math.round(w * (o.masonry!(k) || o.ratio)),
+          old?.m && old.n === n && old.w === w && old.total === total ? o.keep : null,
+        )
+      : null,
     round = o.head === 0 && !gap ? new Uint8Array(total) : null,
     rows = zeros(m ? 0 : Math.ceil(slot / n)),
     bands = zeros(rows.length);
   if (m) {
-    const hs = zeros(n).fill(pt),
-      last = new Int32Array(n).fill(-1),
+    const last = new Int32Array(n).fill(-1),
       firsts = new Set(groups.map((G) => G.start));
     for (let k = 0; k < total; k++) {
-      let q0 = 0;
-      for (let q = 1; q < n; q++) if (hs[q] < hs[q0] - 0.5) q0 = q;
-      m.x[k] = q0 * (w + gap);
-      m.y[k] = hs[q0];
-      m.h[k] = Math.round(w * (o.masonry!(k) || o.ratio));
+      const q = Math.round(m.x[k] / (w + gap));
       if (round && firsts.has(k)) {
         round[k] |= 1;
-        if (last[q0] >= 0) round[last[q0]] |= 8;
+        if (last[q] >= 0) round[last[q]] |= 8;
       }
-      last[q0] = k;
-      hs[q0] += m.h[k] + gap;
-      bottom = Math.max(bottom, hs[q0] - gap);
+      last[q] = k;
+      bottom = Math.max(bottom, m.y[k] + m.h[k]);
     }
   } else {
     for (const G of groups) bands[Math.floor(G.slot / n)] = band;

@@ -101,6 +101,8 @@ export function bookPages(ctx: Ctx): ListSource<number, BookGroup> {
     load: (el, i, g, away, resized) => tiles.load(el, file(i, g), away, resized),
     drop: tiles.drop,
     ratio: (i, g) => tiles.ratio(file(i, g)),
+    pending: (i, g) => tiles.pending(file(i, g)),
+    measure: (list) => tiles.measure(list.map(({ item, g }) => file(item, g))),
     text(i, g) {
       const { page } = file(i, g),
         s = sourceOf(g.book, page);

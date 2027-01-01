@@ -9,6 +9,7 @@ import { firstPage } from '../doc/preview.ts';
 import { artKey, hasArt } from '../media/art.ts';
 import { imageJob, release } from '../reader/imagequeue.ts';
 import { pageKey, pageThumb } from '../reader/thumbs.ts';
+import { presizer } from './presize.ts';
 
 export function finder(ctx: Ctx) {
   const stored = (key: string): Promise<FoundPic | null> => ctx.getThumb(key).catch(() => null);
@@ -97,11 +98,20 @@ export function finder(ctx: Ctx) {
     if (o && !pic && lendable(o.book)) return coverRatio(o.book);
     return hasArt(page) ? 1 : 4 / 3;
   }
+  const visual = (page: Page): boolean => ['image', 'video'].includes(pageKind(page)),
+    sized = (page: Page): number | undefined => (visual(page) && page.w && page.h ? page.h / page.w : seen.get(page));
   function ratio(book: Book, page?: Page | null): number {
     if (!page) return shownRatio(coverRatio(book));
-    const kind = pageKind(page);
-    if (kind !== 'image' && kind !== 'video') return seen.get(page) ?? shownRatio(guess(book, page));
-    return shownRatio(page.w && page.h ? page.h / page.w : kind === 'video' ? 9 / 16 : 1.4);
+    return shownRatio(sized(page) ?? (!visual(page) ? guess(book, page) : pageKind(page) === 'video' ? 9 / 16 : 1.4));
   }
-  return { find, borrowed, learn, ratio };
+  const measure = presizer(ctx, {
+    known: (page) => !!sized(page),
+    learn,
+    stored: async (book, page) =>
+      pageKind(page) === 'video' ? ctx.frames.cached(book, page) : hasArt(page) ? stored(artKey(book, page)) : null,
+  });
+  const gone = new WeakSet<Page>();
+  const pending = (book: Book, page: Page): boolean =>
+    visual(page) && !sized(page) && !gone.has(page) && !page.bad && !ctx.expired(book) && !ctx.packPass.locked(book);
+  return { find, borrowed, learn, ratio, measure, pending, giveUp: (page: Page) => void gone.add(page) };
 }

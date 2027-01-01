@@ -438,6 +438,7 @@ input {
   border: 1px solid transparent;
   border-radius: var(--r-btn);
   background: var(--field);
+  text-overflow: ellipsis;
   transition:
     border-color var(--dur),
     box-shadow var(--dur);

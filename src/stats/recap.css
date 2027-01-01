@@ -35,7 +35,7 @@
   margin-right: auto;
   white-space: nowrap;
 }
-@media (max-width: 520px) {
+@media (width < 560px) {
   .recap .f-seg-btn {
     padding: 0 var(--sp-2);
   }
@@ -333,7 +333,7 @@
 .rc-foot button:not(:hover) {
   color: var(--faint);
 }
-@container (max-width: 640px) {
+@container (width < 560px) {
   .rc-hero {
     --step: 68%;
   }
