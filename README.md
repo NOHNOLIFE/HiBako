@@ -86,7 +86,7 @@ HiBako is open source under the **[GNU AGPL-3.0](LICENSE)**, with a few addition
 - ✅ **You may**: use, study, modify and share it, including commercially.
 - 📖 **If you share a modified version or run one as an online service**: publish its complete source code under the same license.
 - 🏷️ **Modified versions**: use your own name and icon, and keep the credit “Based on HiBako by NOHNOLIFE” with a link to this repository.
-- 💡 Pull requests are not accepted, but bug reports and suggestions are welcome.
+- 💡 To keep HiBako lightweight and its quality consistent, pull requests are not accepted for now; otherwise it could quickly balloon into a behemoth. Thank you for understanding. Bug reports and suggestions are always welcome.
 
 Third-party notices are in `THIRD-PARTY-NOTICES.txt` in the build output.
 
